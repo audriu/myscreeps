@@ -46,7 +46,7 @@ function normalizeCreep(creep) {
     let role = m.role || roleFromName(creep.name) || 'worker';
     if (ROLE_MAP[role]) role = ROLE_MAP[role];
     const known = ['miner', 'hauler', 'upgrader', 'worker', 'courier', 'defender', 'claimer', 'scout', 'soldier', 'unclaimer',
-        'remoteMiner', 'remoteHauler', 'reserver', 'guard', 'mineralMiner', 'chemist'];
+        'remoteMiner', 'remoteHauler', 'reserver', 'guard', 'mineralMiner', 'chemist', 'porter'];
     if (known.indexOf(role) === -1) role = 'worker';
 
     let home = null;
@@ -65,6 +65,12 @@ function normalizeCreep(creep) {
     }
     if (role === 'worker' || role === 'hauler') {
         if (!util.countParts(creep, CARRY)) role = 'scout';
+    }
+    // A soldier that lost its memory: its kind from its body.
+    if (role === 'soldier' && !m.kind) {
+        const heal = util.countParts(creep, HEAL);
+        const ranged = util.countParts(creep, RANGED_ATTACK);
+        m.kind = heal > ranged + util.countParts(creep, ATTACK) ? 'healer' : ranged > util.countParts(creep, ATTACK) ? 'ranged' : 'melee';
     }
     m.role = role;
     m.home = home;

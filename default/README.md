@@ -799,7 +799,7 @@ Email: `Claimed room …`.
 | `empire.js` | Helpers, couriers, scouting, claiming |
 | `remote.js` | Remote mining: picking rooms, spawn requests, danger |
 | `industry.js` | Hub, mineral mining, terminal network, labs, boosts, factory |
-| `adopt.js` | Memory migration and legacy creep adoption |
+| `adopt.js` | Memory migration and legacy creep adoption (a soldier without memory gets its kind from its body) |
 
 ## Console
 

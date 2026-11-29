@@ -116,6 +116,10 @@ attackers:
   (CARRY and no WORK or weapon) and energy in its storage;
 - armed creeps come up behind their own walls and ramparts and shoot or hit
   whatever of ours gets in reach (10 per RANGED_ATTACK, 30 per ATTACK);
+- what they deal empties our creeps' bodies from the front, and boosted
+  TOUGH parts take only their share (GO 70%, GHO2 50%, XGHO2 30%) as in the
+  game. Our creeps in a snapshot keep their boosts, so a hand-made set of
+  boosted soldiers in front of a gate shows what the boosts are worth;
 - up to two workers (WORK, CARRY and at least as many MOVE; those with
   "wall" or "repair" in the name first) mend the walls and ramparts we
   damage, back to the hits of the snapshot, and fetch energy from the storage;

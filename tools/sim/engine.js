@@ -368,6 +368,21 @@ class Creep extends RoomObject {
         for (let i = this.body.length - 1; i >= 0; i--) { const h = Math.min(100, left); this.body[i].hits = h; left -= h; }
     }
     getActiveBodyparts(type) { return this.body.filter(p => p.type === type && p.hits > 0).length; }
+    /** Damage like the engine: it empties the body from the front, and a boosted TOUGH part takes only its share (GO 0.7, GHO2 0.5, XGHO2 0.3). Returns the hits lost. */
+    _takeDamage(dmg) {
+        let left = dmg; let lost = 0;
+        for (const p of this.body) {
+            if (left <= 0) break;
+            if (p.hits <= 0) continue;
+            const b = p.type === 'tough' && p.boost && C.BOOSTS.tough[p.boost];
+            const f = b && b.damage ? b.damage : 1;
+            const take = Math.min(p.hits, left * f);
+            lost += take; left -= take / f;
+        }
+        lost += Math.max(0, left);
+        this.hits -= lost;
+        return lost;
+    }
     /** Live parts of a type, boosted ones counted by their multiplier for `effect`. */
     _power(type, effect) {
         let n = 0;
@@ -875,7 +890,7 @@ function loadRoom(name, dir) {
             case 'creep': {
                 // Somebody else's creep: kept aside, it only joins the room when its owner holds the controller (see below).
                 if (o.user !== ME) { if (o.ageTime && o.body && !o.spawning) foreign.push(o); break; }
-                obj = new Creep(o.x, o.y, name, o.name, o.body.map(b => ({ type: b.type, hits: b.hits })));
+                obj = new Creep(o.x, o.y, name, o.name, o.body.map(b => ({ type: b.type, hits: b.hits, boost: b.boost })));
                 for (const k in (o.store || {})) if (o.store[k] > 0) obj.store[k] = o.store[k];
                 obj.hits = o.hits;
                 if (o.ageTime) obj.ticksToLive = o.ageTime - W.time; else { obj.spawning = true; obj.ticksToLive = undefined; }
@@ -1204,7 +1219,7 @@ function runEnemies() {
         if (!ctrl || !ctrl.owner || ctrl.my || ctrl.safeMode) continue;
         const theirs = byRoom[rn] || [];
         const mine = room.creeps.filter(o => o.my && !o.spawning);
-        const hurt = (victim, dmg) => { victim.hits -= dmg; W.stats.enemyDamage = (W.stats.enemyDamage || 0) + dmg; };
+        const hurt = (victim, dmg) => { const lost = victim._takeDamage(dmg); W.stats.enemyDamage = (W.stats.enemyDamage || 0) + lost; };
         // Towers: refilled by the haulers out of the storage, one target each until it is dead.
         const towers = room.structures.filter(s => s.structureType === 'tower' && !s.my && s.isActive());
         const haulers = theirs.filter(c => parts(c, 'carry') && !parts(c, 'work') && !parts(c, 'attack') && !parts(c, 'ranged_attack')).length;
