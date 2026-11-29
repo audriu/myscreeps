@@ -163,7 +163,7 @@ transit rooms), or they stall at an exit.
 `{"time": <tick>, "user": "<your user id>", "username": "<your name>"}`, e.g. a
 block of neutral and highway rooms around a route. Rooms without a controller,
 or with an unowned one, are listed as `transit` with the creeps standing in
-them. `--trace=N` prints every creep's room and position.
+them; `transit` and `HOSTILE` lines also show the controller's `sign=`. `--trace=N` prints every creep's room and position.
 
 To reproduce a movement problem seen in the live game, snapshot the rooms
 around it while the creeps are still there, then run the script from before

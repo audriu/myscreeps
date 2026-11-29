@@ -121,6 +121,17 @@ function idle(creep, st) {
     if (!creep.pos.inRangeTo(st.idle, 3)) util.travel(creep, st.idle, { range: 3 });
 }
 
+/**
+ * Put config.signature on a controller the creep stands next to, unless it
+ * already carries our signature. Every creep that works a controller with
+ * CLAIM parts (claim, reserve, attack) calls this, whoever owns the room.
+ */
+function sign(creep, ctrl) {
+    if (!ctrl || !creep.pos.isNearTo(ctrl)) return false;
+    if (ctrl.sign && ctrl.sign.text === config.signature && ctrl.sign.username === util.myName()) return false;
+    return creep.signController(ctrl, config.signature) === OK;
+}
+
 function recycle(creep) {
     const m = creep.memory;
     const room = Game.rooms[m.home] || creep.room;
@@ -412,9 +423,7 @@ function upgrade(creep, st) {
     }
     creep.upgradeController(ctrl);
     util.markIdle(creep);
-    if ((!ctrl.sign || ctrl.sign.text !== config.signature) && creep.pos.isNearTo(ctrl)) {
-        creep.signController(ctrl, config.signature);
-    }
+    sign(creep, ctrl);
 }
 
 function pickSite(creep, st) {
@@ -1101,10 +1110,10 @@ function claimer(creep, m) {
     // Before leaving, put our signature on the controller of the room we spawned in.
     if (!m.homeSigned && creep.room.name === m.home && creep.room.name !== target) {
         const home = creep.room.controller;
-        if (!home || !home.my || (home.sign && home.sign.text === config.signature)) {
+        if (!home || !home.my || (home.sign && home.sign.text === config.signature && home.sign.username === util.myName())) {
             m.homeSigned = true;
         } else if (creep.pos.isNearTo(home)) {
-            if (creep.signController(home, config.signature) === OK) m.homeSigned = true;
+            if (sign(creep, home)) m.homeSigned = true;
         } else {
             util.travel(creep, home);
             return;
@@ -1122,8 +1131,7 @@ function claimer(creep, m) {
     }
     if (ctrl.my) {
         if (creep.pos.isNearTo(ctrl)) {
-            if (!ctrl.sign || ctrl.sign.text !== config.signature) creep.signController(ctrl, config.signature);
-            else claimerMoveOn(creep, m, target);
+            if (!sign(creep, ctrl)) claimerMoveOn(creep, m, target);
         } else {
             util.travel(creep, ctrl);
         }
@@ -1140,9 +1148,9 @@ function claimer(creep, m) {
         return;
     }
     const res = creep.claimController(ctrl);
+    sign(creep, ctrl);
     if (res === OK) {
         util.log('Claimed ' + target);
-        creep.signController(ctrl, config.signature);
         Game.notify('Claimed room ' + target);
     } else if (res === ERR_GCL_NOT_ENOUGH) {
         creep.reserveController(ctrl);
@@ -1799,6 +1807,7 @@ function unclaimer(creep, m) {
         util.travel(creep, ctrl);
         return;
     }
+    sign(creep, ctrl);
     if (m.struck || ctrl.upgradeBlocked || ctrl.safeMode) {
         creep.say(m.struck ? '🏴' : '🏴⏳' + (ctrl.upgradeBlocked || ctrl.safeMode), true);
         return;
@@ -2009,12 +2018,12 @@ function reserver(creep, m) {
     const ctrl = creep.room.controller;
     if (!ctrl || ctrl.owner) return;
     util.park(creep);
+    sign(creep, ctrl);
     if (ctrl.reservation && ctrl.reservation.username !== util.myName()) {
         creep.attackController(ctrl);
         return;
     }
     creep.reserveController(ctrl);
-    if (!ctrl.sign || ctrl.sign.text !== config.signature) creep.signController(ctrl, config.signature);
 }
 
 /**

@@ -298,6 +298,9 @@ creeps as large as the room can afford (14 CLAIM at 9300 energy capacity).
   upgrade nor activate safe mode. Strikes repeat until the controller is
   neutral (emailed). Neutral is not ours: claiming it needs a free GCL slot
   (`Memory.empire.release` frees one).
+- **Signature**: an unclaimer signs the controller with `config.signature`
+  as soon as it stands next to it, also while it waits for the block or its
+  team.
 - **Teams**: hits landing in the same tick all count (the engine checks the
   block from the start of the tick), so the team waits at the controller
   (🏴🤝) and strikes together. It strikes without the stragglers
@@ -412,7 +415,7 @@ room. Nothing has to be typed: `remote.js` picks the rooms, and
    |---|---|---|---|
    | `remoteMiner` | 6 WORK, 1 CARRY, 5 MOVE (900) | 540 | one per source; builds a container under its feet (5000 energy out of what it mines), mends it, stands on it |
    | `remoteHauler` | CARRY/MOVE pairs | 530 | loads at the containers (or off the ground) once half a load is there, unloads at home like a hauler (towers, spawn, controller container, storage); recycles when too old for another round trip |
-   | `reserver` | 2–4 CLAIM/MOVE pairs | 520 | sent while the reservation has under `reserveBelow` (1500) ticks; a reserved source gives 3000 per 300 ticks instead of 1500. Against somebody else's reservation (an invader core's) it uses `attackController` |
+   | `reserver` | 2–4 CLAIM/MOVE pairs | 520 | sent while the reservation has under `reserveBelow` (1500) ticks; a reserved source gives 3000 per 300 ticks instead of 1500. Against somebody else's reservation (an invader core's) it uses `attackController`. Signs the controller with `config.signature` either way |
    | `guard` | ATTACK with some RANGED_ATTACK and HEAL, MOVE for each | 560 | see below |
 
    These priorities sit above upgraders (500) and below a home's own miners
@@ -898,5 +901,7 @@ Game.rooms.E11N36.controller.safeMode // ticks of safe mode left in the target (
 ## Tuning
 
 `config.js`: population caps, courier/terminal thresholds, expansion gating,
-planner intervals, `pixels`, `signature`, path visuals (`pathStyle`,
+planner intervals, `pixels`, `signature` (written on every controller a
+claimer, reserver, unclaimer or upgrader stands next to, unless it already
+carries ours), path visuals (`pathStyle`,
 `pathStyleWar`) and the `war` block (see [War settings](#settings-configwar)).
