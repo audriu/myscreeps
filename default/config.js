@@ -81,18 +81,20 @@ module.exports = {
 
     // Offensive squads, driven from the console through Memory.war:
     //   Memory.war = { muster: true }        every room accumulates soldiers (up to maxPerRoom)
-    //   Memory.war.target = 'W1N1'           gather at the rally room, then march in and kill everything
-    //   Memory.war.go = true                 skip the gathering wait and march now
+    //   Memory.war.target = 'W1N1'           march in and kill everything (soldiers go as they spawn)
+    //   Memory.war.go = true                 end a gathering wait and march now
     //   delete Memory.war.target             soldiers return home (still kept while muster is on)
     //   Memory.war.muster = false            stop spawning; idle soldiers recycle themselves
     // Optional: Memory.war.rally = 'W1N1' (owned staging room, else the one nearest the target),
-    // Memory.war.wave = N (soldiers that must gather before marching; default: all alive).
+    // Memory.war.gather = true (gather at the rally room first), Memory.war.wave = N (soldiers that
+    // must gather before marching; default: all alive).
     war: {
         maxPerRoom: 10,         // soldiers each room keeps while mustering
         minRcl: 4,
         minStorage: 20000,      // rooms with less stored energy sit the war out (ignored with Memory.war.cheap)
         // Memory.war.cheap = true: low-energy muster. No storage gate and haulers spend the
-        // terminal reserve; soldiers are still built from the room's full spawn energy.
+        // terminal reserve. Soldiers never wait for energy either way: each is built from what
+        // the room holds at that moment.
         priority: 480,          // below miners/haulers/upgraders, above builders
         healers: 0.2,           // share of the squad that heals (2 of 10)
         tough: 0.3,             // share of a melee or ranged soldier's non-MOVE parts that are TOUGH (hit first)
@@ -127,6 +129,7 @@ module.exports = {
         unclaimSync: 350,       // ticks the first unclaimer at an open controller waits for the rest of the team
         unclaimWindow: 330,     // spawn ticks a room may spend on one team; bodies shrink to fit (more spawns, bigger bodies)
         unclaimLead: 500,       // spawn this many ticks before the controller can be attacked again (energy fill + travel)
+        gather: false,          // true: the squad gathers at the rally room before marching (or Memory.war.gather = true)
         maxGather: 600,         // ticks after the target is set before a partial squad marches anyway
         gatherShare: 0.8,       // fraction of the wave that must stand at the rally point
     },

@@ -253,8 +253,8 @@ function wants(room, st) {
     const w = war.state();
     if (w && w.muster && war.roomEligible(st)) {
         const mix = war.composition(st);
-        // Every soldier waits for full spawn energy and spends all of it: the
-        // biggest body the room can build, never a stub (with or without cheap).
+        // No waiting: each soldier is built from all the energy the room holds
+        // right now, the smallest body (one pair) when that is all there is.
         const squad = st.creeps.soldier || [];
         const bodyFor = { melee: bodies.soldier, ranged: bodies.marksman, healer: bodies.healer };
         for (let k = 0; k < war.KINDS.length; k++) {
@@ -267,8 +267,7 @@ function wants(room, st) {
                 count: mix[kind],
                 have,
                 priority: config.war.priority,
-                shrink: false,
-                minEnergy: st.cap,
+                shrink: true,
                 memory: { kind },
                 body: e => bodyFor[kind](e),
             });

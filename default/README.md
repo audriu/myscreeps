@@ -185,22 +185,25 @@ target changed or whose `unclaim` switch is off does the same.
    melee. Melee and ranged soldiers are ATTACK/MOVE or RANGED_ATTACK/MOVE
    pairs with `tough` (30%) of the pairs TOUGH/MOVE, which take hits first;
    healers are HEAL/MOVE pairs. For every kind spare energy buys more
-   TOUGH/MOVE pairs, so every part has its MOVE. Each soldier waits until the spawns
-   and extensions are full and is built from all of it: the biggest body the
-   room can make (up to 50 parts), never a small one. Soldiers spawn at
+   TOUGH/MOVE pairs, so every part has its MOVE. Soldiers never wait for
+   energy: each is built from all the energy the room holds at that moment
+   (up to 50 parts), the smallest body (one pair) when energy is low.
+   Soldiers spawn at
    priority 480: after miners, haulers and upgraders, before workers.
    Without a target they wait at home and fight anything that enters it.
-2. **Rally** (`Memory.war.target = 'E11N36'`): the squad gathers in the
-   owned room nearest the target (`Memory.war.rally` overrides), walking
-   around the target. The wave is the number of soldiers alive when the
+2. **March** (`Memory.war.target = 'E11N36'`): every soldier sets off for
+   the target at once, and each one spawned later goes straight there, so
+   nobody ages waiting. Healers stick to fighters. Armed enemy creeps
+   (ATTACK or RANGED_ATTACK) that come within `engageRange` (5) tiles on the
+   way are fought (⚔️) before the march goes on; unarmed creeps are let go.
+   The same holds on the way to a rally point and back home.
+3. **Rally** (only with `gather: true` in config or `Memory.war.gather = true`):
+   the squad first gathers in the owned room nearest the target
+   (`Memory.war.rally` overrides), walking around the target, and marches
+   once `gatherShare` (80%) of the wave stands at the rally point, or
+   `maxGather` (600) ticks have passed with at least one there, or
+   `Memory.war.go` is set. The wave is the number of soldiers alive when the
    target was set (`Memory.war.wave` overrides).
-3. **March**: once `gatherShare` (80%) of the wave stands at the rally point,
-   or `maxGather` (600) ticks have passed with at least one there, or
-   `Memory.war.go` is set, everyone marches in. Healers stick to fighters.
-   Armed enemy creeps (ATTACK or RANGED_ATTACK) that come within
-   `engageRange` (5) tiles on the way are fought (⚔️) before the march goes
-   on; unarmed creeps are let go. The same holds on the way to the rally
-   point and back home.
 4. **Destroy**, closest first (`closestFirst`):
    1. hostile creeps and hostile structures that are **not** under a
       rampart (hits on a covered target only dent the rampart). "Closest"
@@ -266,10 +269,7 @@ path). Roads are never hit.
 ### Low-energy muster (`Memory.war.cheap`)
 
 `Memory.war.cheap = true` drops the storage gate and lets haulers spend the
-40k energy normally kept in each terminal. Soldiers are still built from the
-room's full spawn energy (they wait for full extensions), so rooms with
-empty storages take part without producing small soldiers. Economy roles
-still spawn first.
+40k energy normally kept in each terminal. Economy roles still spawn first.
 
 ### Controller attack (`Memory.war.unclaim`)
 
@@ -330,7 +330,8 @@ controller neutral.
 | `boost` | you | the hub's labs hold war boosts; fresh soldiers within reach take them first |
 | `target` | you | room to attack |
 | `go` | you / script | march now (tick it started) |
-| `rally`, `wave` | you (optional) / script | staging room; soldiers needed before marching |
+| `gather` | you (optional) | gather at the rally room before marching |
+| `rally`, `wave` | you (optional) / script | staging room; soldiers needed before marching (with `gather`) |
 | `cheap` | you | low-energy muster (`true`) |
 | `unclaim` | you | unclaimers per strike (`true` = 1, up to 8) |
 | `everything` | you | treat the target as an unrestricted room |
@@ -356,7 +357,8 @@ controller neutral.
 | `razeAll` | true | old ending only: ownerless containers |
 | `spareEnergy` | true | outside our rooms, leave harmless structures holding energy or resources standing (not towers, spawns, extensions, nukers) |
 | `unrestrictedRooms` | `[]` | rooms where nothing is spared from the start |
-| `maxGather`, `gatherShare` | 600, 0.8 | when a partial squad marches |
+| `gather` | false | gather at the rally room before marching |
+| `maxGather`, `gatherShare` | 600, 0.8 | when a partial squad marches (with `gather`) |
 | `unclaimRange`, `unclaimLead`, `unclaimSync`, `unclaimWindow` | 3, 500, 350, 330 | unclaimer reach, spawn lead, team wait, spawn ticks per team |
 
 ## Remote mining

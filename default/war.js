@@ -43,8 +43,7 @@ function composition(st) {
 
 /**
  * Low-energy muster (Memory.war.cheap = true): the storage gate is dropped
- * and the terminal reserve is spent. Soldiers are still built as big as the
- * room's full spawn energy allows.
+ * and the terminal reserve is spent.
  */
 function cheapMode() {
     const w = state();
@@ -346,6 +345,12 @@ function run() {
     if (!w.rally || !util.isOwned(w.rally)) {
         w.rally = pickRally(w.target);
         if (w.rally) util.log('WAR: rally room ' + w.rally);
+    }
+    // No gathering unless asked for (config.war.gather or Memory.war.gather): march now, and
+    // every soldier spawned later goes straight to the target instead of aging at the rally room.
+    if (!w.go && !cfg.gather && !w.gather) {
+        w.go = Game.time;
+        util.warn('WAR: marching on ' + w.target + ' with ' + all.length + ' soldier(s); new ones follow as they spawn');
     }
     if (!w.go) {
         const pos = rallyPos(w);
