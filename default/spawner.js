@@ -436,6 +436,7 @@ function run(room, st) {
         const res = spawn.spawnCreep(body, name, { memory, directions: spawnDirections(room, spawn) });
         if (res === OK) {
             rh.waitRole = null;
+            if (w.role === 'soldier') war.noteSpawn(room.name, w.memory && w.memory.kind, body, cost);
             util.log(room.name + ': spawning ' + name + ' (' + body.length + ' parts, ' + cost + 'e)' +
                 (w.home && w.home !== room.name ? ' for ' + w.home : ''));
             w.have++;

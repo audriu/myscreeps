@@ -1,4 +1,4 @@
-/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--spawndiag] [--data=DIR]
+/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--data=DIR]
  * Room data comes from tools/sim/data (see fetch.js). */
 const fs = require('fs');
 const path = require('path');
@@ -20,6 +20,7 @@ const spawnDiag = args.includes('--spawndiag');
 const hostileArg = args.find(a => a.startsWith('--hostile=')); // --hostile=ROOM (another player's room with a guard)
 const warArg = args.find(a => a.startsWith('--war='));         // --war=TARGET:TICK (muster from tick 1, target set at TICK)
 const cheapArg = args.find(a => a === '--cheap' || a.startsWith('--cheap=')); // --cheap (low-energy muster from tick 1)
+const statusArg = args.find(a => a.startsWith('--status=')); // --status=N (print warStatus() every N ticks, like the console)
 const gclArg = args.find(a => a.startsWith('--gcl='));         // --gcl=N (Game.gcl.level)
 const gclRaiseArg = args.find(a => a.startsWith('--gclraise=')); // --gclraise=TICK (GCL level +1 at that tick)
 const releaseArg = args.find(a => a.startsWith('--release=')); // --release=ROOM:TICK (sets Memory.empire.release at that tick)
@@ -143,6 +144,7 @@ for (let i = 0; i < ticks; i++) {
     const used = Number(process.hrtime.bigint() - W.tickStart) / 1e6;
     cpuSamples.push(used);
     W.bucket = Math.min(10000, W.bucket + Math.max(-W.bucket, W.cpuLimit - used));
+    if (statusArg && (i + 1) % +statusArg.split('=')[1] === 0) { try { console.log(global.warStatus()); } catch (e) { errors++; console.log('!! warStatus exception at ' + W.time + ': ' + (e.stack || e)); } }
     try { memoryJson = JSON.stringify(Memory); } catch (e) { console.log('!! Memory not serialisable: ' + e); break; }
     if (traceEvery && (i + 1) % traceEvery === 0) {
         for (const n in W.creeps) {

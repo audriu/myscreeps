@@ -55,12 +55,22 @@ function terminalKeep() {
     return cheapMode() ? 0 : config.terminal.keep;
 }
 
+/** Why this room sits the war out, or null when it takes part. */
+function ineligibleReason(st) {
+    const cfg = config.war;
+    if (st.rcl < cfg.minRcl) return 'RCL ' + st.rcl + ' < ' + cfg.minRcl;
+    if (st.bootstrap) return 'bootstrap (no miner or hauler)';
+    if (!st.activeSpawns.length) return 'no active spawn';
+    const stored = st.storage ? st.storage.store[RESOURCE_ENERGY] || 0 : null;
+    if (!cheapMode() && stored != null && stored < cfg.minStorage) {
+        return 'storage ' + stored + ' < ' + cfg.minStorage + ' (Memory.war.cheap = true drops this)';
+    }
+    return null;
+}
+
 /** Does this room take part in the war effort right now? */
 function roomEligible(st) {
-    const cfg = config.war;
-    if (st.rcl < cfg.minRcl || st.bootstrap || !st.activeSpawns.length) return false;
-    if (!cheapMode() && st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) < cfg.minStorage) return false;
-    return true;
+    return !ineligibleReason(st);
 }
 
 /** Owned room closest to the target (linear distance), the staging area. */
@@ -310,6 +320,165 @@ function remainingTargets(roomName) {
     }
     if (unrestricted(roomName)) structs += room.find(FIND_STRUCTURES, { filter: s => s.structureType === STRUCTURE_WALL }).length;
     return creeps + structs;
+}
+
+/* ------------------------------------------------------------------ */
+/* Console report: warStatus()                                          */
+/* ------------------------------------------------------------------ */
+
+const PART_LETTER = { tough: 'T', attack: 'A', ranged_attack: 'R', heal: 'H', claim: 'C', work: 'W', carry: 'K', move: 'M' };
+const PART_ORDER = ['tough', 'attack', 'ranged_attack', 'heal', 'claim', 'work', 'carry', 'move'];
+
+/** Body as text, e.g. "50p 8T 17A 25M"; takes part types or creep.body. */
+function bodyText(body) {
+    const n = {};
+    for (let i = 0; i < body.length; i++) {
+        const t = typeof body[i] === 'string' ? body[i] : body[i].type;
+        n[t] = (n[t] || 0) + 1;
+    }
+    const out = [body.length + 'p'];
+    for (let i = 0; i < PART_ORDER.length; i++) if (n[PART_ORDER[i]]) out.push(n[PART_ORDER[i]] + PART_LETTER[PART_ORDER[i]]);
+    return out.join(' ');
+}
+
+/** Soldiers spawned since the last global reset, newest last (kept on the heap, not in Memory). */
+function spawnLog() {
+    if (!global.__warSpawns) global.__warSpawns = [];
+    return global.__warSpawns;
+}
+
+/** Called by the spawner when a soldier starts spawning. */
+function noteSpawn(roomName, kind, body, cost) {
+    const log = spawnLog();
+    log.push({ t: Game.time, room: roomName, kind: kind || '?', body: bodyText(body), cost });
+    if (log.length > 30) log.splice(0, log.length - 30);
+}
+
+function ago(t) {
+    return t ? 'tick ' + t + ' (' + (Game.time - t) + ' ago)' : '-';
+}
+
+/** The war at a glance, for the console: switches, phase, target, soldiers, spawning per room. */
+function report() {
+    const w = state() || {};
+    const L = [];
+    const on = v => (v ? 'on' : 'off');
+    L.push('=== WAR at tick ' + Game.time + ' ===');
+    L.push('switches: muster=' + on(w.muster) + ' target=' + (w.target || '-') + ' cheap=' + on(w.cheap) +
+        ' gather=' + on(config.war.gather || w.gather) + ' unclaim=' + (w.unclaim ? unclaimCount(w) : 'off') +
+        ' boost=' + on(w.boost) + (w.everything ? ' everything=on' : ''));
+
+    let phase;
+    if (!w.target) phase = w.muster ? 'mustering: soldiers wait at home (no target)' : 'no war (muster off, no target)';
+    else if (w.safeUntil) phase = 'waiting out safe mode in ' + w.target + ' (' + (w.safeUntil - Game.time) + ' ticks left)';
+    else if (w.cleared) phase = w.target + ' cleared at ' + ago(w.cleared) + '; soldiers hold the room';
+    else if (w.go) phase = 'attacking ' + w.target + ', marching since ' + ago(w.go);
+    else phase = 'gathering at ' + (w.rally || '?') + ' for ' + w.target + ' (wave ' + (w.wave || '?') + ', since ' + ago(w.since) + ')';
+    L.push('phase: ' + phase);
+
+    if (w.target) {
+        const room = Game.rooms[w.target];
+        if (!room) L.push('target ' + w.target + ': no vision');
+        else {
+            const c = room.controller;
+            const towers = room.find(FIND_HOSTILE_STRUCTURES, { filter: s => s.structureType === STRUCTURE_TOWER });
+            const hostiles = room.find(FIND_HOSTILE_CREEPS);
+            L.push('target ' + w.target + ': ' + (c && c.owner ? c.owner.username + ' RCL' + c.level : 'unowned') +
+                (c && c.safeMode ? ' SAFE MODE ' + c.safeMode : '') +
+                ' hostileCreeps=' + hostiles.length +
+                ' towers=[' + towers.map(t => t.store[RESOURCE_ENERGY] || 0).join(',') + ']' +
+                ' targetsLeft=' + remainingTargets(w.target) +
+                (c && c.owner && c.ticksToDowngrade ? ' downgrade=' + c.ticksToDowngrade : '') +
+                (c && c.upgradeBlocked ? ' blocked=' + c.upgradeBlocked : ''));
+        }
+    }
+
+    // Soldiers alive, by kind and where they are.
+    const all = soldiers();
+    const kinds = {};
+    let spawning = 0, inTarget = 0, atHome = 0, away = 0;
+    for (let i = 0; i < all.length; i++) {
+        const c = all[i];
+        const k = c.memory.kind || '?';
+        const e = kinds[k] || (kinds[k] = { n: 0, parts: 0, min: 99, max: 0, ttl: 0, live: 0 });
+        e.n++;
+        e.parts += c.body.length;
+        e.min = Math.min(e.min, c.body.length);
+        e.max = Math.max(e.max, c.body.length);
+        if (c.spawning) spawning++;
+        else {
+            e.ttl += c.ticksToLive || 0;
+            e.live++;
+            if (w.target && c.pos.roomName === w.target) inTarget++;
+            else if (c.pos.roomName === c.memory.home) atHome++;
+            else away++;
+        }
+    }
+    L.push('soldiers: ' + all.length + ' alive (' + spawning + ' spawning, ' + atHome + ' at home, ' + away + ' on the way, ' +
+        inTarget + ' in target)');
+    for (const k in kinds) {
+        const e = kinds[k];
+        L.push('  ' + k + ': ' + e.n + ', parts avg ' + Math.round(e.parts / e.n) + ' (min ' + e.min + ', max ' + e.max + ')' +
+            (e.live ? ', ttl avg ' + Math.round(e.ttl / e.live) : ''));
+    }
+
+    // Per room: eligibility, want vs have, what is spawning, what the next soldier would be.
+    const bodies = require('bodies');
+    const bodyFor = { melee: bodies.soldier, ranged: bodies.marksman, healer: bodies.healer };
+    const owned = util.ownedRooms();
+    L.push('rooms (want/have per kind; next = body if spawned now):');
+    for (let i = 0; i < owned.length; i++) {
+        const room = owned[i];
+        const st = roomState.get(room);
+        const why = ineligibleReason(st);
+        let line = '  ' + room.name + ' RCL' + st.rcl + ' ' + st.energy + '/' + st.cap + 'e';
+        const mine = all.filter(c => c.memory.home === room.name);
+        if (!w.muster || why) {
+            line += ' | out: ' + (!w.muster ? 'muster off' : why);
+            if (mine.length) line += ' | ' + mine.length + ' alive';
+        } else {
+            const mix = composition(st);
+            const parts = [];
+            let next = null;
+            for (let k = 0; k < KINDS.length; k++) {
+                const kind = KINDS[k];
+                const have = mine.filter(c => c.memory.kind === kind && (c.spawning || c.ticksToLive == null || c.ticksToLive > 100)).length;
+                parts.push(kind + ' ' + have + '/' + mix[kind]);
+                if (!next && have < mix[kind]) next = kind;
+            }
+            line += ' | ' + parts.join(' ');
+            if (next) {
+                const body = bodyFor[next](st.energy);
+                line += ' | next ' + next + ': ' + bodyText(body) + ' ' + util.bodyCost(body) + 'e' +
+                    (util.bodyCost(body) > st.energy ? ' (waiting for energy)' : '');
+            } else line += ' | full';
+        }
+        for (let s = 0; s < st.spawns.length; s++) {
+            const sp = st.spawns[s].spawning;
+            const c = sp && Game.creeps[sp.name];
+            if (c && c.memory.role === 'soldier') {
+                line += ' | spawning ' + (c.memory.kind || '?') + ' ' + bodyText(c.body) + ' (' + sp.remainingTime + ' ticks)';
+            }
+        }
+        L.push(line);
+    }
+
+    const log = spawnLog();
+    if (log.length) {
+        L.push('last soldiers created (newest last, since the last code reload):');
+        const from = Math.max(0, log.length - 10);
+        for (let i = from; i < log.length; i++) {
+            const e = log[i];
+            L.push('  ' + ago(e.t) + ' ' + e.room + ' ' + e.kind + ' ' + e.body + ' ' + e.cost + 'e');
+        }
+    }
+
+    if (w.unclaim) {
+        const team = unclaimers();
+        L.push('unclaimers: ' + team.length + ' alive' + (team.length ? ' (' + team.map(c => c.memory.home + ' ' + bodyText(c.body)).join(', ') + ')' : '') +
+            ' strikes=' + (w.unclaimHits || 0) + (w.unclaimDone ? ' DONE at ' + ago(w.unclaimDone) : ''));
+    }
+    return L.join('\n');
 }
 
 function run() {
@@ -770,4 +939,4 @@ function safeModeActive(w) {
     return !!(w && w.safeUntil && Game.time < w.safeUntil);
 }
 
-module.exports = { KINDS, state, soldiers, composition, roomEligible, cheapMode, terminalKeep, unclaimWant, unclaimGo, enemyController, sparesEnergy, sweepTargets, rallyPos, safeModeActive, unrestricted, power, plan, way, step, around, beside, freeSpot, occupants, run };
+module.exports = { KINDS, state, soldiers, composition, roomEligible, ineligibleReason, noteSpawn, report, bodyText, cheapMode, terminalKeep, unclaimWant, unclaimGo, enemyController, sparesEnergy, sweepTargets, rallyPos, safeModeActive, unrestricted, power, plan, way, step, around, beside, freeSpot, occupants, run };

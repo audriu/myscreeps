@@ -19,6 +19,9 @@ const war = require('war');
 const remote = require('remote');
 const industry = require('industry');
 
+// Console commands (globals survive until the next code reload, so set them on every load).
+global.warStatus = () => war.report();
+
 function guard(label, fn) {
     try {
         fn();

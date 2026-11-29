@@ -161,6 +161,16 @@ an avoided room, and only into the target.
 Memory.war = { muster: true, cheap: true, unclaim: 5, target: 'E11N36', go: Game.time }
 ```
 
+`warStatus()` in the console prints the war at a glance: the switches, the
+phase (mustering, gathering, attacking, safe mode, cleared), the target (owner,
+towers' energy, targets left), soldiers by kind (count, body size, time to
+live) and where they are, and per room what it wants and has of each kind,
+why it sits the war out, what its spawns are making and the body the next
+soldier would get from the energy on hand. The last soldiers created (room,
+kind, body, energy) are kept until the next code reload. Bodies read like
+`50p 8T 17A 25M`: parts, then TOUGH, ATTACK, RANGED_ATTACK (R), HEAL (H),
+MOVE.
+
 ### Stopping (read this before typing)
 
 `Memory.war = { ... }` **replaces** the whole war state. Change one switch
@@ -812,6 +822,8 @@ Memory.empire                         // claim target, scout queue, blacklist, a
 Status:
 
 ```js
+warStatus()                           // war at a glance: switches, phase, target, soldiers by kind and place,
+                                      // per room want/have, what is spawning, the next body, last soldiers created
 Game.gcl.level                        // room slots; the 100-tick summary shows rooms=owned/GCL
 _.filter(Game.creeps, c => c.memory.role === 'soldier').length
 _.filter(Game.creeps, c => c.memory.role === 'unclaimer').map(c => c.name + ' ' + c.pos)
