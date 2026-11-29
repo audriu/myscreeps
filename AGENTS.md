@@ -13,7 +13,7 @@ Instructions for coding agents working in this repository.
 - `default/` — self-contained Screeps colony AI (CommonJS modules, no external runtime dependencies). See [default/README.md](default/README.md) for full behaviour, console commands, and configuration tables.
   - `main.js` — game loop (`module.exports.loop`), per-stage `guard()` error isolation, periodic console summaries, pixel generation.
   - `config.js` — all tunables (population caps, planner, defense, links, war, courier, terminal, expansion, reclaim, CPU thresholds).
-  - `util.js` — caches, movement/traffic (`travel`: room routes and exit waypoints for trips to other rooms), room helpers, logging.
+  - `util.js` — caches, movement/traffic (`travel`: room routes and exit waypoints for trips to other rooms; `safe: true` keeps out of other players' rooms with towers), room helpers, logging.
   - `bodies.js` — body plans scaled to room energy budget.
   - `roomState.js` — per-tick room snapshot, structure index, creep index, and loot discovery (`findLoot`).
   - `planner.js` — checkerboard layout around the first spawn, spawn un-boxing, road/rampart placement (key structures and the min-cut perimeter), cleanup of off-grid inactive structures.
@@ -23,9 +23,9 @@ Instructions for coding agents working in this repository.
   - `war.js` — console-driven offence via `Memory.war` (`soldier` and `unclaimer` roles, muster, rally, march, the squad's way into the target (`plan`: walk around or break the weakest wall), closest-first clearing, final sweep, controller strikes).
   - `defense.js` — tower targeting/healing/repairing, safe mode triggers, worker rampart fortification thresholds.
   - `logistics.js` — source/controller/storage links and cross-room terminal energy balancing.
-  - `empire.js` — cross-room helpers, couriers, scouting, automatic and manual claiming (`Memory.empire.claim`), reclaiming lost rooms, room release (`Memory.empire.release`).
+  - `empire.js` — cross-room helpers, couriers, scouting (also of rooms around salvage bases), automatic and manual claiming (`Memory.empire.claim`), reclaiming lost rooms, room release (`Memory.empire.release`).
   - `remote.js` — remote mining of unowned neighbour rooms (`Memory.empire.remotes`): room choice, spawn requests for `remoteMiner`, `remoteHauler`, `reserver` and `guard`, retreat from invaders.
-  - `industry.js` — the hub (`Memory.empire.hub`), mineral mining, the terminal network, labs (reactions, upgrade and war boosts), the factory, the carry jobs for `chemist` and idle haulers (`moves`), and `porter`s that carry other players' leftovers out of a room with no store of ours.
+  - `industry.js` — the hub (`Memory.empire.hub`), mineral mining, the terminal network, labs (reactions, upgrade and war boosts), the factory, the carry jobs for `chemist` and idle haulers (`moves`), and `porter`s that carry other players' leftovers out of a room with no store of ours or out of rooms nobody holds (salvage).
   - `adopt.js` — one-time `Memory` migration and legacy creep adoption.
 - `tools/sim/` — offline simulator (`fetch.js`, `run.js`, `engine.js`, `constants.js`) that runs `default/` against real room snapshots in `tools/sim/data/` (gitignored). See [tools/sim/README.md](tools/sim/README.md).
 - `README.md` — top-level overview and quick commands.

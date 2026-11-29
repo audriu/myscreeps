@@ -112,6 +112,12 @@ function record(room, force) {
         filter: c => c.owner && c.owner.username !== me && c.owner.username !== 'Invader' && util.hasParts(c, [ATTACK, RANGED_ATTACK]),
     }).length;
     if (armed) intel.armed = armed;
+    // Stores other players left here that anyone may empty (industry.planSalvage).
+    const salvage = industry.salvageIn(room);
+    if (salvage.n) {
+        intel.loot = salvage.n;
+        if (salvage.b) intel.lootB = salvage.b;
+    }
 }
 
 /** Record intel for visible rooms that are not ours. */
@@ -444,6 +450,58 @@ function planExpansion(wants, states) {
     util.log('Expansion target: ' + scored[0].name + ' (from ' + scored[0].from + ')');
 }
 
+/** Map coordinates of a room (W and S negative) and back. */
+function worldXY(name) {
+    const m = /^([WE])(\d+)([NS])(\d+)$/.exec(name);
+    if (!m) return null;
+    return { x: m[1] === 'W' ? -Number(m[2]) - 1 : Number(m[2]), y: m[3] === 'S' ? -Number(m[4]) - 1 : Number(m[4]) };
+}
+
+function worldName(x, y) {
+    return (x < 0 ? 'W' + (-x - 1) : 'E' + x) + (y < 0 ? 'S' + (-y - 1) : 'N' + y);
+}
+
+/**
+ * Rooms around the salvage bases that nobody has seen for a while get a scout, so
+ * leftovers of players who left are found (config.industry.salvageRange, Scout).
+ */
+function planSalvageScouting(wants, states) {
+    const cfg = config.industry;
+    if (!cfg.enabled || !cfg.salvage) return;
+    const e = ensure();
+    // Every 500 ticks is plenty for rooms that are scouted every salvageScout ticks.
+    if (util.heap.salvageScoutAt && Game.time - util.heap.salvageScoutAt < 500 && !e.scoutQueue.length) return;
+    util.heap.salvageScoutAt = Game.time;
+    const bases = industry.salvageBases(states);
+    if (!bases.length) return;
+    e.scoutAt = e.scoutAt || {};
+    const seen = {};
+    const r = cfg.salvageRange;
+    let base = null;
+    for (let i = 0; i < bases.length && e.scoutQueue.length < 12; i++) {
+        const c = worldXY(bases[i].name);
+        if (!c) continue;
+        for (let dx = -r; dx <= r && e.scoutQueue.length < 12; dx++) {
+            for (let dy = -r; dy <= r && e.scoutQueue.length < 12; dy++) {
+                const name = worldName(c.x + dx, c.y + dy);
+                if (seen[name]) continue;
+                seen[name] = true;
+                const intel = e.intel[name];
+                if (intel && Game.time - intel.t < cfg.salvageScout) continue;
+                if (e.scoutAt[name] && Game.time - e.scoutAt[name] < 5000) continue;
+                if (Game.rooms[name] || util.isOwned(name) || e.scoutQueue.indexOf(name) !== -1 || !roomStatusOk(name)) continue;
+                e.scoutQueue.push(name);
+                e.scoutAt[name] = Game.time;
+                if (!base) base = bases[i].name;
+            }
+        }
+    }
+    if (base || e.scoutQueue.length) {
+        const from = base || bases[0].name;
+        if (!wants.some(w => w.role === 'scout')) addWant(wants, { role: 'scout', spawnIn: from, home: from, count: 1, priority: 100 });
+    }
+}
+
 function run() {
     const e = ensure();
     watchGcl(e);
@@ -459,6 +517,7 @@ function run() {
     remote.plan(wants, states, record);
     planExpansion(wants, states);
     industry.planPorters(wants, states);
+    planSalvageScouting(wants, states);
     e.wants = wants;
     industry.plan(states);
 

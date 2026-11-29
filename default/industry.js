@@ -123,14 +123,80 @@ function outlet(st) {
     return best;
 }
 
+// Stores nobody can empty.
+const NO_WITHDRAW = { [STRUCTURE_NUKER]: true, [STRUCTURE_POWER_BANK]: true, [STRUCTURE_INVADER_CORE]: true };
+
+/** What a store holds that is worth a porter's trip: all but energy, and energy only in a big pile (salvageEnergyMin). */
+function worth(store) {
+    const e = store[RESOURCE_ENERGY] || 0;
+    return nonEnergy(store) + (e >= CFG.salvageEnergyMin ? e : 0);
+}
+
+/** Of that, the compounds a lab can boost with. */
+function boostWorth(store) {
+    let n = 0;
+    for (const r in store) if (store[r] > 0 && isBoost(r)) n += store[r];
+    return n;
+}
+
+function isBoost(r) {
+    for (const part in BOOSTS) if (BOOSTS[part][r]) return true;
+    return false;
+}
+
+/**
+ * Stores anyone may empty in a room we do not own: structures of nobody or of
+ * other players that no rampart (other than a public one) covers, ruins and
+ * tombstones.
+ */
+function foreignLoot(room) {
+    return util.cache(room.name + '|salvage', () => {
+        const all = room.find(FIND_STRUCTURES);
+        const sealed = {};
+        for (let i = 0; i < all.length; i++) {
+            const s = all[i];
+            if (s.structureType === STRUCTURE_RAMPART && !s.my && !s.isPublic) sealed[s.pos.x * 50 + s.pos.y] = true;
+        }
+        const out = [];
+        const add = s => {
+            if (s.store && !s.my && !NO_WITHDRAW[s.structureType] && !sealed[s.pos.x * 50 + s.pos.y] && worth(s.store) > 0) out.push(s);
+        };
+        for (let i = 0; i < all.length; i++) add(all[i]);
+        const ruins = room.find(FIND_RUINS);
+        for (let i = 0; i < ruins.length; i++) add(ruins[i]);
+        const graves = room.find(FIND_TOMBSTONES);
+        for (let i = 0; i < graves.length; i++) add(graves[i]);
+        return out;
+    });
+}
+
+/**
+ * What lies to be salvaged in a room we do not own (for the intel): totals in
+ * structures only, as ruins and tombstones are gone before a porter arrives.
+ */
+function salvageIn(room) {
+    let n = 0;
+    let b = 0;
+    const list = foreignLoot(room);
+    for (let i = 0; i < list.length; i++) {
+        if (!list[i].structureType) continue;
+        n += worth(list[i].store);
+        b += boostWorth(list[i].store);
+    }
+    return { n, b };
+}
+
 /** What a porter loads next in this room: the most valuable leftover first. { s, r } or null. */
-function porterLoad(st) {
+function porterLoad(room) {
+    const owned = room.controller && room.controller.my;
+    const list = owned ? roomState.get(room).lootOther : foreignLoot(room);
     let best = null;
     let bestRank = Infinity;
-    for (let i = 0; i < st.lootOther.length; i++) {
-        const s = st.lootOther[i];
+    for (let i = 0; i < list.length; i++) {
+        const s = list[i];
         for (const r in s.store) {
-            if (r === RESOURCE_ENERGY || !(s.store[r] > 0)) continue;
+            if (!(s.store[r] > 0)) continue;
+            if (r === RESOURCE_ENERGY && (owned || s.store[r] < CFG.salvageEnergyMin)) continue;
             const rank = porterRank(r);
             if (rank < bestRank) {
                 bestRank = rank;
@@ -141,29 +207,114 @@ function porterLoad(st) {
     return best;
 }
 
-/** Boosts first (strongest tier first), then batteries, then the rest. */
+/** Boosts first (strongest tier first), then batteries, then the rest, energy last. */
 function porterRank(r) {
+    if (r === RESOURCE_ENERGY) return 30;
     if (r === RESOURCE_BATTERY) return 10;
-    for (const part in BOOSTS) if (BOOSTS[part][r]) return 5 - r.length;
+    if (isBoost(r)) return 5 - r.length;
     return 20 - r.length;
 }
 
 /** Porters for every room whose leftovers have to leave it: spawned by the outlet room. */
 function planPorters(wants, states) {
+    const load = {};
     for (let i = 0; i < states.length; i++) {
         const st = states[i];
         const to = outlet(st);
         if (!to || st.hostiles.length) continue;
         const toSt = roomState.get(Game.rooms[to]);
+        const spawnIn = toSt.activeSpawns.length ? to : st.name;
+        load[spawnIn] = (load[spawnIn] || 0) + CFG.porters;
         wants.push({
             role: 'porter',
-            spawnIn: toSt.activeSpawns.length ? to : st.name,
+            spawnIn,
             home: to,
             count: CFG.porters,
             // Above upgraders: a poor outlet room would otherwise never get to them.
             priority: 520,
             match: { from: st.name },
             memory: { from: st.name },
+            bodyKey: 'courier',
+        });
+    }
+    planSalvage(wants, states, load);
+}
+
+/**
+ * Can porters empty this room we do not own? Nobody holds or reserves it (a player
+ * who still does is at war with us, not gone), no keepers, no invader core, no armed
+ * players, and enough lies there (salvageMin).
+ */
+function salvageable(name, intel) {
+    if (!intel || util.isOwned(name) || util.isAvoided(name)) return false;
+    if (intel.owner || intel.keeper || intel.core || intel.armed) return false;
+    if (intel.reserved && intel.reserved !== util.myName()) return false;
+    return (intel.loot || 0) >= CFG.salvageMin;
+}
+
+/** Rooms of ours that send porters out: terminal, storage with room, a spawn, no fight. */
+function salvageBases(states) {
+    return states.filter(s => s.terminal && s.storageActive && s.activeSpawns.length && !s.hostiles.length &&
+        s.storage.store.getFreeCapacity() >= 50000);
+}
+
+/** Rooms by road from `name` to a room, cached for a while (a route search is costly). */
+function roadLength(name, to) {
+    const h = util.heap.roads || (util.heap.roads = {});
+    const key = name + '>' + to;
+    const hit = h[key];
+    if (hit && Game.time - hit.t < 5000) return hit.n;
+    // The way porters walk: around other players' rooms with towers.
+    const route = util.roomRoute(name, to, null, true);
+    const n = route ? route.length : Infinity;
+    h[key] = { t: Game.time, n };
+    return n;
+}
+
+/**
+ * Leftovers in rooms we do not own (Memory.empire.intel[room].loot, seen by scouts,
+ * remote creeps and porters): the richest rooms first, boosts counting most, up to
+ * salvageRooms at a time, each emptied by porters from the nearest base within
+ * salvageRange rooms by road that keeps no more than `porters` of them.
+ */
+function planSalvage(wants, states, load) {
+    const e = Memory.empire;
+    if (!CFG.enabled || !CFG.salvage || !e || !e.intel) return;
+    const bases = salvageBases(states);
+    if (!bases.length) return;
+    const list = [];
+    for (const name in e.intel) {
+        const intel = e.intel[name];
+        if (!salvageable(name, intel) || Game.time - intel.t > CFG.salvageStale) continue;
+        list.push({ name, score: intel.loot + 4 * (intel.lootB || 0) });
+    }
+    list.sort((a, b) => b.score - a.score);
+    let rooms = 0;
+    for (let i = 0; i < list.length && rooms < CFG.salvageRooms; i++) {
+        const c = list[i];
+        let from = null;
+        let bestD = Infinity;
+        for (let j = 0; j < bases.length; j++) {
+            const b = bases[j].name;
+            if ((load[b] || 0) >= CFG.porters || util.roomDistance(b, c.name) > CFG.salvageRange) continue;
+            const d = roadLength(c.name, b);
+            if (d <= CFG.salvageRange && d < bestD) {
+                bestD = d;
+                from = b;
+            }
+        }
+        if (!from) continue;
+        const count = Math.min(CFG.porters - (load[from] || 0), Math.ceil(e.intel[c.name].loot / 10000));
+        load[from] = (load[from] || 0) + count;
+        rooms++;
+        wants.push({
+            role: 'porter',
+            spawnIn: from,
+            home: from,
+            count,
+            priority: 520,
+            match: { from: c.name },
+            memory: { from: c.name },
             bodyKey: 'courier',
         });
     }
@@ -696,5 +847,5 @@ function wantsFactory() {
 
 module.exports = {
     run, plan, moves, destination, chemistWanted, terminalFee, wantsMineral, wantsFactory,
-    hubName, isHub, hubState, boostLab, nonEnergy, warehouse, outlet, porterLoad, planPorters,
+    hubName, isHub, hubState, boostLab, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
 };

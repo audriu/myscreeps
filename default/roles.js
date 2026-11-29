@@ -2093,9 +2093,11 @@ function mineralMiner(creep, m) {
 }
 
 /**
- * Empties the stores another player left in `m.from` (a room with no store of
- * its own) into our terminal or storage in `m.home`: loads until full or until
- * nothing is left, then unloads everything before going back.
+ * Empties stores other players left in `m.from` (a room of ours with no store of
+ * its own, or a room nobody holds) into our terminal or storage in `m.home`:
+ * loads until full or until nothing is left, then unloads everything before
+ * going back. Travels around other players' rooms with towers, and turns home
+ * when armed enemies are about outside our rooms.
  */
 function porter(creep, m) {
     const st = homeState(creep);
@@ -2104,15 +2106,26 @@ function porter(creep, m) {
         return;
     }
     if (creep.store.getUsedCapacity() === 0) m.full = false;
+    const abroad = !creep.room.controller || !creep.room.controller.my;
+    const danger = abroad && creep.room.find(FIND_HOSTILE_CREEPS, { filter: c => util.hasParts(c, [ATTACK, RANGED_ATTACK]) }).length > 0;
+    if (danger) {
+        empire.record(creep.room, true);
+        if (creep.store.getUsedCapacity() > 0) m.full = true;
+        else {
+            util.travel(creep, st.anchor, { range: 4, safe: true });
+            return;
+        }
+    }
     if (!m.full) {
         const fromRoom = Game.rooms[m.from];
         if (creep.room.name !== m.from || !fromRoom) {
-            util.travel(creep, new RoomPosition(25, 25, m.from), { range: 20 });
+            util.travel(creep, new RoomPosition(25, 25, m.from), { range: 20, safe: true });
             return;
         }
-        const job = industry.porterLoad(roomState.get(fromRoom));
+        const job = industry.porterLoad(fromRoom);
         if (!job) {
             // All gone: what is on board goes home, then the porter helps the haulers there.
+            if (abroad) empire.record(fromRoom, true);
             if (creep.store.getUsedCapacity() > 0) m.full = true;
             else m.role = 'hauler';
             return;
@@ -2128,9 +2141,13 @@ function porter(creep, m) {
         } else if (creep.store.getUsedCapacity() > 0) {
             m.full = true;
         } else {
-            util.warn(m.from + ': a porter cannot take ' + job.r + ' from the ' + job.s.structureType + ' (' + res + ')');
+            util.warn(m.from + ': a porter cannot take ' + job.r + ' from the ' + (job.s.structureType || 'ruin') + ' (' + res + ')');
             m.role = 'hauler';
         }
+        return;
+    }
+    if (creep.room.name !== st.name) {
+        util.travel(creep, st.storage || st.terminal || st.anchor, { safe: true });
         return;
     }
     let type = null;

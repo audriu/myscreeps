@@ -199,6 +199,19 @@ module.exports = {
         // first, to the nearest owned room with a terminal within `porterRange` rooms by road.
         porters: 3,
         porterRange: 3,
+        // Salvage: stores of players who left, in rooms nobody owns or reserves (no keepers,
+        // invader cores or armed players), found by scouts and any creep passing by. Porters
+        // (priority 520: after miners and haulers, before upgraders) from the nearest base
+        // (our terminal, storage with 50k room, a spawn)
+        // within salvageRange rooms by a road around other players' towers carry them home:
+        // boosts first, then batteries, the rest, and energy from piles of salvageEnergyMin.
+        salvage: true,
+        salvageRange: 5,
+        salvageMin: 2000,       // units in a room before porters go
+        salvageEnergyMin: 10000,
+        salvageRooms: 3,        // rooms emptied at once, the richest (boosts counting 5x) first
+        salvageScout: 20000,    // ticks before a room around a base is scouted again
+        salvageStale: 40000,    // older intel sends no porters (the room is scouted again first)
         factoryMin: 5000,       // batteries in the empire before the hub builds a factory (RCL7)
     },
 

@@ -513,6 +513,38 @@ it uses up our RCL allowance: while theirs stands, ours cannot be built.
    leftovers of MadDokMike: 1 terminal`).
 4. Our terminal is then built next to their storage.
 
+### Salvage: leftovers in rooms nobody holds
+
+Players who left (respawned or quit) leave storages, terminals, labs and
+factories full of minerals and compounds in rooms that are neither owned nor
+reserved now. Anyone may empty them unless a rampart (not public) covers them.
+
+- **Finding them**: whenever one of our creeps sees a room that is not ours,
+  its intel (`Memory.empire.intel[ROOM]`) records `loot` (everything but
+  energy in those structures, plus energy in piles of `salvageEnergyMin`) and
+  `lootB` (the boost compounds among it). Rooms within `salvageRange` (5) of a
+  base that nobody has seen for `salvageScout` (20000) ticks get a scout.
+- **Which rooms**: no owner, no reservation but ours, no keepers, no invader
+  core, no armed players seen, at least `salvageMin` (2000) units, intel not
+  older than `salvageStale` (40000). The richest first (boosts count five
+  times), `salvageRooms` (3) at a time.
+- **Who goes**: `porter`s (CARRY/MOVE, priority 520: after miners and
+  haulers, before upgraders) from the nearest base by road within
+  `salvageRange`: an owned room with our terminal, a storage with 50k free
+  and a spawn. A base keeps `porters` (3) at most, its own leftover room
+  included; a room gets one porter per 10000 units, up to that.
+- **The trip**: porters walk around other players' rooms with towers and
+  around invader cores (`util.travel(..., { safe: true })`), load until full
+  (boosts first, strongest tier first, then batteries, the rest, energy
+  last), unload everything at home, from where the terminal ships it to the
+  hub. Armed enemies in a room that is not ours send them home (with what
+  they carry) and mark the room in the intel, which stops the trips there.
+  A porter that finds nothing left becomes a hauler at home.
+- In the simulator, W49N27 (SupernovaCode's storage and terminal next to
+  W48N27, 265k units, 226k of them boosts) gave the hub 84k in 4000 ticks,
+  6000 each of XUH2O and XLHO2 among it, for about 2% less upgrading
+  empire-wide.
+
 ### Labs
 
 Built in the hub only, in one cluster near the storage (`plan.labs`: two
@@ -568,6 +600,9 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `goals` | `[{ res: 'GH', keep: 3000 }]` | what the labs make |
 | `warBoosts`, `boostRange` | ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE; 4 | boost per lab in war; how far soldiers come from |
 | `porters`, `porterRange` | 3; 3 | porters emptying another player's stores in a room with no store of ours; how far (rooms by road) they carry it |
+| `salvage`, `salvageRange` | true; 5 | empty stores of players who left in rooms nobody holds; how far from a base (rooms by road around towers) |
+| `salvageMin`, `salvageEnergyMin` | 2000; 10000 | units in a room before porters go; energy pile in one store worth taking |
+| `salvageRooms`, `salvageScout`, `salvageStale` | 3; 20000; 40000 | rooms emptied at once; ticks between scouting a room around a base; intel older than this sends no porters |
 | `factoryMin` | 5000 | batteries in the empire before a factory is built |
 
 ## Colonizing
