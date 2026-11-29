@@ -440,6 +440,12 @@ JSON.stringify(Memory.empire.remotes)       // { W45N28: { home, t, src: [{ id, 
 delete Memory.empire.remotes.W45N28         // give one up now (it may be picked again)
 Memory.empire.remoteSkip.W45N28 = Game.time + 50000   // do not pick it again for 50000 ticks
 delete Memory.empire.remoteSkip.W45N28      // allow a skipped room again
+// Hand-pick a room the picker never looks at (only rooms next to an owned room are
+// candidates, and towers a player left behind count as towers). Source id and
+// positions from the room; d and c are rough tiles from home (they set lead times).
+// core: Game.time sends a guard to break an invader core first; reservers then
+// wear the Invader reservation down and reserve the room for us.
+Memory.empire.remotes.W52N25 = { home: 'W51N26', t: Game.time, cx: 12, cy: 40, core: Game.time, src: [{ id: '59bbc4012052a716c3ce7380', x: 19, y: 18, d: 90, c: 70 }] }
 _.filter(Game.creeps, c => c.memory.remote).map(c => c.name + ' ' + c.pos)
 ```
 
