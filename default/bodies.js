@@ -83,26 +83,48 @@ function ranger(energy) {
 }
 
 /**
- * Melee soldier: ATTACK/MOVE pairs, leftover energy buys TOUGH/MOVE pairs (max 50 parts).
+ * Fighter: `part`/MOVE pairs with a share of TOUGH/MOVE pairs (config.war.tough) in front,
+ * the most pairs the energy buys (max 50 parts); energy still left buys more TOUGH/MOVE.
  * One MOVE per other part: a TOUGH without its MOVE halves the pace on plains and makes a
  * swamp tile take four times as long, so the soldier arrives late or not at all.
  */
+function fighter(energy, part, cost) {
+    const share = util.clamp(config.war.tough || 0, 0, 0.9);
+    let pairs = 1;
+    let tough = 0;
+    for (let n = 25; n >= 1; n--) {
+        const t = Math.round(n * share);
+        if ((n - t) * cost + t * 60 <= energy) {
+            pairs = n;
+            tough = t;
+            break;
+        }
+    }
+    const main = Math.max(1, pairs - tough);
+    tough += spareTough(energy, main * cost + tough * 60, (main + tough) * 2, 25);
+    return assemble({ tough, [part]: main, move: main + tough });
+}
+
+/** TOUGH/MOVE pairs (60 each) that the energy left over buys, within 50 parts and at most max. */
+function spareTough(energy, used, parts, max) {
+    return util.clamp(Math.floor((energy - used) / 60), 0, Math.min(max, Math.floor((50 - parts) / 2)));
+}
+
+/** Melee soldier: ATTACK/MOVE and TOUGH/MOVE pairs. */
 function soldier(energy) {
-    const units = util.clamp(Math.floor(Math.max(130, energy) / 130), 1, 22);
-    const tough = util.clamp(Math.floor((energy - units * 130) / 60), 0, Math.min(6, Math.floor((50 - units * 2) / 2)));
-    return assemble({ tough, attack: units, move: units + tough });
+    return fighter(energy, ATTACK, 130);
 }
 
-/** Ranged soldier: RANGED_ATTACK/MOVE pairs (max 50 parts). */
+/** Ranged soldier: RANGED_ATTACK/MOVE and TOUGH/MOVE pairs. */
 function marksman(energy) {
-    const units = util.clamp(Math.floor(Math.max(200, energy) / 200), 1, 25);
-    return assemble({ ranged_attack: units, move: units });
+    return fighter(energy, RANGED_ATTACK, 200);
 }
 
-/** Healer: HEAL/MOVE pairs (max 50 parts). */
+/** Healer: HEAL/MOVE pairs, leftover energy buys TOUGH/MOVE pairs (max 50 parts). */
 function healer(energy) {
     const units = util.clamp(Math.floor(Math.max(300, energy) / 300), 1, 25);
-    return assemble({ heal: units, move: units });
+    const tough = spareTough(energy, units * 300, units * 2, 6);
+    return assemble({ tough, heal: units, move: units + tough });
 }
 
 function claimer(energy) {

@@ -1,4 +1,4 @@
-/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap[=FLOOR]] [--unclaim[=N]] [--spawndiag] [--data=DIR]
+/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--spawndiag] [--data=DIR]
  * Room data comes from tools/sim/data (see fetch.js). */
 const fs = require('fs');
 const path = require('path');
@@ -19,7 +19,7 @@ const lostArg = args.find(a => a.startsWith('--lost='));       // --lost=ROOM (c
 const spawnDiag = args.includes('--spawndiag');
 const hostileArg = args.find(a => a.startsWith('--hostile=')); // --hostile=ROOM (another player's room with a guard)
 const warArg = args.find(a => a.startsWith('--war='));         // --war=TARGET:TICK (muster from tick 1, target set at TICK)
-const cheapArg = args.find(a => a === '--cheap' || a.startsWith('--cheap=')); // --cheap[=FLOOR] (low-energy muster from tick 1)
+const cheapArg = args.find(a => a === '--cheap' || a.startsWith('--cheap=')); // --cheap (low-energy muster from tick 1)
 const gclArg = args.find(a => a.startsWith('--gcl='));         // --gcl=N (Game.gcl.level)
 const gclRaiseArg = args.find(a => a.startsWith('--gclraise=')); // --gclraise=TICK (GCL level +1 at that tick)
 const releaseArg = args.find(a => a.startsWith('--release=')); // --release=ROOM:TICK (sets Memory.empire.release at that tick)

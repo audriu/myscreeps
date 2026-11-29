@@ -94,7 +94,7 @@ removed in a room we own (`remove() extension site of ...` in the events).
 
 War flags: `--war=TARGET:TICK` (muster from tick 1, target at TICK), `--go`
 (march at once), `--hostile=ROOM` (one of your snapshots turned into an enemy
-room with a guard), `--cheap[=FLOOR]`, `--unclaim[=N]`, `--nomuster` (no soldiers, e.g. unclaimers only). Enemy controllers run
+room with a guard), `--cheap`, `--unclaim[=N]`, `--nomuster` (no soldiers, e.g. unclaimers only). Enemy controllers run
 down, lose levels and go neutral; same-tick `attackController` hits stack like
 in the engine. Hostile rooms report `structures=` (owned) and `leftovers=`
 (ownerless) so the final sweep can be checked.

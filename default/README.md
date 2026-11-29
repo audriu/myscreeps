@@ -181,9 +181,13 @@ target changed or whose `unclaim` switch is off does the same.
 1. **Muster** (`Memory.war.muster = true`): every room at RCL `minRcl` (4)+
    with an active spawn, not in bootstrap and (unless `cheap`) with at least
    `minStorage` (20k) in storage keeps `maxPerRoom` (10) soldiers and
-   replaces losses: 30% healers, and of the fighters 30% ranged, the rest
-   melee (ATTACK/MOVE pairs, spare energy buys TOUGH/MOVE pairs, so every
-   part has its MOVE). Soldiers spawn at
+   replaces losses: 20% healers, and of the fighters 30% ranged, the rest
+   melee. Melee and ranged soldiers are ATTACK/MOVE or RANGED_ATTACK/MOVE
+   pairs with `tough` (30%) of the pairs TOUGH/MOVE, which take hits first;
+   healers are HEAL/MOVE pairs. For every kind spare energy buys more
+   TOUGH/MOVE pairs, so every part has its MOVE. Each soldier waits until the spawns
+   and extensions are full and is built from all of it: the biggest body the
+   room can make (up to 50 parts), never a small one. Soldiers spawn at
    priority 480: after miners, haulers and upgraders, before workers.
    Without a target they wait at home and fight anything that enters it.
 2. **Rally** (`Memory.war.target = 'E11N36'`): the squad gathers in the
@@ -261,12 +265,11 @@ path). Roads are never hit.
 
 ### Low-energy muster (`Memory.war.cheap`)
 
-`Memory.war.cheap = true` drops the storage gate, builds each soldier from
-whatever energy the room holds once it has `cheapMin` (300; `cheap = 500`
-sets another floor) instead of waiting for full extensions, and lets haulers
-spend the 40k energy normally kept in each terminal. Economy roles still
-spawn first. Weak rooms produce small soldiers (2-part rangers and healers);
-RCL8 rooms still build full 50-part fighters.
+`Memory.war.cheap = true` drops the storage gate and lets haulers spend the
+40k energy normally kept in each terminal. Soldiers are still built from the
+room's full spawn energy (they wait for full extensions), so rooms with
+empty storages take part without producing small soldiers. Economy roles
+still spawn first.
 
 ### Controller attack (`Memory.war.unclaim`)
 
@@ -328,7 +331,7 @@ controller neutral.
 | `target` | you | room to attack |
 | `go` | you / script | march now (tick it started) |
 | `rally`, `wave` | you (optional) / script | staging room; soldiers needed before marching |
-| `cheap` | you | low-energy muster (`true` or an energy floor) |
+| `cheap` | you | low-energy muster (`true`) |
 | `unclaim` | you | unclaimers per strike (`true` = 1, up to 8) |
 | `everything` | you | treat the target as an unrestricted room |
 | `since`, `safeUntil`, `cleared` | script | target set at, safe mode end, cleared at |
@@ -343,9 +346,9 @@ controller neutral.
 |---|---|---|
 | `maxPerRoom` | 10 | soldiers each eligible room keeps |
 | `minRcl`, `minStorage` | 4, 20000 | eligibility (storage gate off with `cheap`) |
-| `cheapMin` | 300 | energy floor per soldier with `cheap` |
 | `priority` | 480 | spawn priority (unclaimers +10) |
-| `healers`, `ranged` | 0.3, 0.3 | squad mix |
+| `healers`, `ranged` | 0.2, 0.3 | squad mix |
+| `tough` | 0.3 | share of a melee or ranged soldier's pairs that are TOUGH/MOVE |
 | `closestFirst` | true | nearest target first |
 | `breach` | true | "nearest" is counted along the way (walking, or through the weakest wall or rampart when that is quicker); the squad breaks what stands in the way, strongest in front. `false`: straight-line distance |
 | `engageRange` | 5 | on the way: fight armed enemy creeps within this many tiles (0: walk past) |

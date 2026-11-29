@@ -91,13 +91,11 @@ module.exports = {
         maxPerRoom: 10,         // soldiers each room keeps while mustering
         minRcl: 4,
         minStorage: 20000,      // rooms with less stored energy sit the war out (ignored with Memory.war.cheap)
-        // Memory.war.cheap = true: low-energy muster. No storage gate, each soldier is
-        // built from the energy on hand once the room holds this much (capped at the
-        // room's capacity), and haulers spend the terminal reserve. A number instead
-        // of true sets the floor: Memory.war.cheap = 500.
-        cheapMin: 300,
+        // Memory.war.cheap = true: low-energy muster. No storage gate and haulers spend the
+        // terminal reserve; soldiers are still built from the room's full spawn energy.
         priority: 480,          // below miners/haulers/upgraders, above builders
-        healers: 0.3,           // share of the squad that heals
+        healers: 0.2,           // share of the squad that heals (2 of 10)
+        tough: 0.3,             // share of a melee or ranged soldier's non-MOVE parts that are TOUGH (hit first)
         ranged: 0.3,            // share of the fighters that shoot (the rest are melee)
         // Last stage in the target: once no uncovered enemy is left, hit the closest thing with
         // hit points that is not ours: ramparts, walls, containers, covered and ownerless

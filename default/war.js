@@ -42,28 +42,25 @@ function composition(st) {
 }
 
 /**
- * Low-energy muster (Memory.war.cheap = true, or a number for the floor):
- * the storage gate is dropped, soldiers are built from whatever energy the
- * room holds once it reaches the floor, and the terminal reserve is spent.
- * Returns the energy floor for this room, or 0 when the mode is off.
+ * Low-energy muster (Memory.war.cheap = true): the storage gate is dropped
+ * and the terminal reserve is spent. Soldiers are still built as big as the
+ * room's full spawn energy allows.
  */
-function cheapFloor(st) {
+function cheapMode() {
     const w = state();
-    if (!w || !w.cheap) return 0;
-    const floor = typeof w.cheap === 'number' && w.cheap > 0 ? w.cheap : config.war.cheapMin;
-    return st ? Math.min(st.cap, floor) : floor;
+    return !!(w && w.cheap);
 }
 
 /** Energy haulers leave in a terminal: none while a low-energy muster is on. */
 function terminalKeep() {
-    return cheapFloor() ? 0 : config.terminal.keep;
+    return cheapMode() ? 0 : config.terminal.keep;
 }
 
 /** Does this room take part in the war effort right now? */
 function roomEligible(st) {
     const cfg = config.war;
     if (st.rcl < cfg.minRcl || st.bootstrap || !st.activeSpawns.length) return false;
-    if (!cheapFloor(st) && st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) < cfg.minStorage) return false;
+    if (!cheapMode() && st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) < cfg.minStorage) return false;
     return true;
 }
 
@@ -768,4 +765,4 @@ function safeModeActive(w) {
     return !!(w && w.safeUntil && Game.time < w.safeUntil);
 }
 
-module.exports = { KINDS, state, soldiers, composition, roomEligible, cheapFloor, terminalKeep, unclaimWant, unclaimGo, enemyController, sparesEnergy, sweepTargets, rallyPos, safeModeActive, unrestricted, power, plan, way, step, around, beside, freeSpot, occupants, run };
+module.exports = { KINDS, state, soldiers, composition, roomEligible, cheapMode, terminalKeep, unclaimWant, unclaimGo, enemyController, sparesEnergy, sweepTargets, rallyPos, safeModeActive, unrestricted, power, plan, way, step, around, beside, freeSpot, occupants, run };
