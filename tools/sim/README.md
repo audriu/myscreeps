@@ -90,7 +90,11 @@ controller level, `--hub=ROOM` sets `Memory.empire.hub`, `--boost` sets
 `leftovers=[...]` for stores of other players, `mineral=` once an extractor
 stands). Construction sites of other players in a snapshot are loaded
 too: they take their tile, count against the RCL allowance and can be
-removed in a room we own (`remove() extension site of ...` in the events).
+removed in a room we own (`remove() extension site of ...` in the events). Their storages and terminals in a room we own can be emptied but take
+no deposits (`transfer` returns `ERR_RCL_NOT_ENOUGH`), as in the live
+game: nothing reached MadDokMike's storage in W46N27 in two weeks. Porters
+going to and from a room need every room on their road loaded, e.g.
+`W46N27,W47N27,W46N29` (the hub) and the rooms between.
 
 War flags: `--war=TARGET:TICK` (muster from tick 1, target at TICK), `--go`
 (march at once), `--hostile=ROOM` (one of your snapshots turned into an enemy

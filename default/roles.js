@@ -2093,6 +2093,62 @@ function mineralMiner(creep, m) {
 }
 
 /**
+ * Empties the stores another player left in `m.from` (a room with no store of
+ * its own) into our terminal or storage in `m.home`: loads until full or until
+ * nothing is left, then unloads everything before going back.
+ */
+function porter(creep, m) {
+    const st = homeState(creep);
+    if (!st) {
+        recycle(creep);
+        return;
+    }
+    if (creep.store.getUsedCapacity() === 0) m.full = false;
+    if (!m.full) {
+        const fromRoom = Game.rooms[m.from];
+        if (creep.room.name !== m.from || !fromRoom) {
+            util.travel(creep, new RoomPosition(25, 25, m.from), { range: 20 });
+            return;
+        }
+        const job = industry.porterLoad(roomState.get(fromRoom));
+        if (!job) {
+            // All gone: what is on board goes home, then the porter helps the haulers there.
+            if (creep.store.getUsedCapacity() > 0) m.full = true;
+            else m.role = 'hauler';
+            return;
+        }
+        if (!creep.pos.isNearTo(job.s)) {
+            util.travel(creep, job.s);
+            return;
+        }
+        const free = creep.store.getFreeCapacity();
+        const res = creep.withdraw(job.s, job.r);
+        if (res === OK) {
+            if (free - Math.min(free, job.s.store[job.r]) <= 0) m.full = true;
+        } else if (creep.store.getUsedCapacity() > 0) {
+            m.full = true;
+        } else {
+            util.warn(m.from + ': a porter cannot take ' + job.r + ' from the ' + job.s.structureType + ' (' + res + ')');
+            m.role = 'hauler';
+        }
+        return;
+    }
+    let type = null;
+    for (const r in creep.store) if (creep.store[r] > 0) type = r;
+    let dest = type === RESOURCE_ENERGY ? (st.storageActive ? st.storage : st.terminal) : industry.destination(st, type, null);
+    if (!dest || dest.store.getFreeCapacity(type) <= 0) dest = st.storageActive && st.storage.store.getFreeCapacity(type) > 0 ? st.storage : st.terminal;
+    if (!dest) {
+        recycle(creep);
+        return;
+    }
+    if (!creep.pos.isNearTo(dest)) {
+        util.travel(creep, dest);
+        return;
+    }
+    creep.transfer(dest, type);
+}
+
+/**
  * Carries for the labs, the factory and the terminal: whatever industry.moves
  * lists for the room, one load at a time.
  */
@@ -2121,7 +2177,7 @@ function chemist(creep, m) {
 
 const ROLES = {
     miner, hauler, upgrader, worker, courier, defender, claimer, scout, soldier, unclaimer,
-    remoteMiner, remoteHauler, reserver, guard, mineralMiner, chemist,
+    remoteMiner, remoteHauler, reserver, guard, mineralMiner, chemist, porter,
 };
 
 function run(creep) {

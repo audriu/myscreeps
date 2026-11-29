@@ -19,13 +19,13 @@ Instructions for coding agents working in this repository.
   - `planner.js` — checkerboard layout around the first spawn, spawn un-boxing, road/rampart placement (key structures and the min-cut perimeter), cleanup of off-grid inactive structures.
   - `mincut.js` — max-flow minimum cut between room exits and the base: the perimeter rampart tiles.
   - `spawner.js` — population targets and priority-ordered spawning.
-  - `roles.js` — creep behaviours (`miner`, `hauler`, `upgrader`, `worker`, `defender`, `claimer`, `courier`, `scout`, the remote roles, `mineralMiner`, `chemist`, plus war roles).
+  - `roles.js` — creep behaviours (`miner`, `hauler`, `upgrader`, `worker`, `defender`, `claimer`, `courier`, `scout`, the remote roles, `mineralMiner`, `chemist`, `porter`, plus war roles).
   - `war.js` — console-driven offence via `Memory.war` (`soldier` and `unclaimer` roles, muster, rally, march, the squad's way into the target (`plan`: walk around or break the weakest wall), closest-first clearing, final sweep, controller strikes).
   - `defense.js` — tower targeting/healing/repairing, safe mode triggers, worker rampart fortification thresholds.
   - `logistics.js` — source/controller/storage links and cross-room terminal energy balancing.
   - `empire.js` — cross-room helpers, couriers, scouting, automatic and manual claiming (`Memory.empire.claim`), reclaiming lost rooms, room release (`Memory.empire.release`).
   - `remote.js` — remote mining of unowned neighbour rooms (`Memory.empire.remotes`): room choice, spawn requests for `remoteMiner`, `remoteHauler`, `reserver` and `guard`, retreat from invaders.
-  - `industry.js` — the hub (`Memory.empire.hub`), mineral mining, the terminal network, labs (reactions, upgrade and war boosts), the factory, and the carry jobs for `chemist` and idle haulers (`moves`).
+  - `industry.js` — the hub (`Memory.empire.hub`), mineral mining, the terminal network, labs (reactions, upgrade and war boosts), the factory, the carry jobs for `chemist` and idle haulers (`moves`), and `porter`s that carry other players' leftovers out of a room with no store of ours.
   - `adopt.js` — one-time `Memory` migration and legacy creep adoption.
 - `tools/sim/` — offline simulator (`fetch.js`, `run.js`, `engine.js`, `constants.js`) that runs `default/` against real room snapshots in `tools/sim/data/` (gitignored). See [tools/sim/README.md](tools/sim/README.md).
 - `README.md` — top-level overview and quick commands.

@@ -194,6 +194,11 @@ module.exports = {
         // strongest boost in stock; soldiers from within boostRange rooms come by before they march.
         warBoosts: [ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE],
         boostRange: 4,
+        // A room with leftovers of another player and no storage or terminal of its own: their
+        // stores take no deposits, so `porters` (CARRY/MOVE, spawned there) carry it all, boosts
+        // first, to the nearest owned room with a terminal within `porterRange` rooms by road.
+        porters: 3,
+        porterRange: 3,
         factoryMin: 5000,       // batteries in the empire before the hub builds a factory (RCL7)
     },
 

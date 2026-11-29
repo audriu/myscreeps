@@ -423,6 +423,9 @@ class Creep extends RoomObject {
     transfer(target, res, amount) {
         if (!target || !target.store) return C.ERR_INVALID_TARGET;
         if (!this.pos.isNearTo(target)) return C.ERR_NOT_IN_RANGE;
+        // A store another player left in a room we own takes nothing in (live: nothing reached
+        // MadDokMike's storage in W46N27 in two weeks), though it can be emptied.
+        if (target.structureType && target.owner && !target.my && !target.isActive()) return C.ERR_RCL_NOT_ENOUGH;
         const have = this.store[res] || 0; if (!have) return C.ERR_NOT_ENOUGH_RESOURCES;
         const g = this._group('carry'); if (g !== C.OK) return g;
         const free = target.store.getFreeCapacity(res);

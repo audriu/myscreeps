@@ -87,6 +87,88 @@ function warehouse(st) {
     return best;
 }
 
+/** Do the stores other players left here hold at least 1000 of something that is not energy? */
+function hasLeftovers(st) {
+    let n = 0;
+    for (let i = 0; i < st.loot.length; i++) n += nonEnergy(st.loot[i].store);
+    return n >= 1000;
+}
+
+/**
+ * The owned room porters carry this room's leftovers to: only while the room has
+ * no storage or terminal of its own (their stores take no deposits, so nothing can
+ * be gathered here). The nearest room within porterRange with our terminal (it ships
+ * on to the hub) and room in storage; the hub wins a tie.
+ */
+function outlet(st) {
+    if (!CFG.enabled || st.storageActive || st.terminal || !hasLeftovers(st)) return null;
+    const rh = util.roomHeap(st.name);
+    if (rh.outlet && Game.time - rh.outlet.t < 100) return rh.outlet.v;
+    const hub = hubName();
+    let best = null;
+    let bestD = Infinity;
+    const rooms = util.ownedRooms();
+    for (let i = 0; i < rooms.length; i++) {
+        const o = roomState.get(rooms[i]);
+        if (o.name === st.name || !o.terminal || !o.storageActive || o.storage.store.getFreeCapacity() < 50000) continue;
+        const route = Game.map.findRoute(st.name, o.name);
+        if (route === ERR_NO_PATH || route.length > CFG.porterRange) continue;
+        const d = route.length - (o.name === hub ? 0.5 : 0);
+        if (d < bestD) {
+            bestD = d;
+            best = o.name;
+        }
+    }
+    rh.outlet = { t: Game.time, v: best };
+    return best;
+}
+
+/** What a porter loads next in this room: the most valuable leftover first. { s, r } or null. */
+function porterLoad(st) {
+    let best = null;
+    let bestRank = Infinity;
+    for (let i = 0; i < st.lootOther.length; i++) {
+        const s = st.lootOther[i];
+        for (const r in s.store) {
+            if (r === RESOURCE_ENERGY || !(s.store[r] > 0)) continue;
+            const rank = porterRank(r);
+            if (rank < bestRank) {
+                bestRank = rank;
+                best = { s, r };
+            }
+        }
+    }
+    return best;
+}
+
+/** Boosts first (strongest tier first), then batteries, then the rest. */
+function porterRank(r) {
+    if (r === RESOURCE_BATTERY) return 10;
+    for (const part in BOOSTS) if (BOOSTS[part][r]) return 5 - r.length;
+    return 20 - r.length;
+}
+
+/** Porters for every room whose leftovers have to leave it: spawned by the outlet room. */
+function planPorters(wants, states) {
+    for (let i = 0; i < states.length; i++) {
+        const st = states[i];
+        const to = outlet(st);
+        if (!to || st.hostiles.length) continue;
+        const toSt = roomState.get(Game.rooms[to]);
+        wants.push({
+            role: 'porter',
+            spawnIn: toSt.activeSpawns.length ? to : st.name,
+            home: to,
+            count: CFG.porters,
+            // Above upgraders: a poor outlet room would otherwise never get to them.
+            priority: 520,
+            match: { from: st.name },
+            memory: { from: st.name },
+            bodyKey: 'courier',
+        });
+    }
+}
+
 /**
  * Where a resource that is not energy goes inside this room. Away from the
  * hub: the terminal while the hub still takes it (it is shipped from there),
@@ -370,8 +452,10 @@ function build(st, list) {
         }
     }
 
-    // What other players left behind, tombstones and ruins.
-    for (let i = 0; i < st.lootOther.length; i++) {
+    // What other players left behind, tombstones and ruins (porters carry it out instead
+    // when the room has no store of its own).
+    const out = outlet(st);
+    for (let i = 0; i < st.lootOther.length && !out; i++) {
         const s = st.lootOther[i];
         const types = byWorth(s.store);
         // Into our own stores the most valuable first; into another player's storage the
@@ -612,5 +696,5 @@ function wantsFactory() {
 
 module.exports = {
     run, plan, moves, destination, chemistWanted, terminalFee, wantsMineral, wantsFactory,
-    hubName, isHub, hubState, boostLab, nonEnergy, warehouse,
+    hubName, isHub, hubState, boostLab, nonEnergy, warehouse, outlet, porterLoad, planPorters,
 };

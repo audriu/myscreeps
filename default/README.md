@@ -498,15 +498,20 @@ it uses up our RCL allowance: while theirs stands, ours cannot be built.
 
 1. Their stores get a rampart of ours once they hold 1000 of anything but
    energy: under it only we can withdraw.
-2. With no storage or terminal of our own in the room, everything is
-   gathered in their biggest storage (cheapest minerals first: if the game
-   refuses the deposit, the log says so and nothing more is moved).
+2. With no storage or terminal of our own in the room, their stores take
+   nothing in (the game refuses deposits into another player's store), so
+   `porter`s carry it all out: CARRY/MOVE pairs (priority 520, above
+   upgraders), `porters` (3) of them, spawned by the nearest owned room with
+   a terminal and room in its storage within `porterRange` (3) rooms by road
+   (the hub wins a tie). They load until full, boosts first (strongest tier
+   first), then batteries, then the rest, and unload it all into that
+   room's terminal or storage, from where the terminal network ships it to
+   the hub. A porter with nothing left to carry becomes a hauler there.
+   W46N27 to W47N27 in the simulator: every boost in the hub within 5000
+   ticks, batteries following.
 3. An empty leftover is removed by the planner (`removed the empty
    leftovers of MadDokMike: 1 terminal`).
-4. Our terminal is then built next to their storage. Its contents go
-   through the terminal to the hub; what the hub does not take goes to the
-   terminal room with the most free storage. Once their storage is empty it
-   is removed and ours is built.
+4. Our terminal is then built next to their storage.
 
 ### Labs
 
@@ -562,6 +567,7 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `labBatch`, `labMin` | 1000, 200 | product per reaction run; reagent stock a reaction needs |
 | `goals` | `[{ res: 'GH', keep: 3000 }]` | what the labs make |
 | `warBoosts`, `boostRange` | ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE; 4 | boost per lab in war; how far soldiers come from |
+| `porters`, `porterRange` | 3; 3 | porters emptying another player's stores in a room with no store of ours; how far (rooms by road) they carry it |
 | `factoryMin` | 5000 | batteries in the empire before a factory is built |
 
 ## Colonizing

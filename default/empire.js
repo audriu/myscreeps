@@ -458,6 +458,7 @@ function run() {
     planCouriers(wants, states);
     remote.plan(wants, states, record);
     planExpansion(wants, states);
+    industry.planPorters(wants, states);
     e.wants = wants;
     industry.plan(states);
 
