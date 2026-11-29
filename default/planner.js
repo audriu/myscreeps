@@ -867,7 +867,8 @@ function placeAll(room, st, ctx) {
 
     // Ramparts on critical structures come before everything else that is
     // optional: a bare tower or spawn is the first thing a raid takes down.
-    if (rcl >= PLAN.rampartsFromRcl) spend(placeRamparts(ctx, budget, defense.KEY_STRUCTURES));
+    // With a perimeter (config.defense.wallOnly) the city wall alone is kept up.
+    if (rcl >= PLAN.rampartsFromRcl && !defense.wallOnly(st)) spend(placeRamparts(ctx, budget, defense.KEY_STRUCTURES));
     if (used()) return;
     // ... and over what other players left full of minerals and compounds: under our
     // rampart only we can empty it.
@@ -977,7 +978,7 @@ function placeAll(room, st, ctx) {
 
     // Everything is built (nothing placed this pass, no other site waiting) and
     // energy is to spare: cover the rest of the base too.
-    if (rcl >= PLAN.coverFromRcl && budget === startBudget && defense.spareEnergy(st) &&
+    if (rcl >= PLAN.coverFromRcl && budget === startBudget && !defense.wallOnly(st) && defense.spareEnergy(st) &&
         st.sites.every(s => s.structureType === STRUCTURE_RAMPART)) {
         spend(placeRamparts(ctx, budget, PLAN.coverTypes));
     }

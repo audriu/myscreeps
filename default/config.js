@@ -75,6 +75,10 @@ module.exports = {
         // While the towers out-damage every hostile, a hit on a rampart or wall
         // starts safe mode only when it leaves fewer hits than this (or breaks it).
         safeModeWallHits: 5000,
+        // A room with a perimeter keeps up only that city wall (and ramparts over other
+        // players' leftovers): no new ramparts over spawns, towers, storage and the rest,
+        // and the old ones are not repaired, so they decay. false: cover and mend those too.
+        wallOnly: true,
     },
 
     links: { minSend: 400 },

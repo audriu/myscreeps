@@ -442,7 +442,7 @@ function repairTargets(st) {
         const s = all[i];
         if (s.structureType === STRUCTURE_WALL) continue;
         if (s.structureType === STRUCTURE_RAMPART) {
-            if (s.my && s.hits < Math.min(rampartMin, 20000)) list.push(s.id);
+            if (s.my && s.hits < Math.min(rampartMin, 20000) && defense.kept(st, s)) list.push(s.id);
             continue;
         }
         if (s.hits < s.hitsMax * config.defense.repairBelow) list.push(s.id);

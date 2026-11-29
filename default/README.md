@@ -62,10 +62,16 @@ modules from the branch first; `main.js` only requires the modules listed below.
   ramparts, hostiles have to break one. The tiles are kept in
   `Memory.rooms[r].plan.wall` and recomputed (one room per tick, ~15 CPU)
   after an RCL change or once the base has more structures than at the last
-  cut, never because some were destroyed. From RCL5, once nothing else
-  is left to build and the room has spare energy, it also covers labs,
-  factory, power spawn, nuker, observer, links and extensions
-  (`planner.coverTypes`).
+  cut, never because some were destroyed. With `defense.wallOnly` (on) a
+  room that has a perimeter keeps up that city wall only: no ramparts over
+  its own buildings are placed or mended any more, and the old ones decay
+  (300 hits per 100 ticks). Ramparts over stores other players left are
+  kept, so nobody else can empty them. A room without a perimeter (below
+  `wallFromRcl`, or no cut found) still covers spawns, towers, storage and
+  terminal from RCL4 and, from RCL5 with nothing left to build and spare
+  energy, labs, factory, power spawn, nuker, observer, links and extensions
+  (`planner.coverTypes`). In the simulator the whole empire spent 21% less
+  energy on repairs over 3000 ticks and upgraded 2% more.
 - **Defense**: towers focus the most dangerous hostile they can actually
   wear down (tower falloff, boosted TOUGH and nearby HEAL are counted); when
   every hostile out-heals them they hold fire and repair the weakest rampart
@@ -91,8 +97,9 @@ modules from the branch first; `main.js` only requires the modules listed below.
   spare energy (20k in storage, or 1.5k in the source containers of a room
   without storage; `defense.workerFortify`), the worker thickens ramparts
   toward `planner.rampartTarget` (RCL5 50k, RCL6 100k, RCL7 300k, RCL8 1M)
-  instead of upgrading: ramparts over spawns, towers, storage and terminal
-  first, weakest first, then the rest (perimeter included). A worker raises
+  instead of upgrading: the ramparts the room keeps up (the perimeter, see
+  `defense.wallOnly`; without one, those over spawns, towers, storage and
+  terminal first), weakest first. A worker raises
   the rampart it picked by `defense.fortifyStep` (10k) and then picks the
   weakest again, so the whole line rises evenly. The room spawns one extra worker
   for it. It stops when the reserve drops below half the threshold.

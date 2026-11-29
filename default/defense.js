@@ -82,6 +82,39 @@ function rampartUnderFire(st) {
 /** Structures whose ramparts are thickened first. */
 const KEY_STRUCTURES = [STRUCTURE_SPAWN, STRUCTURE_TOWER, STRUCTURE_STORAGE, STRUCTURE_TERMINAL];
 
+/**
+ * Is this rampart of ours one the room keeps up? With config.defense.wallOnly and a
+ * perimeter planned (plan.wall), only the perimeter tiles (the city wall) and ramparts
+ * over stores other players left (only we may empty those); ramparts over our own
+ * buildings are left to decay. A room without a perimeter keeps every rampart.
+ */
+function kept(st, r) {
+    if (!config.defense.wallOnly) return true;
+    const set = wallSet(st);
+    if (!set) return true;
+    if (set[r.pos.y * 50 + r.pos.x]) return true;
+    for (let i = 0; i < st.loot.length; i++) if (st.loot[i].pos.isEqualTo(r.pos)) return true;
+    return false;
+}
+
+/** Perimeter tiles of the room (y * 50 + x) as a lookup, or null when it has none. */
+function wallSet(st) {
+    const wall = st.mem.plan && st.mem.plan.wall;
+    if (!wall || !wall.length) return null;
+    const rh = util.roomHeap(st.name);
+    if (!rh.wallSet || rh.wallSet.src !== wall) {
+        const set = {};
+        for (let i = 0; i < wall.length; i++) set[wall[i]] = true;
+        rh.wallSet = { src: wall, set };
+    }
+    return rh.wallSet.set;
+}
+
+/** Does this room hold only its perimeter (no new ramparts over buildings)? */
+function wallOnly(st) {
+    return !!(config.defense.wallOnly && wallSet(st));
+}
+
 /** Energy in reserve: storage, or the source containers in a room without one. */
 function reserve(st) {
     if (st.storage) return st.storage.store[RESOURCE_ENERGY] || 0;
@@ -126,7 +159,7 @@ function fortifyTargets(st) {
             for (let i = 0; i < list.length; i++) if (list[i].my) key[list[i].pos.x + ':' + list[i].pos.y] = true;
         }
         const list = (st.byType[STRUCTURE_RAMPART] || [])
-            .filter(r => r.my && r.hits < goal)
+            .filter(r => r.my && r.hits < goal && kept(st, r))
             .map(r => ({ id: r.id, hits: r.hits, key: key[r.pos.x + ':' + r.pos.y] ? 0 : 1 }));
         list.sort((a, b) => a.key - b.key || a.hits - b.hits);
         ids = list.map(e => e.id);
@@ -185,7 +218,7 @@ function repairList(st) {
         const s = all[i];
         if (s.structureType === STRUCTURE_WALL) continue;
         if (s.structureType === STRUCTURE_RAMPART) {
-            if (!s.my) continue;
+            if (!s.my || !kept(st, s)) continue;
             if (s.hits < 5000) list.push({ id: s.id, urgency: 2, hits: s.hits });
             else if (fortify && s.hits < target) list.push({ id: s.id, urgency: 0, hits: s.hits });
             continue;
@@ -320,4 +353,4 @@ function run(room, st) {
     }
 }
 
-module.exports = { run, spareEnergy, fortifyTargets, starved, KEY_STRUCTURES };
+module.exports = { run, spareEnergy, fortifyTargets, starved, kept, wallOnly, KEY_STRUCTURES };

@@ -16,12 +16,12 @@ Instructions for coding agents working in this repository.
   - `util.js` — caches, movement/traffic (`travel`: room routes and exit waypoints for trips to other rooms; `safe: true` keeps out of other players' rooms with towers), room helpers, logging.
   - `bodies.js` — body plans scaled to room energy budget.
   - `roomState.js` — per-tick room snapshot, structure index, creep index, and loot discovery (`findLoot`).
-  - `planner.js` — checkerboard layout around the first spawn, spawn un-boxing, road/rampart placement (key structures and the min-cut perimeter), cleanup of off-grid inactive structures.
+  - `planner.js` — checkerboard layout around the first spawn, spawn un-boxing, road/rampart placement (the min-cut perimeter; key structures only in a room without one), cleanup of off-grid inactive structures.
   - `mincut.js` — max-flow minimum cut between room exits and the base: the perimeter rampart tiles.
   - `spawner.js` — population targets and priority-ordered spawning.
   - `roles.js` — creep behaviours (`miner`, `hauler`, `upgrader`, `worker`, `defender`, `claimer`, `courier`, `scout`, the remote roles, `mineralMiner`, `chemist`, `porter`, plus war roles).
   - `war.js` — console-driven offence via `Memory.war` (`soldier` and `unclaimer` roles, muster, rally, march, the squad's way into the target (`plan`: walk around or break the weakest wall), closest-first clearing, final sweep, controller strikes).
-  - `defense.js` — tower targeting/healing/repairing, safe mode triggers, worker rampart fortification thresholds.
+  - `defense.js` — tower targeting/healing/repairing, safe mode triggers, worker rampart fortification thresholds, which ramparts are kept up (`kept`: only the perimeter where there is one, `defense.wallOnly`).
   - `logistics.js` — source/controller/storage links and cross-room terminal energy balancing.
   - `empire.js` — cross-room helpers, couriers, scouting (also of rooms around salvage bases), automatic and manual claiming (`Memory.empire.claim`), reclaiming lost rooms, room release (`Memory.empire.release`).
   - `remote.js` — remote mining of unowned neighbour rooms (`Memory.empire.remotes`): room choice, spawn requests for `remoteMiner`, `remoteHauler`, `reserver` and `guard`, retreat from invaders.
