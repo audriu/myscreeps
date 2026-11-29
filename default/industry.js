@@ -243,12 +243,13 @@ function planPorters(wants, states) {
 /**
  * Can porters empty this room we do not own? Nobody holds or reserves it (a player
  * who still does is at war with us, not gone), no keepers, no invader core, no armed
- * players, and enough lies there (salvageMin).
+ * players, and enough lies there (salvageMin). The reservation a destroyed invader
+ * core leaves behind (up to 5000 ticks) stops nobody.
  */
 function salvageable(name, intel) {
     if (!intel || util.isOwned(name) || util.isAvoided(name)) return false;
     if (intel.owner || intel.keeper || intel.core || intel.armed) return false;
-    if (intel.reserved && intel.reserved !== util.myName()) return false;
+    if (intel.reserved && intel.reserved !== util.myName() && intel.reserved !== 'Invader') return false;
     return (intel.loot || 0) >= CFG.salvageMin;
 }
 

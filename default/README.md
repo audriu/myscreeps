@@ -533,8 +533,17 @@ reserved now. Anyone may empty them unless a rampart (not public) covers them.
   base that nobody has seen for `salvageScout` (20000) ticks get a scout.
 - **Which rooms**: no owner, no reservation but ours, no keepers, no invader
   core, no armed players seen, at least `salvageMin` (2000) units, intel not
-  older than `salvageStale` (40000). The richest first (boosts count five
-  times), `salvageRooms` (3) at a time.
+  older than `salvageStale` (40000). The reservation a destroyed invader core
+  leaves behind (up to 5000 ticks) does not count. The richest first (boosts
+  count five times), `salvageRooms` (3) at a time.
+- **A room held by an invader core** is not salvaged until the core is gone.
+  A level-0 core does not fight back; to knock it down sooner, make the room
+  the war target with cheap soldiers (`Memory.war = { target: 'ROOM', muster:
+  true, go: true, cheap: true }`; every eligible room musters, so `delete
+  Memory.war` once the log says the room is cleared). Soldiers leave stores
+  that hold something standing. In the simulator, W51N26 alone broke the
+  core in W52N25 in 490 ticks and porters brought 29k boosts home in the
+  2500 ticks after.
 - **Who goes**: `porter`s (CARRY/MOVE, priority 520: after miners and
   haulers, before upgraders) from the nearest base by road within
   `salvageRange`: an owned room with our terminal, a storage with 50k free
