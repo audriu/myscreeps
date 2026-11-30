@@ -20,6 +20,9 @@ const heap = util.heap;
 // It does not walk on to a second source with the load on board.
 const LOAD_COMMIT = 0.25;
 const NONE = [];
+// What a boost has to do for a role to take it (BOOSTS effect names).
+const UPGRADE_BOOST = ['upgradeController'];
+const ROLE_BOOST = { hauler: ['capacity'], chemist: ['capacity'], worker: ['build'] };
 const LOAD_REACH = 3;
 
 const SITE_PRIORITY = {
@@ -766,10 +769,11 @@ function startMove(creep, st, m, all) {
 /**
  * Take the boosts the labs of this room hold for the creep's unboosted parts.
  * patient: wait (150 ticks at most) while a lab is still being loaded.
+ * effects: only boosts that do one of these (see industry.boostLab).
  * Returns true while busy; sets m.boosted once there is nothing more to get.
  */
-function takeBoost(creep, m, st, patient) {
-    const lab = industry.boostLab(creep, st);
+function takeBoost(creep, m, st, patient, effects) {
+    const lab = industry.boostLab(creep, st, effects);
     if (!lab || (lab === 'wait' && !patient)) {
         m.boosted = Game.time;
         return false;
@@ -788,6 +792,38 @@ function takeBoost(creep, m, st, patient) {
         return true;
     }
     if (lab.boostCreep(creep) !== OK) m.boosted = Game.time;
+    return true;
+}
+
+/**
+ * Haulers, the chemist and workers of the focus room take their boost
+ * (industry.roleLabs) when a lab holds it ready: with empty hands, between two
+ * loads, and only with most of their life ahead. Nobody waits for a lab; a creep
+ * that got nothing looks again before its next load. Returns true while the
+ * creep is on its way to the lab or at it.
+ */
+function boostOnDuty(creep, m, st) {
+    const effects = ROLE_BOOST[m.role];
+    if (!effects || m.boosted || !st.labs.length || !logistics.isFocus(st.name)) return false;
+    if (creep.ticksToLive < 800 || (Memory.war && Memory.war.boost)) {
+        m.boosted = Game.time;
+        return false;
+    }
+    if (creep.store.getUsedCapacity() > 0) return false;
+    const lab = industry.boostLab(creep, st, effects);
+    if (!lab || lab === 'wait') {
+        // Nothing (more) for this creep: done once it carries a boost.
+        if (!lab && creep.body.some(p => p.boost)) m.boosted = Game.time;
+        return false;
+    }
+    // A lab it cannot get to (creeps in the way, a pocket between the labs) must not keep
+    // it from its work: after 40 ticks on the way it goes without.
+    if ((m.bw = (m.bw || 0) + 1) > 40) {
+        m.boosted = Game.time;
+        return false;
+    }
+    if (!creep.pos.isNearTo(lab)) util.travel(creep, lab, { range: 1 });
+    else lab.boostCreep(creep);
     return true;
 }
 
@@ -811,6 +847,7 @@ function hauler(creep, m) {
         delete m.tk;
     }
     if (!(rearm && m.working) && otherResource(creep.store) && finishMove(creep, st, m)) return;
+    if (!rearm && !m.working && boostOnDuty(creep, m, st)) return;
     if (!m.working) {
         // A mineral container about to overflow comes before the next energy round.
         if (!rearm && st.mineralContainer && st.mineralContainer.store.getUsedCapacity() >= 1500 &&
@@ -935,7 +972,7 @@ function upgrader(creep, m) {
     // Fresh from the spawn: take the upgrade boost when the labs here hold one.
     if (!m.boosted && st.labs.length) {
         if (creep.ticksToLive < 1200 || (Memory.war && Memory.war.boost)) m.boosted = Game.time;
-        else if (takeBoost(creep, m, st, false)) return;
+        else if (takeBoost(creep, m, st, false, UPGRADE_BOOST)) return;
     }
     const feed = (st.ctrlLink && (st.ctrlLink.store[RESOURCE_ENERGY] || 0) > 0) ? st.ctrlLink
         : (st.ctrlContainer ? st.ctrlContainer : (st.ctrlLink || null));
@@ -1045,6 +1082,7 @@ function worker(creep, m) {
         util.travel(creep, st.anchor, { range: 4 });
         return;
     }
+    if (!m.working && !workerRearm(st) && boostOnDuty(creep, m, st)) return;
     if (!m.working) {
         const haulers = st.count('hauler');
         const reserve = workerRearm(st) ? 0 : (haulers ? 2000 : 300) + towerDeficit(st);
@@ -2294,6 +2332,7 @@ function chemist(creep, m) {
             return;
         }
     }
+    if (!(m.mv && !m.mv.got) && boostOnDuty(creep, m, st)) return;
     if (!startMove(creep, st, m, true)) idle(creep, st);
 }
 

@@ -358,10 +358,13 @@ function destination(st, r, from) {
 /* Labs                                                                 */
 /* ------------------------------------------------------------------ */
 
-/** The strongest boost for a body part that the room has at least 300 of. */
-function bestBoost(st, type, taken) {
+/**
+ * The strongest boost for a body part that the room has at least 300 of.
+ * `key`: what it has to do, when that is not the part's usual effect (EFFECT).
+ */
+function bestBoost(st, type, taken, key) {
     const table = BOOSTS[type];
-    const key = EFFECT[type];
+    key = key || EFFECT[type];
     let best = null;
     let bestV = 0;
     for (const r in table) {
@@ -470,6 +473,7 @@ function planLabs(st) {
             const reacts = job && A && B && lab.pos.inRangeTo(A, 2) && lab.pos.inRangeTo(B, 2);
             if (!reacts || (st.labs.length >= 4 && !makesBoost)) spare = lab.id;
         }
+        const held = roleLabs(st, lm, job, spare, A, B);
         for (let i = 0; i < st.labs.length; i++) {
             const lab = st.labs[i];
             if (job && (lab.id === lm.a || lab.id === lm.b)) {
@@ -480,12 +484,38 @@ function planLabs(st) {
                     want[lab.id] = logistics.isFocus(st.name) ? { r: up, fill: 2400, low: 900, energy: 2000 }
                         : { r: up, fill: 900, low: 300, energy: 1000 };
                 }
+            } else if (held[lab.id]) {
+                // 32 CARRY take 960 units and 640 energy.
+                want[lab.id] = { r: held[lab.id], fill: 2400, low: 1000, energy: 2000 };
             } else if (job && lab.pos.inRangeTo(A, 2) && lab.pos.inRangeTo(B, 2)) {
                 want[lab.id] = { r: job.p, out: 1500, keep: makesBoost ? 600 : 0, energy: makesBoost ? 1000 : 0 };
             }
         }
     }
     util.roomHeap(st.name).labWant = want;
+}
+
+/**
+ * Labs of the focus room that hold a boost for its other creeps (lab id -> compound):
+ * what haulers and the chemist carry with (always), and what workers build and mend
+ * with (only while the labs have nothing to react, so no reaction is slowed down).
+ * Labs that cannot react come first, then the first of the others, so the choice
+ * does not move when a reaction starts or ends. Needs five labs: with fewer they
+ * all work on the upgrade boost.
+ */
+function roleLabs(st, lm, job, spare, A, B) {
+    const held = {};
+    if (!config.focus.roleBoosts || st.labs.length < 5 || !logistics.isFocus(st.name)) return held;
+    const wanted = [];
+    const carry = bestBoost(st, CARRY, null, 'capacity');
+    if (carry) wanted.push(carry);
+    const build = job ? null : bestBoost(st, WORK, null, 'build');
+    if (build) wanted.push(build);
+    const reacts = lab => !!(A && B && lab.pos.inRangeTo(A, 2) && lab.pos.inRangeTo(B, 2));
+    const free = st.labs.filter(lab => lab.id !== lm.a && lab.id !== lm.b && lab.id !== spare);
+    const order = free.filter(lab => !reacts(lab)).concat(free.filter(reacts));
+    for (let i = 0; i < order.length && i < wanted.length; i++) held[order[i].id] = wanted[i];
+    return held;
 }
 
 function react(st) {
@@ -525,9 +555,12 @@ function react(st) {
 /**
  * A lab that can boost one of this creep's unboosted parts with what the
  * plan put there. 'wait' when such a lab is planned but not loaded yet,
- * null when the room has nothing for this creep.
+ * null when the room has nothing for this creep. `effects`: what the creep is
+ * boosted for (['upgradeController'], ['capacity'], ...), so that an upgrader
+ * does not take the builders' boost for its WORK parts; without it any boost
+ * that fits a part counts (soldiers: the labs then hold war boosts only).
  */
-function boostLab(creep, st) {
+function boostLab(creep, st, effects) {
     const want = util.roomHeap(st.name).labWant;
     if (!want) return null;
     let best = null;
@@ -540,6 +573,7 @@ function boostLab(creep, st) {
         let type = null;
         for (const t in BOOSTS) if (BOOSTS[t][w.r]) type = t;
         if (!type) continue;
+        if (effects && !effects.some(k => BOOSTS[type][w.r][k] != null)) continue;
         let open = false;
         for (let j = 0; j < creep.body.length; j++) if (creep.body[j].type === type && !creep.body[j].boost) open = true;
         if (!open) continue;

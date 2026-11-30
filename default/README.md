@@ -13,8 +13,8 @@ modules from the branch first; `main.js` only requires the modules listed below.
 ## What it does
 
 - **Economy per room**: static miners parked on source containers, haulers
-  sized by haul distance (haulers of less than half that size count for what
-  they carry, so proper ones are spawned beside them), upgraders fed from a
+  sized by haul distance (a hauler smaller than that counts for the share it
+  carries, so proper ones are spawned beside small ones left from poorer days), upgraders fed from a
   controller container or link (they stand where they reach both when the
   room has both; the link beside the storage is filled before the container),
   workers for building and repairs. In the hub, and in a room without a
@@ -599,6 +599,9 @@ RCL7, 8 at RCL8). One lab is already enough for boosting.
   [{ res: 'XGH2O', keep: 3000 }, { res: 'XLHO2', keep: 2000 }]`.
 - **Upgraders** fresh from the spawn take the upgrade boost from a lab that
   holds one (the product lab itself, or a spare lab kept loaded from stock).
+- **The focus room's other creeps** take a boost as well, see
+  [Upgrade focus](#upgrade-focus): one lab holds the carry boost for haulers
+  and the chemist, one the build and repair boost for workers.
 - **Soldiers**: `Memory.war.boost = true` stops the reactions and loads one
   boost per lab in the order of `warBoosts` (ATTACK, HEAL, TOUGH,
   RANGED_ATTACK, MOVE), each time the strongest tier in stock. Soldiers from
@@ -679,7 +682,7 @@ It ends by itself when the room reaches RCL 8 (a log line and an email, and
   extra worker for it. Rooms without a terminal are left alone.
 - **The focus room** keeps one WORK part upgrading for every `workStock`
   (1000) energy in its storage and terminal above `reserve` (20000), between
-  `minWork` and `maxWork` (150): up to `upgraders` (6) upgraders of
+  `minWork` and `maxWork` (174): up to `upgraders` (6) upgraders of
   `upgraderWork` (29) WORK, 50 parts each, boosted in the hub (the lab that
   holds the upgrade boost is kept at 900 to 2400 units there). An upgrader
   or hauler with fewer than `replaceAt` (250) ticks left is replaced
@@ -692,6 +695,19 @@ It ends by itself when the room reaches RCL 8 (a log line and an email, and
   holds more than 30000, from the storage otherwise; with the storage full
   haulers unload into the terminal. Upgraders do not walk off to fetch
   energy while a hauler is alive.
+- **Its other creeps are boosted too** (`roleBoosts`, needs five labs in the
+  room): haulers are built at full size (32 CARRY, 16 MOVE) and, like the
+  chemist, take the carry boost (KH: a CARRY part holds 100 instead of 50);
+  workers take the build and repair boost (LH: half as much again for the
+  same energy). One lab holds each, loaded from stock like the upgrade
+  boost: the carry boost always, the workers' boost only while the labs have
+  nothing to react, so no reaction loses a lab to it. A creep takes its
+  boost with empty hands between two loads, when the lab is loaded and it
+  has 800 ticks or more to live; nobody waits for a lab, and one that cannot
+  get to it within 40 ticks goes without. Miners take none: a source gives
+  no more than a 6-WORK miner takes. Each takes the strongest tier in stock
+  and none is made for it (the labs make only `industry.goals`): five
+  haulers use about 4800 KH per generation, so 60000 last 15000 ticks.
 - The focus room sends out no couriers and gives no terminal energy away.
 
 Every 500 ticks: `Focus W46N29: RCL7 19.9%, 6 upgraders, 207k energy to
@@ -699,31 +715,37 @@ spend, 72390 received from 15 of 19 rooms (fees 7541)`. Not received from a
 room means its storage is still under `donorKeep`, or the focus terminal was
 full: then the focus room cannot burn what arrives.
 
-What limits it is the energy that reaches the controller, not the energy
-there is: three links send to the controller link (800 each, once per
-cooldown, which is the distance in tiles) and haulers walk the rest to the
-container. Upgraders that all stand empty in a trace are the sign; more
-`maxWork` then only adds creeps. A try with 200 WORK, 7 upgraders and 8
-haulers gave 10% more and kept both spawns busy all the time.
+What limited it at first was the energy that reaches the controller, not
+the energy there is: three links send to the controller link (800 each,
+once per cooldown, which is the distance in tiles) and haulers walk the rest
+to the container. Upgraders that all stand empty in a trace are the sign;
+more `maxWork` then only adds creeps (200 WORK, 7 upgraders and 8 plain
+haulers gave 10% more and kept both spawns busy all the time). With
+full-size boosted haulers the six upgraders are fed, and the limit is what
+arrives: about 150 energy a tick from the donors plus the factory and the
+room's own sources, which is what 174 WORK and their spawning use.
 
 In the simulator, with the 21 rooms of 2026-11-30 loaded, W46N29 made 37
-controller points a tick before and 168 on average over 12000 ticks with
+controller points a tick before and 183 on average over 12000 ticks with
 the focus on: about 190 while its own stock lasts (2500 ticks), 110 to 130
-until the donors have filled their storages to `donorKeep`, and 190 to 195
-from tick 6000 on, with 15 to 18 of the 19 donors sending 150 energy a tick
-between them. Six boosted upgraders use about 2800 GH per 1000 ticks. The labs
-only make more once the hub holds less than `industry.goals` asks for
-(3000), and three labs then make 1500 per 1000 ticks, so the later
-upgraders are boosted in part.
+until the donors have filled their storages to `donorKeep`, and 220 to 230
+from tick 6000 on, with 14 to 16 of the 19 donors sending (190 to 195 with
+plain haulers and 150 WORK). The boosts go at about 2600 GH and 3800 KH per
+1000 ticks. The terminal network brings in what other rooms hold; the labs
+only make more GH once the hub holds less than `industry.goals` asks for
+(3000), three labs making 1500 per 1000 ticks, and no KH at all. When the
+KH is gone the haulers carry half as much and upgraders stand empty part of
+the time again.
 
 ### Settings (`config.focus`)
 
 | Key | Default | |
 |---|---|---|
 | `enabled` | true | off: `Memory.empire.focus` is ignored |
-| `maxWork`, `minWork`, `workStock` | 150, 15, 1000 | WORK parts upgrading in the focus room: one per `workStock` energy in stock, within these bounds |
+| `maxWork`, `minWork`, `workStock` | 174, 15, 1000 | WORK parts upgrading in the focus room: one per `workStock` energy in stock, within these bounds |
 | `upgraderWork`, `upgraders`, `replaceAt` | 29, 6, 250 | WORK per upgrader; upgraders at most; ticks to live below which a replacement is spawned |
-| `haulers`, `linkRate` | 6, 50 | haulers at most; energy a tick the links are counted on for when sizing them |
+| `haulers`, `linkRate` | 6, 50 | haulers at most (each of full size); energy a tick the links are counted on for when sizing them |
+| `roleBoosts` | true | haulers, the chemist and workers of the focus room take boosts too (false: upgraders only) |
 | `reserve`, `terminalFloor`, `freeTerminal` | 20000, 5000, 10000 | energy the focus room does not upgrade away; energy left in its terminal; room its terminal needs before anything is sent |
 | `donorWork`, `donorKeep`, `donorLoad`, `minSend` | 2, 25000, 15000, 2000 | WORK a donor keeps upgrading; storage energy it keeps; energy put into its terminal at a time; smallest shipment |
 

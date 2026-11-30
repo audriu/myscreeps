@@ -235,13 +235,16 @@ module.exports = {
     // terminal and from there to the focus room.
     focus: {
         enabled: true,
-        maxWork: 150,           // WORK parts upgrading in the focus room at most (1 energy a tick each)
+        maxWork: 174,           // WORK parts upgrading in the focus room at most (1 energy a tick each): 6 upgraders of 29
         minWork: 15,            // ... and at least, however little energy is in stock
         workStock: 1000,        // energy in stock (storage + terminal above the reserve) per WORK part
         upgraderWork: 29,       // WORK parts per upgrader (50 parts with its CARRY and MOVE)
         upgraders: 6,           // upgraders at most
         replaceAt: 250,         // an upgrader or hauler with fewer ticks to live is replaced already
-        haulers: 6,             // haulers at most (population.maxHaulers elsewhere)
+        haulers: 6,             // haulers at most (population.maxHaulers elsewhere), each of full size
+        // Its haulers and chemist take the carry boost and its workers the build and repair
+        // boost from the hub's labs while the stock lasts (false: only upgraders are boosted).
+        roleBoosts: true,
         linkRate: 50,           // energy a tick the links bring to the controller; haulers carry the rest
         reserve: 20000,         // energy (storage + terminal) the focus room does not upgrade away
         terminalFloor: 5000,    // energy left in its terminal

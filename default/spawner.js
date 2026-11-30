@@ -191,7 +191,10 @@ function wants(room, st) {
         let desired = util.clamp(Math.ceil(wantedCarry / Math.max(1, maxPer)), minCount, maxHaulers);
         // A rich storage means upgraders and the spawn both pull from it: one more pair of hands.
         if (st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > 100000) desired = Math.min(maxHaulers, desired + 1);
-        const perHauler = Math.ceil(wantedCarry / desired);
+        // The focus room builds full-size haulers: fewer creeps on the one road to the
+        // controller, and each takes the carry boost for all of its parts.
+        if (focus) desired = util.clamp(Math.ceil(wantedCarry / Math.max(1, maxPer)), minCount, maxHaulers);
+        const perHauler = focus ? maxPer : Math.ceil(wantedCarry / desired);
         const energyFor = roadsOk ? Math.ceil(perHauler / 2) * 150 : perHauler * 100;
         // The focus room replaces a hauler shortly before it dies: the upgraders stand idle
         // while a row of haulers that were spawned together is spawned again one by one.
@@ -203,8 +206,9 @@ function wants(room, st) {
             list.push({
                 role: 'hauler',
                 count: desired,
-                // Haulers of less than half the size they should have count for what they carry.
-                have: equivalent < staying.length / 2 ? Math.floor(equivalent) : staying.length,
+                // A hauler smaller than it should be counts for the share it carries, so small
+                // ones left from poorer days do not stand in for full ones.
+                have: Math.round(staying.reduce((n, c) => n + Math.min(1, util.countParts(c, CARRY) / Math.max(1, perHauler)), 0)),
                 priority: haulersAlive === 0 ? 850 : 700,
                 shrink: haulersAlive === 0,
                 body: e => bodies.hauler(Math.min(e, energyFor), roadsOk),

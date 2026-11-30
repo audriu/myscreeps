@@ -45,8 +45,8 @@ Memory.empire.focus = 'W46N29'
 
 pushes that room to RCL 8: every other room with a terminal cuts its own
 upgrading to a minimum and sends its spare energy there, and the room keeps
-up to 150 boosted WORK parts on its controller. It ends by itself at RCL 8;
-`delete Memory.empire.focus` stops it. Details in
+up to 174 boosted WORK parts on its controller, fed by boosted haulers. It
+ends by itself at RCL 8; `delete Memory.empire.focus` stops it. Details in
 [default/README.md#upgrade-focus](default/README.md#upgrade-focus).
 
 ## Remote mining

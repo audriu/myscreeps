@@ -354,8 +354,12 @@ class Creep extends RoomObject {
     constructor(x, y, r, name, body) {
         super(x, y, r); this.name = name; this.body = body; this.my = true; this.owner = { username: MY_NAME };
         this.hitsMax = body.length * 100; this.hits = this.hitsMax; this.fatigue = 0; this.spawning = false; this.ticksToLive = 1500;
-        const carry = body.filter(p => p.type === 'carry').length * 50;
-        this.store = makeStore(() => carry, {});
+        // Like the engine: 50 per live CARRY part, a boosted one (KH, KH2O, XKH2O) holds 2, 3 or 4 times that.
+        // (Worked out once a tick: the script asks for it all the time.)
+        this.store = makeStore(() => {
+            if (this._capAt !== W.time) { this._capAt = W.time; this._cap = this._power('carry', 'capacity') * C.CARRY_CAPACITY; }
+            return this._cap;
+        }, {});
         this._acts = {}; this._moveIntent = null;
     }
     get memory() { Memory.creeps = Memory.creeps || {}; return Memory.creeps[this.name] || (Memory.creeps[this.name] = {}); }
@@ -392,6 +396,15 @@ class Creep extends RoomObject {
             n += b && b[effect] ? b[effect] : 1;
         }
         return n;
+    }
+    /** What boosted WORK parts add to an action on top of `power` per part, like the engine: the strongest `count` parts count. */
+    _bonus(effect, power, count) {
+        const extra = [];
+        for (const p of this.body) {
+            const b = p.type === 'work' && p.hits > 0 && p.boost && C.BOOSTS.work[p.boost];
+            if (b && b[effect] > 0) extra.push((b[effect] - 1) * power);
+        }
+        return extra.sort((a, b) => b - a).slice(0, count).reduce((a, b) => a + b, 0);
     }
     say() { return C.OK; }
     suicide() { killCreep(this, false); return C.OK; }
@@ -477,8 +490,10 @@ class Creep extends RoomObject {
         const work = this.getActiveBodyparts('work'); if (!work) return C.ERR_NO_BODYPART;
         const e = this.store.energy || 0; if (!e) return C.ERR_NOT_ENOUGH_RESOURCES;
         const g = this._group('work'); if (g !== C.OK) return g;
-        const n = Math.min(work * 5, e, site.progressTotal - site.progress);
-        this.store.energy -= n; site.progress += n; W.stats.buildEnergy = (W.stats.buildEnergy || 0) + n;
+        const left = site.progressTotal - site.progress;
+        const n = Math.min(work * 5, e, left);
+        // Boosted WORK parts (LH, LH2O, XLH2O) add progress for the same energy.
+        this.store.energy -= n; site.progress += Math.min(left, Math.floor(n + this._bonus('build', 5, n))); W.stats.buildEnergy = (W.stats.buildEnergy || 0) + n;
         if (site.progress >= site.progressTotal) completeSite(site);
         return C.OK;
     }
@@ -488,7 +503,9 @@ class Creep extends RoomObject {
         const work = this.getActiveBodyparts('work'); if (!work) return C.ERR_NO_BODYPART;
         const e = this.store.energy || 0; if (!e) return C.ERR_NOT_ENOUGH_RESOURCES;
         const g = this._group('work'); if (g !== C.OK) return g;
-        const n = Math.min(work, e); this.store.energy -= n; W.stats.repairEnergy = (W.stats.repairEnergy || 0) + n; s.hits = Math.min(s.hitsMax, s.hits + n * 100); return C.OK;
+        const n = Math.min(work, e); this.store.energy -= n; W.stats.repairEnergy = (W.stats.repairEnergy || 0) + n;
+        // Boosted WORK parts mend more for the same energy.
+        s.hits = Math.min(s.hitsMax, s.hits + n * 100 + Math.floor(this._bonus('repair', 100, n))); return C.OK;
     }
     upgradeController(ctrl) {
         if (!(ctrl instanceof Controller) || !ctrl.my) return C.ERR_INVALID_TARGET;
@@ -1001,7 +1018,16 @@ function endTick() {
         if (p.state !== 'ok') { W.stats.blockedMoves = (W.stats.blockedMoves || 0) + 1; continue; }
         const t = room.terrain.get(x, y);
         const road = room.structures.some(s => s.structureType === 'road' && s.pos.x === x && s.pos.y === y);
-        const weight = c.body.filter(p => p.type !== 'move' && !(p.type === 'carry' && !(c.store.getUsedCapacity() > 0))).length;
+        // Like the engine: every part but MOVE weighs, and of the CARRY parts only as many as the load fills (from the last one on; a boosted part holds more).
+        let load = c.store.getUsedCapacity(); let weight = 0;
+        for (let i = c.body.length - 1; i >= 0; i--) {
+            const part = c.body[i];
+            if (part.type === 'move') continue;
+            if (part.type !== 'carry') { weight++; continue; }
+            if (load <= 0 || part.hits <= 0) continue;
+            const b = part.boost && C.BOOSTS.carry[part.boost];
+            load -= C.CARRY_CAPACITY * (b && b.capacity ? b.capacity : 1); weight++;
+        }
         c.fatigue += weight * (road ? 1 : t === 2 ? 10 : 2);
         c.pos = new RoomPosition(x, y, room.name);
         // room transition
