@@ -510,7 +510,9 @@ gets labs and a factory. The 100-tick summary shows `hub=ROOM`.
   on its way there goes to the terminal or stays in it, never on the floor
   (the hub's storage was full on 2026-11-30 and 5591 GH lay decaying beside
   the terminal). Piles of minerals or compounds on the floor (50 or more)
-  are picked up and put away. Idle haulers carry.
+  are picked up and put away before any other carrying, lab and factory
+  work included: a pile loses a thousandth of itself every tick. Idle
+  haulers carry.
 - **Terminal network** (every 20 ticks, one shipment per terminal, `batch`
   5000 at most): a terminal sends what is not energy to the hub until the
   hub holds `hubCap` (60000) of that resource (`batteryCap` 300000

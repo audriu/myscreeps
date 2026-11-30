@@ -20,6 +20,9 @@ const CFG = config.industry;
 const RECIPE = {};
 for (const a in REACTIONS) for (const b in REACTIONS[a]) RECIPE[REACTIONS[a][b]] = [a, b];
 
+// A store with less room than this counts as full: a load would not fit.
+const ROOM_FOR_LOAD = 1000;
+
 // What a boost has to do for each body part to count.
 const EFFECT = { [ATTACK]: 'attack', [RANGED_ATTACK]: 'rangedAttack', [HEAL]: 'heal', [TOUGH]: 'damage', [MOVE]: 'fatigue', [WORK]: 'upgradeController' };
 
@@ -341,9 +344,12 @@ function destination(st, r, from) {
         if (term) list.push(term);
     } else if (termRoom) list.push(term);
     else if (!term) list.push(warehouse(st));
-    for (let i = 0; i < list.length; i++) {
-        const d = list[i];
-        if (d && (!from || d.id !== from.id) && d.store.getFreeCapacity(r) > 0) return d;
+    // The first with room for a whole load; failing that, the first with any room at all.
+    for (let need = ROOM_FOR_LOAD; need > 0; need = need > 1 ? 1 : 0) {
+        for (let i = 0; i < list.length; i++) {
+            const d = list[i];
+            if (d && (!from || d.id !== from.id) && d.store.getFreeCapacity(r) >= need) return d;
+        }
     }
     return null;
 }
@@ -562,9 +568,6 @@ function byWorth(store) {
     return out;
 }
 
-// A store with less room than this counts as full: a load would not fit.
-const ROOM_FOR_LOAD = 1000;
-
 /** Where spare energy inside the room is put: the storage, or the terminal when the storage is full. */
 function energySink(st) {
     if (st.storage && st.storage.store.getFreeCapacity() >= ROOM_FOR_LOAD) return st.storage;
@@ -603,6 +606,12 @@ function build(st, list) {
         if (from && to && n > 0) list.push({ f: from.id, t: to.id, r, n, k: k || 0 });
     };
     const hub = isHub(st.name);
+    // Minerals and compounds lying on the floor (a creep died with them, a load nobody took)
+    // come before everything else: a pile loses a thousandth of itself every tick.
+    for (let i = 0; i < st.droppedOther.length; i++) {
+        const pile = st.droppedOther[i];
+        add(pile, destination(st, pile.resourceType, null), pile.resourceType, pile.amount);
+    }
     if (hub && st.labs.length) labMoves(st, add);
 
     // Factory: batteries in, energy out.
@@ -648,12 +657,6 @@ function build(st, list) {
                 break;
             }
         }
-    }
-
-    // Minerals and compounds lying on the floor (a creep died with them, a load nobody took).
-    for (let i = 0; i < st.droppedOther.length; i++) {
-        const pile = st.droppedOther[i];
-        add(pile, destination(st, pile.resourceType, null), pile.resourceType, pile.amount);
     }
 
     // Between storage and terminal: out to the terminal what the hub still takes, back what it
