@@ -250,6 +250,7 @@ function build(room) {
         hostiles,
         danger,
         dropped: util.find(room, FIND_DROPPED_RESOURCES, 'e', r => r.resourceType === RESOURCE_ENERGY && r.amount >= 30),
+        droppedOther: util.find(room, FIND_DROPPED_RESOURCES, 'o', r => r.resourceType !== RESOURCE_ENERGY && r.amount >= 50),
         tombstones: util.find(room, FIND_TOMBSTONES, 'e', t => (t.store[RESOURCE_ENERGY] || 0) > 0),
         ruins: util.find(room, FIND_RUINS, 'e', r => (r.store[RESOURCE_ENERGY] || 0) > 0),
         // Other players' leftovers we are emptying; soldiers leave them standing.

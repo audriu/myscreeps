@@ -13,7 +13,10 @@ modules from the branch first; `main.js` only requires the modules listed below.
 ## What it does
 
 - **Economy per room**: static miners parked on source containers, haulers
-  sized by haul distance, upgraders fed from a controller container or link,
+  sized by haul distance (haulers of less than half that size count for what
+  they carry, so proper ones are spawned beside them), upgraders fed from a
+  controller container or link (they stand where they reach both when the
+  room has both; the link beside the storage is filled before the container),
   workers for building and repairs. In the hub, and in a room without a
   storage of its own, upgrading drops to 6 WORK while sites worth more than
   20000 energy wait (labs, factory, the first storage or terminal), so the
@@ -104,7 +107,9 @@ modules from the branch first; `main.js` only requires the modules listed below.
   weakest again, so the whole line rises evenly. The room spawns one extra worker
   for it. It stops when the reserve drops below half the threshold.
 - **Empire**: couriers carry energy from rich storages into weak neighbours;
-  terminals balance energy between RCL6+ rooms; owned rooms without a spawn get
+  terminals balance energy between RCL6+ rooms; one room can be pushed to
+  RCL 8 with everybody's spare energy (`Memory.empire.focus`, see
+  [Upgrade focus](#upgrade-focus)); owned rooms without a spawn get
   helper workers (three from an RCL4+ room within 3 rooms, otherwise one from
   any room with a working spawn); lost rooms that still hold our spawn are claimed back first;
   claiming is gated (all rooms RCL3+, a healthy RCL5+ funder, CPU bucket high)
@@ -128,7 +133,11 @@ modules from the branch first; `main.js` only requires the modules listed below.
   empty. See [Minerals, labs and the factory](#minerals-labs-and-the-factory).
 - **Traffic**: parked miners are routed around, jammed creeps push idle
   neighbours aside, spawns push creeps off their exits, unreachable targets are
-  dropped. A creep that cannot step off an exit tile (the engine throws it
+  dropped (for 300 ticks, for every creep of the room). Our own storage and
+  terminal are the exception: no path there means creeps stand on every tile
+  around them, so the creep waits its turn. One hauler finding the hub's
+  terminal crowded used to close it to all of them, the storage was emptied
+  instead and the terminal filled up. A creep that cannot step off an exit tile (the engine throws it
   back and forth between the two rooms) counts as jammed and paths around
   the creeps in its way; marching healers do not wait next to a fighter that
   stands on an exit tile, and healers standing around a blocked fighter are
@@ -497,7 +506,11 @@ gets labs and a factory. The 100-tick summary shows `hub=ROOM`.
   round). An exhausted mineral (50000 ticks) gets no miner.
 - **Where things go inside a room**: away from the hub into the terminal
   while the hub still takes that resource, else into storage; in the hub
-  into storage. Idle haulers carry.
+  into storage. A full storage (less than 1000 free) takes nothing: what was
+  on its way there goes to the terminal or stays in it, never on the floor
+  (the hub's storage was full on 2026-11-30 and 5591 GH lay decaying beside
+  the terminal). Piles of minerals or compounds on the floor (50 or more)
+  are picked up and put away. Idle haulers carry.
 - **Terminal network** (every 20 ticks, one shipment per terminal, `batch`
   5000 at most): a terminal sends what is not energy to the hub until the
   hub holds `hubCap` (60000) of that resource (`batteryCap` 300000
@@ -598,7 +611,10 @@ RCL7, 8 at RCL8). One lab is already enough for boosting.
 
 At RCL7 the hub builds a factory once the empire holds `factoryMin` (5000)
 batteries. It opens 50 batteries into 500 energy every 10 ticks; the chemist
-feeds it and carries the energy to storage.
+feeds it and carries the energy to storage. With the storage full the energy
+goes to the terminal while that holds less than `terminal.keep` (in the
+[focus room](#upgrade-focus) always: it is burned from there); otherwise it
+stays in the factory, which stops when it is full.
 
 ### Console
 
@@ -629,6 +645,85 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `salvageMin`, `salvageEnergyMin` | 2000; 10000 | units in a room before porters go; energy pile in one store worth taking |
 | `salvageRooms`, `salvageScout`, `salvageStale` | 3; 20000; 40000 | rooms emptied at once; ticks between scouting a room around a base; intel older than this sends no porters |
 | `factoryMin` | 5000 | batteries in the empire before a factory is built |
+
+## Upgrade focus
+
+One room can be pushed to RCL 8 with the energy of the whole empire:
+
+```js
+Memory.empire.focus = 'W46N29'   // start: an owned room of RCL 6 or 7 with a terminal
+delete Memory.empire.focus       // stop now; every room upgrades for itself again
+```
+
+It ends by itself when the room reaches RCL 8 (a log line and an email, and
+`Memory.empire.focus` is deleted). Until then:
+
+- **Donors**: every other room with a storage, a terminal and a spawn, as
+  long as its controller is not running down and its economy works; nothing
+  leaves a room while armed hostiles are in it. A donor keeps upgrading with
+  `donorWork` (2) WORK parts only, which holds its downgrade timer and its
+  level. What its storage holds
+  above `donorKeep` (25000) haulers carry to the terminal (`donorLoad`
+  15000 at a time; fresh loads from the sources go there directly), and on
+  every empire pass (20 ticks) the terminal sends all but the shipping fee
+  (`industry.feeEnergy`) to the focus room, the nearest rooms first, while
+  the terminal there has `freeTerminal` (10000) of room. A room that started
+  empty first fills its storage to `donorKeep`, so the first shipments take
+  a thousand ticks or two. A terminal sends once a tick: minerals for the
+  hub go first, the energy on the next pass.
+- **Donors still look after themselves**: spawning, towers, repairs and
+  building go on as before, and the worker keeps thickening ramparts while
+  the storage holds `defense.workerFortify.storage`; a donor only gets no
+  extra worker for it. Rooms without a terminal are left alone.
+- **The focus room** keeps one WORK part upgrading for every `workStock`
+  (1000) energy in its storage and terminal above `reserve` (20000), between
+  `minWork` and `maxWork` (150): up to `upgraders` (6) upgraders of
+  `upgraderWork` (29) WORK, 50 parts each, boosted in the hub (the lab that
+  holds the upgrade boost is kept at 900 to 2400 units there). An upgrader
+  or hauler with fewer than `replaceAt` (250) ticks left is replaced
+  already.
+- **Feeding the controller**: haulers fill the link beside the storage
+  whenever the controller link is under half, and the source links too,
+  which then send to the controller link instead of the storage link; the
+  rest is carried to the controller container (hauler CARRY is sized for
+  it, up to `haulers` 6). Energy is taken from the terminal first once it
+  holds more than 30000, from the storage otherwise; with the storage full
+  haulers unload into the terminal. Upgraders do not walk off to fetch
+  energy while a hauler is alive.
+- The focus room sends out no couriers and gives no terminal energy away.
+
+Every 500 ticks: `Focus W46N29: RCL7 19.9%, 6 upgraders, 207k energy to
+spend, 72390 received from 15 of 19 rooms (fees 7541)`. Not received from a
+room means its storage is still under `donorKeep`, or the focus terminal was
+full: then the focus room cannot burn what arrives.
+
+What limits it is the energy that reaches the controller, not the energy
+there is: three links send to the controller link (800 each, once per
+cooldown, which is the distance in tiles) and haulers walk the rest to the
+container. Upgraders that all stand empty in a trace are the sign; more
+`maxWork` then only adds creeps. A try with 200 WORK, 7 upgraders and 8
+haulers gave 10% more and kept both spawns busy all the time.
+
+In the simulator, with the 21 rooms of 2026-11-30 loaded, W46N29 made 37
+controller points a tick before and 168 on average over 12000 ticks with
+the focus on: about 190 while its own stock lasts (2500 ticks), 110 to 130
+until the donors have filled their storages to `donorKeep`, and 190 to 195
+from tick 6000 on, with 15 to 18 of the 19 donors sending 150 energy a tick
+between them. Six boosted upgraders use about 2800 GH per 1000 ticks. The labs
+only make more once the hub holds less than `industry.goals` asks for
+(3000), and three labs then make 1500 per 1000 ticks, so the later
+upgraders are boosted in part.
+
+### Settings (`config.focus`)
+
+| Key | Default | |
+|---|---|---|
+| `enabled` | true | off: `Memory.empire.focus` is ignored |
+| `maxWork`, `minWork`, `workStock` | 150, 15, 1000 | WORK parts upgrading in the focus room: one per `workStock` energy in stock, within these bounds |
+| `upgraderWork`, `upgraders`, `replaceAt` | 29, 6, 250 | WORK per upgrader; upgraders at most; ticks to live below which a replacement is spawned |
+| `haulers`, `linkRate` | 6, 50 | haulers at most; energy a tick the links are counted on for when sizing them |
+| `reserve`, `terminalFloor`, `freeTerminal` | 20000, 5000, 10000 | energy the focus room does not upgrade away; energy left in its terminal; room its terminal needs before anything is sent |
+| `donorWork`, `donorKeep`, `donorLoad`, `minSend` | 2, 25000, 15000, 2000 | WORK a donor keeps upgrading; storage energy it keeps; energy put into its terminal at a time; smallest shipment |
 
 ## Colonizing
 
@@ -855,7 +950,7 @@ Email: `Claimed room …`.
 | `roles.js` | Creep behaviours |
 | `war.js` | Offensive squads: muster, rally, march, the way into the target, clear, controller attack (Memory.war) |
 | `defense.js` | Towers and safe mode |
-| `logistics.js` | Links and terminal balancing |
+| `logistics.js` | Links, terminal balancing, upgrade focus |
 | `empire.js` | Helpers, couriers, scouting, claiming |
 | `remote.js` | Remote mining: picking rooms, spawn requests, danger |
 | `industry.js` | Hub, mineral mining, terminal network, labs, boosts, factory |
@@ -871,6 +966,7 @@ Warnings in orange, errors and safe mode in red.
 ### Console commands
 
 War: see [War](#war) above. Claiming rooms: see [Colonizing](#colonizing).
+One room to RCL 8 first: see [Upgrade focus](#upgrade-focus).
 Remote rooms: see [Remote mining](#remote-mining). Hub, labs and boosts: see
 [Minerals, labs and the factory](#minerals-labs-and-the-factory).
 
@@ -880,6 +976,8 @@ Rooms:
 Memory.avoidRooms = ['E11N36']        // creeps never enter these rooms (overrides config.avoidRooms)
 Memory.avoidRooms = []                // disable avoidance without a deploy
 delete Memory.avoidRooms              // back to the config list
+Memory.empire.focus = 'W46N29'        // push this room to RCL 8 with every room's spare energy (ends by itself)
+delete Memory.empire.focus            // stop the upgrade focus
 Memory.empire.release = 'E11N39'      // give a room up when GCL is full so a lost room can be reclaimed
 delete Memory.empire.abandoned.E11N39 // allow a released room to be taken again
 Memory.empire                         // claim target, scout queue, blacklist, abandoned rooms
@@ -900,7 +998,8 @@ Game.rooms.E11N36.controller.safeMode // ticks of safe mode left in the target (
 
 ## Tuning
 
-`config.js`: population caps, courier/terminal thresholds, expansion gating,
+`config.js`: population caps, courier/terminal thresholds, the `focus` block
+(see [Upgrade focus](#settings-configfocus)), expansion gating,
 planner intervals, `pixels`, `signature` (written on every controller a
 claimer, reserver, unclaimer or upgrader stands next to, unless it already
 carries ours), path visuals (`pathStyle`,

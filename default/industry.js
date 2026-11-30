@@ -12,6 +12,7 @@
 const config = require('config');
 const util = require('util');
 const roomState = require('roomState');
+const logistics = require('logistics');
 
 const CFG = config.industry;
 
@@ -324,8 +325,10 @@ function planSalvage(wants, states, load) {
 /**
  * Where a resource that is not energy goes inside this room. Away from the
  * hub: the terminal while the hub still takes it (it is shipped from there),
- * else storage. In the hub: storage. Without a store of our own: a storage
- * somebody left behind, so the other leftovers can be emptied and removed.
+ * else storage. In the hub: storage. A full storage: the terminal, whatever
+ * it holds already (the alternative is the floor, where it decays). Without a
+ * store of our own: a storage somebody left behind, so the other leftovers
+ * can be emptied and removed.
  */
 function destination(st, r, from) {
     const stor = st.storageActive ? st.storage : null;
@@ -333,8 +336,10 @@ function destination(st, r, from) {
     const list = [];
     const termRoom = term && nonEnergy(term.store) < CFG.terminalMax;
     if (termRoom && !isHub(st.name) && (shippable(st, r) || !stor)) list.push(term);
-    if (stor) list.push(stor);
-    else if (termRoom) list.push(term);
+    if (stor) {
+        list.push(stor);
+        if (term) list.push(term);
+    } else if (termRoom) list.push(term);
     else if (!term) list.push(warehouse(st));
     for (let i = 0; i < list.length; i++) {
         const d = list[i];
@@ -464,7 +469,11 @@ function planLabs(st) {
             if (job && (lab.id === lm.a || lab.id === lm.b)) {
                 want[lab.id] = { r: lab.id === lm.a ? job.a : job.b, fill: Math.min(job.left, 1500), low: Math.min(job.left, 300) };
             } else if (lab.id === spare) {
-                if (up) want[lab.id] = { r: up, fill: 900, low: 300, energy: 1000 };
+                // The focus room boosts 29 WORK at a time (870 units, 580 energy): a fuller lab.
+                if (up) {
+                    want[lab.id] = logistics.isFocus(st.name) ? { r: up, fill: 2400, low: 900, energy: 2000 }
+                        : { r: up, fill: 900, low: 300, energy: 1000 };
+                }
             } else if (job && lab.pos.inRangeTo(A, 2) && lab.pos.inRangeTo(B, 2)) {
                 want[lab.id] = { r: job.p, out: 1500, keep: makesBoost ? 600 : 0, energy: makesBoost ? 1000 : 0 };
             }
@@ -553,6 +562,16 @@ function byWorth(store) {
     return out;
 }
 
+// A store with less room than this counts as full: a load would not fit.
+const ROOM_FOR_LOAD = 1000;
+
+/** Where spare energy inside the room is put: the storage, or the terminal when the storage is full. */
+function energySink(st) {
+    if (st.storage && st.storage.store.getFreeCapacity() >= ROOM_FOR_LOAD) return st.storage;
+    if (st.terminal && st.terminal.store.getFreeCapacity() >= ROOM_FOR_LOAD) return st.terminal;
+    return st.storage || st.terminal || null;
+}
+
 function labMoves(st, add) {
     const want = util.roomHeap(st.name).labWant;
     if (!want) return;
@@ -593,7 +612,16 @@ function build(st, list) {
             const s = source(st, RESOURCE_BATTERY);
             if (s) add(s, fac, RESOURCE_BATTERY, Math.min(1000, s.store[RESOURCE_BATTERY]), 1);
         }
-        if ((fac.store[RESOURCE_ENERGY] || 0) >= 1000 && st.storage) add(fac, st.storage, RESOURCE_ENERGY, fac.store[RESOURCE_ENERGY], 1);
+        // Its energy goes to the storage. With the storage full, to the terminal while that
+        // holds less than its reserve (the focus room burns it from there, so there always);
+        // otherwise it stays in the factory, which then stops opening batteries.
+        if ((fac.store[RESOURCE_ENERGY] || 0) >= 1000) {
+            const stor = st.storage && st.storage.store.getFreeCapacity() >= ROOM_FOR_LOAD ? st.storage : null;
+            const term = st.terminal;
+            const viaTerminal = !stor && term && term.store.getFreeCapacity() >= 20000 &&
+                (logistics.isFocus(st.name) || (term.store[RESOURCE_ENERGY] || 0) < config.terminal.keep);
+            add(fac, stor || (viaTerminal ? term : null), RESOURCE_ENERGY, fac.store[RESOURCE_ENERGY], 1);
+        }
     }
 
     // The mineral miner's container.
@@ -622,12 +650,22 @@ function build(st, list) {
         }
     }
 
-    // Between storage and terminal: out to the terminal what the hub still takes, back what it does not.
+    // Minerals and compounds lying on the floor (a creep died with them, a load nobody took).
+    for (let i = 0; i < st.droppedOther.length; i++) {
+        const pile = st.droppedOther[i];
+        add(pile, destination(st, pile.resourceType, null), pile.resourceType, pile.amount);
+    }
+
+    // Between storage and terminal: out to the terminal what the hub still takes, back what it
+    // does not (while the storage has room for a load: a full one takes nothing).
     const term = st.terminal;
     const stor = st.storageActive ? st.storage : null;
+    const free = stor ? stor.store.getFreeCapacity() : 0;
     if (term && stor) {
         if (hub) {
-            for (const r in term.store) if (r !== RESOURCE_ENERGY && term.store[r] > 0) add(term, stor, r, term.store[r]);
+            for (const r in term.store) {
+                if (r !== RESOURCE_ENERGY && term.store[r] > 0 && free >= ROOM_FOR_LOAD) add(term, stor, r, Math.min(term.store[r], free));
+            }
         } else {
             let room = CFG.terminalMax - nonEnergy(term.store);
             for (const r in stor.store) {
@@ -639,7 +677,7 @@ function build(st, list) {
                 room -= n;
             }
             for (const r in term.store) {
-                if (r !== RESOURCE_ENERGY && term.store[r] > 0 && !shippable(st, r)) add(term, stor, r, term.store[r]);
+                if (r !== RESOURCE_ENERGY && term.store[r] > 0 && free >= ROOM_FOR_LOAD && !shippable(st, r)) add(term, stor, r, Math.min(term.store[r], free));
             }
         }
     }
@@ -650,7 +688,7 @@ function moves(st) {
     const rh = util.roomHeap(st.name);
     if (rh.moves && Game.time - rh.moves.t < 5) return rh.moves.list;
     const list = [];
-    if (CFG.enabled && (st.terminal || st.lootOther.length || st.mineralContainer || st.factory || st.labs.length)) build(st, list);
+    if (CFG.enabled && (st.terminal || st.lootOther.length || st.droppedOther.length || st.mineralContainer || st.factory || st.labs.length)) build(st, list);
     rh.moves = { t: Game.time, list };
     return list;
 }
@@ -774,7 +812,7 @@ function ship(states, hub) {
     for (let i = 0; i < states.length; i++) {
         const st = states[i];
         const term = st.terminal;
-        if (!term || term.cooldown || st === hub) continue;
+        if (!term || term.cooldown || st === hub || logistics.terminalUsed(term)) continue;
         const energy = term.store[RESOURCE_ENERGY] || 0;
         if (energy < 100) continue;
         // No storage of ours but leftovers to empty: everything has to go so theirs can be replaced.
@@ -803,6 +841,7 @@ function ship(states, hub) {
             if (cost > energy) n = Math.floor(n * energy / cost);
             if (n < TERMINAL_MIN_SEND) continue;
             if (term.send(r, n, dest.name) === OK) {
+                logistics.useTerminal(term);
                 if (dest === hub) sent[r] = (sent[r] || 0) + n;
                 const key = st.name + '>' + dest.name + ' ' + r;
                 log[key] = (log[key] || 0) + n;
@@ -847,6 +886,6 @@ function wantsFactory() {
 }
 
 module.exports = {
-    run, plan, moves, destination, chemistWanted, terminalFee, wantsMineral, wantsFactory,
+    run, plan, moves, destination, energySink, chemistWanted, terminalFee, wantsMineral, wantsFactory,
     hubName, isHub, hubState, boostLab, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
 };

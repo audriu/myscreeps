@@ -1,4 +1,4 @@
-/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--data=DIR]
+/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--data=DIR]
  * Room data comes from tools/sim/data (see fetch.js). */
 const fs = require('fs');
 const path = require('path');
@@ -48,6 +48,7 @@ for (const a of args.filter(a => a.startsWith('--give='))) {
     for (const kv of spec.slice(spec.indexOf(':') + 1).split(',')) { const [k, v] = kv.split('='); dest.store[k] = (dest.store[k] || 0) + +v; }
 }
 const hubArg = args.find(a => a.startsWith('--hub='));         // --hub=ROOM (Memory.empire.hub from tick 1)
+const focusArg = args.find(a => a.startsWith('--focus='));     // --focus=ROOM (Memory.empire.focus from tick 1)
 
 // module loader mimicking Screeps' flat require()
 const cache = {};
@@ -128,7 +129,9 @@ for (let i = 0; i < ticks; i++) {
     if (invadeArg) { const [, spec] = invadeArg.split('='); const [room, tick, big] = spec.split(':'); if (i + 1 === +tick) { const dis = big === 'dis'; E.spawnInvader(room, dis ? Array(25).fill('work').concat(Array(25).fill('move')) : big ? ['tough','tough','tough','tough','attack','attack','attack','attack','attack','attack','heal','heal','move','move','move','move','move','move','move','move'] : null); if (big && !dis) E.spawnInvader(room, null); if (dis) for (let n = 0; n < 2; n++) E.spawnInvader(room, Array(25).fill('work').concat(Array(25).fill('move'))); } }
     if (gclRaiseArg && i + 1 === +gclRaiseArg.split('=')[1]) W.gcl++;
     if (warArg) { const [room, tick] = warArg.split('=')[1].split(':'); if (i === 0) Memory.war = { muster: !args.includes('--nomuster') }; if (i + 1 === +tick) { Memory.war = Memory.war || {}; Memory.war.target = room; if (args.includes('--go')) Memory.war.go = W.time; } }
-    if (hubArg && i === 0) { Memory.empire = Memory.empire || {}; Memory.empire.hub = hubArg.split('=')[1]; }
+    // The first tick migrates Memory (Memory.empire is dropped): what the console would set goes in on the second.
+    if (hubArg && i === 1) { Memory.empire = Memory.empire || {}; Memory.empire.hub = hubArg.split('=')[1]; }
+    if (focusArg && i === 1) { Memory.empire = Memory.empire || {}; Memory.empire.focus = focusArg.split('=')[1]; }
     if (args.includes('--boost') && i === 0) { Memory.war = Memory.war || {}; Memory.war.boost = true; }
     if (cheapArg && i === 0) { Memory.war = Memory.war || {}; if (!args.includes('--nomuster')) Memory.war.muster = true; Memory.war.cheap = cheapArg.includes('=') ? +cheapArg.split('=')[1] : true; }
     const unclaimArg = args.find(a => a === '--unclaim' || a.startsWith('--unclaim='));

@@ -11,8 +11,10 @@ const war = require('war');
 const defense = require('defense');
 const remote = require('remote');
 const industry = require('industry');
+const logistics = require('logistics');
 
 const POP = config.population;
+const FOCUS = config.focus;
 
 function alive(list, minTtl) {
     let n = 0;
@@ -42,6 +44,17 @@ function haulDistance(st, src) {
     return d;
 }
 
+/** Path length from the storage to the controller container (cached ~1500 ticks). */
+function feedDistance(st) {
+    const rh = util.roomHeap(st.name);
+    if (rh.feedDist && Game.time - rh.feedDist.t < 1500) return rh.feedDist.d;
+    const from = st.storage ? st.storage.pos : st.anchor;
+    const res = PathFinder.search(from, { pos: st.ctrlContainer.pos, range: 1 }, { maxRooms: 1, maxOps: 4000, plainCost: 2, swampCost: 10 });
+    const d = res.incomplete || !res.path.length ? 25 : res.path.length;
+    rh.feedDist = { t: Game.time, d };
+    return d;
+}
+
 function upgraderWorkWanted(st) {
     const storageEnergy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
     if (st.rcl === 8) {
@@ -49,6 +62,9 @@ function upgraderWorkWanted(st) {
         if (storageEnergy > 100000) return 8;
         return 3;
     }
+    // Upgrade focus: the focus room burns what the empire sends it, a donor only holds its level.
+    if (logistics.isFocus(st.name)) return logistics.focusWork(st);
+    if (logistics.isDonor(st)) return FOCUS.donorWork;
     // The hub's labs and factory, and the first storage or terminal of a room that has no
     // storage: the income goes into those sites before it goes into the controller.
     if ((industry.isHub(st.name) || !st.storage) && !st.downgrade) {
@@ -160,21 +176,35 @@ function wants(room, st) {
         if (st.storage) wantedCarry += 4;
         // What the remote haulers bring to storage still has to reach the spawn and the controller.
         wantedCarry += Math.ceil(remote.income(st.name) / 2);
+        // Upgrade focus: what the upgraders burn beyond what the links bring is carried to
+        // the controller container (round trips from the storage).
+        const focus = logistics.isFocus(st.name);
+        const maxHaulers = focus ? Math.max(POP.maxHaulers, FOCUS.haulers) : POP.maxHaulers;
+        if (focus && st.ctrlContainer) {
+            // A round trip with some waiting at both ends, and a third on top: haulers walk in
+            // a row and also fill the spawn for each 4000-energy upgrader.
+            const rate = Math.max(0, upgraderWorkWanted(st) - (st.ctrlLink ? FOCUS.linkRate : 0));
+            wantedCarry += Math.ceil(1.3 * rate * (2 * feedDistance(st) + 10) / CARRY_CAPACITY);
+        }
         const maxPer = roadsOk ? Math.min(32, 2 * Math.floor(st.cap / 150)) : Math.min(25, Math.floor(st.cap / 100));
         const minCount = st.sources.length >= 2 && st.rcl >= 3 ? 2 : 1;
-        let desired = util.clamp(Math.ceil(wantedCarry / Math.max(1, maxPer)), minCount, POP.maxHaulers);
+        let desired = util.clamp(Math.ceil(wantedCarry / Math.max(1, maxPer)), minCount, maxHaulers);
         // A rich storage means upgraders and the spawn both pull from it: one more pair of hands.
-        if (st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > 100000) desired = Math.min(POP.maxHaulers, desired + 1);
+        if (st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > 100000) desired = Math.min(maxHaulers, desired + 1);
         const perHauler = Math.ceil(wantedCarry / desired);
         const energyFor = roadsOk ? Math.ceil(perHauler / 2) * 150 : perHauler * 100;
-        const haveCarry = sumParts(haulers, CARRY);
+        // The focus room replaces a hauler shortly before it dies: the upgraders stand idle
+        // while a row of haulers that were spawned together is spawned again one by one.
+        const staying = focus ? haulers.filter(c => c.spawning || c.ticksToLive == null || c.ticksToLive > FOCUS.replaceAt) : haulers;
+        const haveCarry = sumParts(staying, CARRY);
         // Count haulers by capacity, so a crowd of tiny legacy haulers does not block real ones.
         const equivalent = haveCarry / Math.max(1, perHauler);
-        if (haveCarry < wantedCarry && equivalent < desired && haulers.length < POP.maxHaulers + 3) {
+        if (haveCarry < wantedCarry && equivalent < desired && haulers.length < maxHaulers + 3) {
             list.push({
                 role: 'hauler',
                 count: desired,
-                have: haulers.length,
+                // Haulers of less than half the size they should have count for what they carry.
+                have: equivalent < staying.length / 2 ? Math.floor(equivalent) : staying.length,
                 priority: haulersAlive === 0 ? 850 : 700,
                 shrink: haulersAlive === 0,
                 body: e => bodies.hauler(Math.min(e, energyFor), roadsOk),
@@ -184,15 +214,22 @@ function wants(room, st) {
 
     // Upgraders sized by WORK parts the economy can feed.
     const wantW = upgraderWorkWanted(st);
-    const haveW = sumParts(upgraders, WORK);
-    const maxWork = st.rcl === 8 ? 15 : 20;
+    const focused = logistics.isFocus(st.name);
+    // In the focus room an upgrader near its end is replaced ahead of time: spawning,
+    // boosting and the walk take a few hundred ticks during which its place would stand empty.
+    const staying = focused ? upgraders.filter(c => c.spawning || c.ticksToLive == null || c.ticksToLive > FOCUS.replaceAt) : upgraders;
+    const haveW = sumParts(staying, WORK);
+    const maxWork = st.rcl === 8 ? 15 : focused ? FOCUS.upgraderWork : 20;
     const perUpgrader = Math.max(1, util.countParts({ body: bodies.upgrader(st.cap, maxWork).map(p => ({ type: p })) }, WORK));
-    const desiredUp = util.clamp(Math.ceil(wantW / perUpgrader), 1, POP.maxUpgraders);
-    if (haveW < wantW && upgraders.length < desiredUp) {
+    const desiredUp = util.clamp(Math.ceil(wantW / perUpgrader), 1, focused ? FOCUS.upgraders : POP.maxUpgraders);
+    // In the focus room a place at the controller is not spent on a stub: the next one waits
+    // until a third of a full upgrader is wanted.
+    const shortBy = wantW - haveW;
+    if (haveW < wantW && staying.length < desiredUp && (!focused || shortBy >= Math.min(wantW, perUpgrader / 3))) {
         list.push({
             role: 'upgrader',
             count: desiredUp,
-            have: upgraders.length,
+            have: staying.length,
             priority: 500,
             shrink: false,
             body: e => bodies.upgrader(e, Math.min(maxWork, Math.max(1, wantW - haveW))),
@@ -205,7 +242,8 @@ function wants(room, st) {
     if (st.sites.length > 6) workerWant++;
     if (st.rcl <= 4 && st.sources.length >= 2) workerWant++;
     // Spare energy and thin ramparts: one more worker thickens them (config.defense.workerFortify).
-    const fortify = !st.sites.length && defense.spareEnergy(st) && defense.fortifyTargets(st).length > 0;
+    // A donor of the upgrade focus keeps its ramparts up with the worker it has: no extra one.
+    const fortify = !st.sites.length && !logistics.isDonor(st) && defense.spareEnergy(st) && defense.fortifyTargets(st).length > 0;
     if (fortify) workerWant++;
     // Costly sites (labs, terminal, factory) and a storage that can pay for them: more hands.
     const bigJob = st.sites.length > 0 && !!st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > 50000;

@@ -37,6 +37,18 @@ Memory.empire.claim = { target: 'W48N25', from: 'W49N25', t: Game.time }
 Gates, forcing, stopping and progress checks are in
 [default/README.md#colonizing](default/README.md#colonizing).
 
+## Upgrade focus
+
+```js
+Memory.empire.focus = 'W46N29'
+```
+
+pushes that room to RCL 8: every other room with a terminal cuts its own
+upgrading to a minimum and sends its spare energy there, and the room keeps
+up to 150 boosted WORK parts on its controller. It ends by itself at RCL 8;
+`delete Memory.empire.focus` stops it. Details in
+[default/README.md#upgrade-focus](default/README.md#upgrade-focus).
+
 ## Remote mining
 
 Sources in the unowned rooms next to ours are mined automatically (miners,

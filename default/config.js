@@ -227,6 +227,31 @@ module.exports = {
         amount: 25000,
     },
 
+    // Upgrade focus (logistics.js): one room is pushed to RCL 8 with the energy of the others.
+    //   Memory.empire.focus = 'W1N1'    start; the room needs a terminal. Ends by itself at RCL 8.
+    //   delete Memory.empire.focus      stop now
+    // Every other room with a storage and a terminal is a donor: it keeps upgrading with
+    // donorWork WORK parts only, and what its storage holds above donorKeep goes to its
+    // terminal and from there to the focus room.
+    focus: {
+        enabled: true,
+        maxWork: 150,           // WORK parts upgrading in the focus room at most (1 energy a tick each)
+        minWork: 15,            // ... and at least, however little energy is in stock
+        workStock: 1000,        // energy in stock (storage + terminal above the reserve) per WORK part
+        upgraderWork: 29,       // WORK parts per upgrader (50 parts with its CARRY and MOVE)
+        upgraders: 6,           // upgraders at most
+        replaceAt: 250,         // an upgrader or hauler with fewer ticks to live is replaced already
+        haulers: 6,             // haulers at most (population.maxHaulers elsewhere)
+        linkRate: 50,           // energy a tick the links bring to the controller; haulers carry the rest
+        reserve: 20000,         // energy (storage + terminal) the focus room does not upgrade away
+        terminalFloor: 5000,    // energy left in its terminal
+        freeTerminal: 10000,    // nothing is sent while its terminal has less room than this
+        donorWork: 2,           // WORK parts a donor keeps upgrading (enough to hold the downgrade timer)
+        donorKeep: 25000,       // storage energy a donor keeps for itself
+        donorLoad: 15000,       // energy haulers put into a donor's terminal to be sent
+        minSend: 2000,          // smallest shipment
+    },
+
     expansion: {
         enabled: true,
         minBucket: 8000,

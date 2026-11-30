@@ -11,6 +11,7 @@ const defense = require('defense');
 const remote = require('remote');
 const empire = require('empire');
 const industry = require('industry');
+const logistics = require('logistics');
 
 const heap = util.heap;
 
@@ -18,6 +19,7 @@ const heap = util.heap;
 // place only tops up from what lies within LOAD_REACH tiles of it, then goes to unload.
 // It does not walk on to a second source with the load on board.
 const LOAD_COMMIT = 0.25;
+const NONE = [];
 const LOAD_REACH = 3;
 
 const SITE_PRIORITY = {
@@ -165,6 +167,10 @@ function go(creep, m, target, opts) {
     const res = util.travel(creep, target, opts);
     const stuckFor = heap.stuck[creep.name] || 0;
     if (res === ERR_NO_PATH || (res !== ERR_TIRED && stuckFor >= 25)) {
+        // Our own storage and terminal are never out of reach for good: when no path leads
+        // there, creeps stand on every tile around them. This one waits its turn; writing
+        // the store off would close it to the whole room for 300 ticks.
+        if (target.my && (target.structureType === STRUCTURE_STORAGE || target.structureType === STRUCTURE_TERMINAL)) return res;
         markBad(target.id || (target.pos && target.pos.x + ':' + target.pos.y));
         delete m.t;
         delete m.tk;
@@ -179,6 +185,17 @@ function sourceStillGood(tgt, kind) {
     if (kind === 'pickup') return tgt.amount > 0;
     if (kind === 'harvest') return tgt.energy > 0;
     return !!(tgt.store && (tgt.store[RESOURCE_ENERGY] || 0) > 0);
+}
+
+/**
+ * Energy haulers keep in this room's terminal: the usual reserve, or what the
+ * upgrade focus asks for (a load to send in a donor, a floor in the focus room).
+ * A low-energy muster (Memory.war.cheap) spends it all either way.
+ */
+function terminalKeep(st) {
+    const keep = war.terminalKeep();
+    const focus = logistics.focusKeep(st);
+    return focus == null || keep === 0 ? keep : focus;
 }
 
 /** near: { x, y } of the place the creep already loaded at; only what lies right there counts then. */
@@ -218,7 +235,7 @@ function pickEnergy(creep, st, opts, near) {
         for (let i = 0; i < st.links.length; i++) consider(st.links[i], (st.links[i].store[RESOURCE_ENERGY] || 0), 'withdraw', 0);
     }
     if (opts.storage && st.storage) consider(st.storage, (st.storage.store[RESOURCE_ENERGY] || 0), 'withdraw', -10);
-    if (opts.terminal && st.terminal) consider(st.terminal, (st.terminal.store[RESOURCE_ENERGY] || 0) - war.terminalKeep(), 'withdraw', -10);
+    if (opts.terminal && st.terminal) consider(st.terminal, (st.terminal.store[RESOURCE_ENERGY] || 0) - terminalKeep(st), 'withdraw', opts.terminalBonus || -10);
 
     if (best) {
         heap.reserved[best.obj.id] = (heap.reserved[best.obj.id] || 0) + Math.min(need, best.amount);
@@ -271,7 +288,7 @@ function acquire(creep, st, opts) {
         tgt = pick.obj;
         m.t = tgt.id;
         m.tk = pick.kind;
-        m.src = tgt === st.storage ? 'storage' : undefined;
+        m.src = tgt === st.storage ? 'storage' : tgt === st.terminal ? 'terminal' : undefined;
     }
     if (!creep.pos.isNearTo(tgt)) {
         if (m.tk === 'harvest') {
@@ -350,22 +367,36 @@ function pickDelivery(creep, st, opts, exclude) {
     if (feeDue) return st.terminal;
 
     const carrying = (creep.store[RESOURCE_ENERGY] || 0);
-    if (st.ctrlContainer && st.ctrlContainer !== exclude && (st.count('upgrader') > 0 || opts.ctrl)) {
-        const c = st.ctrlContainer;
-        if (c.store.getFreeCapacity(RESOURCE_ENERGY) - (heap.fill[c.id] || 0) >= Math.min(carrying, 400)) return c;
-    }
+    // The link beside the storage first: it sends a load to the controller that a hauler
+    // would otherwise walk there.
     if (opts.feedStorageLink && st.storageLink && st.storageLink !== exclude &&
         st.storageLink.store.getFreeCapacity(RESOURCE_ENERGY) - (heap.fill[st.storageLink.id] || 0) > 0) {
         return st.storageLink;
     }
+    // opts.relay: source links the focus room sends to the controller from. A controller
+    // container that is running dry comes first: the upgraders beside it reach no link.
+    if (opts.relay && opts.relay.length) {
+        const c = st.ctrlContainer;
+        const dry = c && c !== exclude && st.count('upgrader') > 0 && (c.store[RESOURCE_ENERGY] || 0) + (heap.fill[c.id] || 0) < 1000;
+        t = dry ? null : closestWithRoom(creep, opts.relay, exclude);
+        if (t) return t;
+    }
+    if (st.ctrlContainer && st.ctrlContainer !== exclude && (st.count('upgrader') > 0 || opts.ctrl)) {
+        const c = st.ctrlContainer;
+        if (c.store.getFreeCapacity(RESOURCE_ENERGY) - (heap.fill[c.id] || 0) >= Math.min(carrying, 400)) return c;
+    }
+    const term = opts.terminal && st.terminal && st.terminal !== exclude && creep.memory.src !== 'terminal' &&
+        st.terminal.store.getFreeCapacity(RESOURCE_ENERGY) > 0 ? st.terminal : null;
+    const termLow = !!term && (term.store[RESOURCE_ENERGY] || 0) + (heap.fill[term.id] || 0) < terminalKeep(st);
+    // opts.terminalFirst: a donor's surplus goes straight to the terminal, not through storage.
+    if (termLow && opts.terminalFirst) return term;
     if (opts.storage !== false && st.storage && st.storage !== exclude && creep.memory.src !== 'storage' &&
         st.storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
         return st.storage;
     }
-    if (opts.terminal && st.terminal && st.terminal !== exclude &&
-        (st.terminal.store[RESOURCE_ENERGY] || 0) < war.terminalKeep() && st.terminal.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
-        return st.terminal;
-    }
+    // opts.overflow: with the storage full the terminal takes the rest, above its reserve too
+    // (not a load that came out of the storage: that waits for somebody to need it).
+    if (termLow || (term && opts.overflow && creep.memory.src !== 'storage')) return term;
     return null;
 }
 
@@ -397,6 +428,12 @@ function deliver(creep, st, opts) {
     if (res === OK) {
         const given = Math.min((creep.store[RESOURCE_ENERGY] || 0), tgt.store.getFreeCapacity(RESOURCE_ENERGY));
         const left = (creep.store[RESOURCE_ENERGY] || 0) - given;
+        // Filled the link beside the storage it loaded at: it tops the load up right there
+        // before the walk to the controller, instead of carrying what the link left over.
+        if (left > 0 && tgt === st.storageLink && m.src && m.at && opts.topUp) {
+            m.working = false;
+            return true;
+        }
         if (left > 0) {
             // Chain the next target this tick so the creep keeps moving.
             const next = pickDelivery(creep, st, opts, tgt);
@@ -659,7 +696,7 @@ function finishMove(creep, st, m) {
     }
     let dest = mv && mv.got && mv.r === type ? Game.getObjectById(mv.t) : null;
     if (dest && dest.store.getFreeCapacity(type) <= 0) dest = null;
-    if (!dest) dest = type === RESOURCE_ENERGY ? (st.storage || st.terminal) : industry.destination(st, type, null);
+    if (!dest) dest = type === RESOURCE_ENERGY ? industry.energySink(st) : industry.destination(st, type, null);
     if (!dest) {
         creep.drop(type);
         delete m.mv;
@@ -705,7 +742,9 @@ function startMove(creep, st, m, all) {
         heap.moveClaim[mv.f + mv.r] = true;
     }
     const from = Game.getObjectById(mv.f);
-    if (!from || !from.store || !(from.store[mv.r] > 0) || creep.store.getFreeCapacity(mv.r) <= 0) {
+    // A pile on the floor is picked up, a store is withdrawn from.
+    const pile = from && from.resourceType === mv.r && from.amount > 0;
+    if (!from || (!pile && (!from.store || !(from.store[mv.r] > 0))) || creep.store.getFreeCapacity(mv.r) <= 0) {
         delete m.mv;
         return false;
     }
@@ -713,7 +752,8 @@ function startMove(creep, st, m, all) {
         if (go(creep, m, from) === ERR_NO_PATH) delete m.mv;
         return true;
     }
-    const res = creep.withdraw(from, mv.r, Math.min(mv.n, from.store[mv.r], creep.store.getFreeCapacity(mv.r)));
+    const res = pile ? creep.pickup(from)
+        : creep.withdraw(from, mv.r, Math.min(mv.n, from.store[mv.r], creep.store.getFreeCapacity(mv.r)));
     if (res === OK) mv.got = true;
     else {
         // A store we may not touch after all (someone else's rampart on top).
@@ -775,21 +815,30 @@ function hauler(creep, m) {
         // A mineral container about to overflow comes before the next energy round.
         if (!rearm && st.mineralContainer && st.mineralContainer.store.getUsedCapacity() >= 1500 &&
             creep.store.getUsedCapacity() === 0 && startMove(creep, st, m, false)) return;
-        const keep = war.terminalKeep();
+        const keep = terminalKeep(st);
         const storageEnergy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
+        const focus = logistics.isFocus(st.name);
+        const linkFeed = feedsStorageLink(st) || relayLinks(st).length > 0;
+        // A donor of the upgrade focus loads its terminal with what the storage holds above its keep.
+        const toTerminal = logistics.isDonor(st) ? logistics.donorSurplus(st) >= creep.store.getCapacity() : storageEnergy > 100000;
+        // The focus room keeps its controller container nearly full: a big load fits sooner.
         const demand = st.refill.length > 0 || st.towersNeedy.length > 0 ||
-            (st.ctrlContainer && st.count('upgrader') > 0 && (st.ctrlContainer.store[RESOURCE_ENERGY] || 0) < 800) ||
-            (st.storageLink && !st.sourceLinks.length && st.ctrlLink && (st.ctrlLink.store[RESOURCE_ENERGY] || 0) < 400) ||
-            (st.terminal && (st.terminal.store[RESOURCE_ENERGY] || 0) < keep && storageEnergy > 100000);
+            (st.ctrlContainer && st.count('upgrader') > 0 && (st.ctrlContainer.store[RESOURCE_ENERGY] || 0) < (focus ? 1400 : 800)) ||
+            linkFeed ||
+            (st.terminal && (st.terminal.store[RESOURCE_ENERGY] || 0) < keep && toTerminal);
         const opts = {
             dropped: true,
             sourceContainers: true,
-            storageLinkDrain: !!(st.storageLink && st.sourceLinks.length),
+            storageLinkDrain: !!(st.storageLink && st.sourceLinks.length && !linkFeed && !focus),
             // Spawn starved of a miner or hauler: what sits in the links is spent on that.
             links: defense.starved(st),
             storage: !!(demand && st.storage && storageEnergy > 300),
-            terminal: !!(st.terminal && (st.terminal.store[RESOURCE_ENERGY] || 0) > keep + 2000 && storageEnergy < 50000) ||
+            // The focus room spends what arrives in its terminal as it does its storage: the
+            // terminal first once a few loads have gathered there (so it never fills up and
+            // stops what the other rooms send), the storage otherwise.
+            terminal: !!(st.terminal && (st.terminal.store[RESOURCE_ENERGY] || 0) > keep + 2000 && (storageEnergy < 50000 || (focus && demand))) ||
                 !!(rearm && st.terminal && storageEnergy <= 300),
+            terminalBonus: !focus || !st.terminal ? 0 : (storageEnergy < 50000 || (st.terminal.store[RESOURCE_ENERGY] || 0) > keep + 25000) ? 100 : -100,
         };
         if (!acquire(creep, st, opts)) {
             if ((creep.store[RESOURCE_ENERGY] || 0) >= creep.store.getCapacity() * LOAD_COMMIT) m.working = true;
@@ -800,14 +849,46 @@ function hauler(creep, m) {
         }
         return;
     }
+    const focus = logistics.isFocus(st.name);
+    const surplus = logistics.donorSurplus(st) > 0;
     const opts = {
-        feedStorageLink: !!(st.storageLink && !st.sourceLinks.length && st.ctrlLink && (st.ctrlLink.store[RESOURCE_ENERGY] || 0) < 400),
-        terminal: !!(st.terminal && st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > 100000),
+        feedStorageLink: feedsStorageLink(st),
+        relay: relayLinks(st),
+        terminal: !!(st.terminal && st.storage && ((st.storage.store[RESOURCE_ENERGY] || 0) > 100000 || surplus || focus)),
+        terminalFirst: surplus,
+        overflow: focus,
+        topUp: true,
     };
     if (!deliver(creep, st, opts)) idle(creep, st);
 }
 
-function upgradeSpot(creep, st, feed) {
+/**
+ * Do haulers carry energy from the storage to the link beside it: the controller
+ * link is low and no source link feeds it, or this is the focus room, where the
+ * source links alone cannot keep up with the upgraders.
+ */
+/**
+ * Source links of the focus room that have room for half a link's load: haulers fill
+ * them from the storage, and they send to the controller link (a short walk and a
+ * link's cooldown instead of the walk to the controller).
+ */
+function relayLinks(st) {
+    if (!st.ctrlLink || !st.sourceLinks.length || !logistics.isFocus(st.name)) return NONE;
+    return st.sourceLinks.filter(l => l.store.getFreeCapacity(RESOURCE_ENERGY) >= 400);
+}
+
+function feedsStorageLink(st) {
+    if (!st.storageLink || !st.ctrlLink || (st.ctrlLink.store[RESOURCE_ENERGY] || 0) >= 400) return false;
+    if (!st.sourceLinks.length) return true;
+    return logistics.isFocus(st.name) && st.storageLink.store.getFreeCapacity(RESOURCE_ENERGY) >= 400;
+}
+
+/**
+ * A free tile next to `feed` within reach of the controller, kept in memory.
+ * `other`: the room's second feed (link or container); a tile that touches
+ * both is taken first, so the upgrader draws on whichever holds energy.
+ */
+function upgradeSpot(creep, st, feed, other) {
     const m = creep.memory;
     if (m.spot) {
         const p = new RoomPosition(m.spot.x, m.spot.y, st.name);
@@ -815,23 +896,26 @@ function upgradeSpot(creep, st, feed) {
         const others = p.lookFor(LOOK_CREEPS);
         if (!others.length) return p;
     }
-    for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-            if (!dx && !dy) continue;
-            const x = feed.pos.x + dx;
-            const y = feed.pos.y + dy;
-            if (x < 1 || x > 48 || y < 1 || y > 48) continue;
-            if (util.isWall(st.name, x, y)) continue;
-            const p = new RoomPosition(x, y, st.name);
-            if (!p.inRangeTo(st.ctrl, 3)) continue;
-            const structs = p.lookFor(LOOK_STRUCTURES);
-            let blocked = false;
-            for (let i = 0; i < structs.length; i++) if (util.isBlockingStructure(structs[i])) blocked = true;
-            if (blocked) continue;
-            const others = p.lookFor(LOOK_CREEPS);
-            if (others.length && others[0] !== creep) continue;
-            m.spot = { x, y };
-            return p;
+    for (let pass = other ? 0 : 1; pass < 2; pass++) {
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+                if (!dx && !dy) continue;
+                const x = feed.pos.x + dx;
+                const y = feed.pos.y + dy;
+                if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+                if (util.isWall(st.name, x, y)) continue;
+                const p = new RoomPosition(x, y, st.name);
+                if (!p.inRangeTo(st.ctrl, 3)) continue;
+                if (pass === 0 && !p.isNearTo(other)) continue;
+                const structs = p.lookFor(LOOK_STRUCTURES);
+                let blocked = false;
+                for (let i = 0; i < structs.length; i++) if (util.isBlockingStructure(structs[i])) blocked = true;
+                if (blocked) continue;
+                const others = p.lookFor(LOOK_CREEPS);
+                if (others.length && others[0] !== creep) continue;
+                m.spot = { x, y };
+                return p;
+            }
         }
     }
     return null;
@@ -855,12 +939,18 @@ function upgrader(creep, m) {
     }
     const feed = (st.ctrlLink && (st.ctrlLink.store[RESOURCE_ENERGY] || 0) > 0) ? st.ctrlLink
         : (st.ctrlContainer ? st.ctrlContainer : (st.ctrlLink || null));
+    // The other of the two (link and container), when the room has both.
+    const other = feed && st.ctrlLink && st.ctrlContainer ? (feed === st.ctrlLink ? st.ctrlContainer : st.ctrlLink) : null;
     const carried = creep.store[RESOURCE_ENERGY] || 0;
     if (creep.store.getFreeCapacity(RESOURCE_ENERGY) === 0) m.fetching = false;
+    // In the focus room haulers bring the energy: an upgrader that walked off to the
+    // storage would be gone for a hundred ticks and lose its place.
+    const stay = !!feed && logistics.isFocus(st.name) && st.count('hauler') > 0;
+    if (stay) m.fetching = false;
 
     // Parked next to a fed container/link: withdraw and upgrade in place.
-    if (feed && !m.fetching && (carried > 0 || (feed.store[RESOURCE_ENERGY] || 0) > 0)) {
-        const spot = upgradeSpot(creep, st, feed);
+    if (feed && !m.fetching && (stay || carried > 0 || (feed.store[RESOURCE_ENERGY] || 0) > 0)) {
+        const spot = upgradeSpot(creep, st, feed, other);
         if (spot && !creep.pos.isEqualTo(spot)) {
             util.travel(creep, spot, { range: 0 });
             if (!creep.pos.inRangeTo(ctrl, 3)) return;
@@ -868,8 +958,9 @@ function upgrader(creep, m) {
             util.travel(creep, feed);
             return;
         }
-        if (creep.pos.isNearTo(feed) && (feed.store[RESOURCE_ENERGY] || 0) > 0 && carried <= creep.store.getCapacity() / 2) {
-            creep.withdraw(feed, RESOURCE_ENERGY);
+        if (carried <= creep.store.getCapacity() / 2) {
+            if (creep.pos.isNearTo(feed) && (feed.store[RESOURCE_ENERGY] || 0) > 0) creep.withdraw(feed, RESOURCE_ENERGY);
+            else if (other && creep.pos.isNearTo(other) && (other.store[RESOURCE_ENERGY] || 0) > 0) creep.withdraw(other, RESOURCE_ENERGY);
         }
         if (carried > 0) upgrade(creep, st);
         return;
@@ -2125,6 +2216,11 @@ function porter(creep, m) {
             return;
         }
     }
+    if (!m.from) {
+        // No room to empty (its memory was lost): it helps the haulers at home.
+        m.role = 'hauler';
+        return;
+    }
     if (!m.full) {
         const fromRoom = Game.rooms[m.from];
         if (creep.room.name !== m.from || !fromRoom) {
@@ -2191,7 +2287,7 @@ function chemist(creep, m) {
     if (finishMove(creep, st, m)) return;
     // Energy left from a move that fell through: put it away before the next load.
     if ((creep.store[RESOURCE_ENERGY] || 0) > 0) {
-        const to = st.storage || st.terminal;
+        const to = industry.energySink(st);
         if (to && to.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
             if (creep.pos.isNearTo(to)) creep.transfer(to, RESOURCE_ENERGY);
             else util.travel(creep, to);

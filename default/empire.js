@@ -7,6 +7,7 @@ const util = require('util');
 const roomState = require('roomState');
 const remote = require('remote');
 const industry = require('industry');
+const logistics = require('logistics');
 
 function ensure() {
     if (!Memory.empire) Memory.empire = {};
@@ -172,7 +173,9 @@ function planHelpers(wants, states) {
 /** Rich storages feed weak neighbours through long-distance haulers. */
 function planCouriers(wants, states) {
     const cfg = config.courier;
-    const donors = states.filter(s => s.storage && (s.storage.store[RESOURCE_ENERGY] || 0) >= cfg.donorMinStorage && s.activeSpawns.length);
+    // The focus room upgrades with its stock; it sends no couriers out.
+    const donors = states.filter(s => s.storage && (s.storage.store[RESOURCE_ENERGY] || 0) >= cfg.donorMinStorage && s.activeSpawns.length &&
+        !logistics.isFocus(s.name));
     if (!donors.length) return;
     for (let i = 0; i < states.length; i++) {
         const st = states[i];
@@ -520,9 +523,10 @@ function run() {
     planSalvageScouting(wants, states);
     e.wants = wants;
     industry.plan(states);
+    logistics.feedFocus(states);
 
     if (Game.time % config.terminal.interval === 0) {
-        require('logistics').balanceTerminals(states);
+        logistics.balanceTerminals(states);
     }
 }
 
