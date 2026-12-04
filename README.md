@@ -27,7 +27,8 @@ enemy controller. Commands, the stop table and settings are in
 
 Boosted soldiers: load the hub's labs first, then go to war with `boost`
 kept in; soldiers within 4 rooms of the hub take their boosts there before
-they march. Step by step in
+they march. While `boost` is on the hub keeps three chemists to refill the
+labs, and soldiers waiting for a refill stand clear of the labs. Step by step in
 [default/README.md#boosted-soldiers-memorywarboost](default/README.md#boosted-soldiers-memorywarboost).
 
 ```js
@@ -78,7 +79,8 @@ and in rooms nobody holds within 5 rooms (salvage). Details in
 
 An armory moves all of the hub's labs to one spot (by the way in, so the
 soldiers of other rooms are boosted there) and has them make war boosts until
-it is deleted; see [default/README.md#armory](default/README.md#armory):
+it is deleted. In war the eight outer labs hold the boosts (MOVE, ATTACK and
+TOUGH twice), the two in the middle stay empty; see [default/README.md#armory](default/README.md#armory):
 
 ```js
 Memory.rooms.W46N29.armory = { x: 25, y: 10 }

@@ -163,7 +163,19 @@ https://screeps.com/api/game/room-terrain?room=ROOM&shard=shard1&encoded=1   -> 
 ```
 
 Creeps cannot leave the loaded rooms: load every room on the way (rally room,
-transit rooms), or they stall at an exit.
+transit rooms), or they stall at an exit. W46N29's only exit is on its north
+edge (to the highway W46N30), so soldiers of W46N28 walking to its labs need
+`W46N29,W46N28,W45N28,W45N29,W45N30,W46N30`.
+
+To test boosting at the armory without the 17,500 ticks of moving labs, copy
+`data/` to a scratch directory, replace the hub's labs in
+`rooms/W46N29.json` with ten at the armory's tiles (23,8-26,11: reagent
+labs 24,9 and 25,10, open 23,8 26,8 25,9 24,10 23,11 26,11) and run with
+`--data`, `--armory=W46N29:25,10 --boost`, a `--war` target far off and the
+boosts given. `--trace=1` lines show each soldier's place; counting the
+soldiers that leave the armory with every part boosted is the measure. On
+2026-12-04 (cc02d38) that went from 2 of 20 to 20 of 20, and with the
+soldiers of W46N28 coming as well from 0 of 28 to 25 of 28.
 
 `--data=DIR` runs against another snapshot set laid out like `data/`:
 `rooms/`, `terrain/` and a `time.json` holding
