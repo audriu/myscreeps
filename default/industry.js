@@ -403,6 +403,38 @@ function leaving(st) {
     return off[0];
 }
 
+/**
+ * The labs, the ones with the most tiles a creep can stand on beside them first
+ * (access: neighbours that are not a natural wall or a structure in the way),
+ * then by id so the order holds from tick to tick. Kept in the room heap while
+ * the labs stay the same.
+ */
+function boostOrder(st, labs) {
+    const rh = util.roomHeap(st.name);
+    const key = labs.map(l => l.id).join(',');
+    if (!rh.boostOrder || rh.boostOrder.key !== key || Game.time - rh.boostOrder.t > 1000) {
+        const access = {};
+        for (let i = 0; i < labs.length; i++) {
+            const p = labs[i].pos;
+            let n = 0;
+            for (let dx = -1; dx <= 1; dx++) {
+                for (let dy = -1; dy <= 1; dy++) {
+                    const x = p.x + dx;
+                    const y = p.y + dy;
+                    if ((!dx && !dy) || x < 1 || x > 48 || y < 1 || y > 48 || util.isWall(st.name, x, y)) continue;
+                    if (st.room.lookForAt(LOOK_STRUCTURES, x, y).some(s => util.isBlockingStructure(s))) continue;
+                    n++;
+                }
+            }
+            access[labs[i].id] = n;
+        }
+        const ids = labs.map(l => l.id).sort((a, b) => access[b] - access[a] || (a < b ? -1 : 1));
+        rh.boostOrder = { key, t: Game.time, ids, access };
+    }
+    const bo = rh.boostOrder;
+    return bo.ids.map(id => ({ lab: Game.getObjectById(id), access: bo.access[id] })).filter(o => o.lab);
+}
+
 /** What the labs make: war boosts at the armory, else Memory.empire.labGoals, else config. */
 function labGoals(st) {
     const a = armory(st);
@@ -503,13 +535,27 @@ function planLabs(st) {
     if (war) {
         lm.job = null;
         const taken = {};
-        let t = 0;
-        for (let i = 0; i < labs.length; i++) {
-            let r = null;
-            while (t < CFG.warBoosts.length && !r) r = bestBoost(st, CFG.warBoosts[t++], taken);
-            if (!r) break;
+        const picked = [];
+        for (let t = 0; t < CFG.warBoosts.length; t++) {
+            const r = bestBoost(st, CFG.warBoosts[t], taken);
+            if (!r) continue;
             taken[r] = true;
-            want[labs[i].id] = { r, fill: LAB_MINERAL_CAPACITY, low: LAB_MINERAL_CAPACITY / 2, energy: LAB_ENERGY_CAPACITY };
+            picked.push({ r, type: CFG.warBoosts[t] });
+        }
+        // The labs easiest to get to first: each boost in one of them, then the labs
+        // left over (but not the ones a creep reaches from three tiles or fewer, the
+        // middle of the armory) take a second load of the boosts used most
+        // (config.industry.warBoostsTwice), so a squad empties no lab half way.
+        const order = boostOrder(st, labs);
+        const twice = (CFG.warBoostsTwice || []).map(type => picked.find(p => p.type === type)).filter(p => p);
+        for (let i = 0; i < order.length; i++) {
+            let p = picked[i];
+            if (!p) {
+                if (order[i].access <= 3) break;
+                p = twice[i - picked.length];
+            }
+            if (!p) break;
+            want[order[i].lab.id] = { r: p.r, fill: LAB_MINERAL_CAPACITY, low: LAB_MINERAL_CAPACITY * 2 / 3, energy: LAB_ENERGY_CAPACITY, eLow: LAB_ENERGY_CAPACITY * 2 / 3 };
         }
     } else {
         let job = A && B ? lm.job : null;
@@ -688,7 +734,7 @@ function labMoves(st, add) {
             }
         }
         const e = lab.store[RESOURCE_ENERGY] || 0;
-        if (w.energy && e < w.energy / 2 && energy > 1000) add(st.storage, lab, RESOURCE_ENERGY, w.energy - e, 1);
+        if (w.energy && e < (w.eLow || w.energy / 2) && energy > 1000) add(st.storage, lab, RESOURCE_ENERGY, w.energy - e, 1);
     }
 }
 

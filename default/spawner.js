@@ -281,13 +281,17 @@ function wants(room, st) {
     }
 
     // Chemist: lab and factory work, or a pile of minerals and compounds to move.
-    const chem = st.bootstrap ? 0 : industry.chemistWanted(st);
+    // While Memory.war.boost is on, the hub keeps config.industry.warChemists full-size ones at
+    // all times and builds them before soldiers: a squad empties the boost labs faster than one
+    // chemist refills them, and a soldier that waits too long leaves half boosted.
+    const warLabs = !st.bootstrap && !!(Memory.war && Memory.war.boost) && industry.isHub(st.name) && st.labs.length > 0;
+    const chem = st.bootstrap ? 0 : (warLabs ? 2 : industry.chemistWanted(st));
     if (chem) {
         list.push({
             role: 'chemist',
-            count: 1,
-            have: alive(st.creeps.chemist || [], 30),
-            priority: 420,
+            count: warLabs ? config.industry.warChemists : 1,
+            have: alive(st.creeps.chemist || [], warLabs ? 100 : 30),
+            priority: warLabs ? config.war.priority + 10 : 420,
             shrink: false,
             body: e => bodies.chemist(Math.min(e, chem > 1 ? 1200 : 600)),
         });

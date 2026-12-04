@@ -53,7 +53,7 @@ function prepare() {
         const c = Game.creeps[name];
         const m = c.memory;
         // A move somebody is already walking to (industry.moves).
-        if (m.mv && !m.mv.got) heap.moveClaim[m.mv.f + m.mv.r] = true;
+        if (m.mv && !m.mv.got) heap.moveClaim[m.mv.f + m.mv.r + m.mv.t] = true;
         if (!m.t || !m.tk) continue;
         if (m.tk === 'pickup' || m.tk === 'withdraw') {
             heap.reserved[m.t] = (heap.reserved[m.t] || 0) + c.store.getFreeCapacity(RESOURCE_ENERGY);
@@ -734,7 +734,7 @@ function startMove(creep, st, m, all) {
         for (let i = 0; i < list.length && !mv; i++) {
             const c = list[i];
             if (!all && (c.k || c.r === RESOURCE_ENERGY)) continue;
-            if (isBad(c.f) || isBad(c.t) || heap.moveClaim[c.f + c.r]) continue;
+            if (isBad(c.f) || isBad(c.t) || heap.moveClaim[c.f + c.r + c.t]) continue;
             mv = { f: c.f, t: c.t, r: c.r, n: c.n };
         }
         if (!mv) {
@@ -742,7 +742,7 @@ function startMove(creep, st, m, all) {
             return false;
         }
         m.mv = mv;
-        heap.moveClaim[mv.f + mv.r] = true;
+        heap.moveClaim[mv.f + mv.r + mv.t] = true;
     }
     const from = Game.getObjectById(mv.f);
     // A pile on the floor is picked up, a store is withdrawn from.
@@ -767,6 +767,45 @@ function startMove(creep, st, m, all) {
 }
 
 /**
+ * Where a creep waits for the armory's labs to be loaded (Memory.creeps[name].ws):
+ * a free tile within 5 of the armory, 2 or more from every lab and off roads where
+ * the ground allows, the nearest to the creep. Kept while nobody else stands on it.
+ */
+function boostWaitSpot(creep, m, st, a) {
+    const rh = util.roomHeap(st.name);
+    if (!rh.boostWait || rh.boostWait.k !== a.key || Game.time - rh.boostWait.t > 500) {
+        const labs = st.labs;
+        const roads = {};
+        const tiles = [];
+        for (let x = Math.max(2, a.x - 5); x <= Math.min(47, a.x + 5); x++) {
+            for (let y = Math.max(2, a.y - 5); y <= Math.min(47, a.y + 5); y++) {
+                if (util.isWall(st.name, x, y) || labs.some(l => l.pos.getRangeTo(x, y) <= 1)) continue;
+                const here = st.room.lookForAt(LOOK_STRUCTURES, x, y);
+                if (here.some(s => util.isBlockingStructure(s))) continue;
+                if (here.some(s => s.structureType === STRUCTURE_ROAD)) roads[x * 50 + y] = 1;
+                tiles.push(x * 50 + y);
+            }
+        }
+        const offRoad = tiles.filter(k => !roads[k]);
+        rh.boostWait = { k: a.key, t: Game.time, tiles: offRoad.length >= 10 ? offRoad : tiles };
+    }
+    const tiles = rh.boostWait.tiles;
+    const taken = k => st.room.lookForAt(LOOK_CREEPS, (k / 50) | 0, k % 50).some(c => c !== creep);
+    if (m.ws != null && tiles.indexOf(m.ws) >= 0 && !taken(m.ws)) return new RoomPosition((m.ws / 50) | 0, m.ws % 50, st.name);
+    let best = null;
+    let bestD = Infinity;
+    for (let i = 0; i < tiles.length; i++) {
+        const k = tiles[i];
+        const d = creep.pos.getRangeTo((k / 50) | 0, k % 50);
+        if (d >= bestD || taken(k)) continue;
+        best = k;
+        bestD = d;
+    }
+    m.ws = best;
+    return best == null ? null : new RoomPosition((best / 50) | 0, best % 50, st.name);
+}
+
+/**
  * Take the boosts the labs of this room hold for the creep's unboosted parts.
  * patient: wait (150 ticks at most) while a lab is still being loaded.
  * effects: only boosts that do one of these (see industry.boostLab).
@@ -776,17 +815,24 @@ function takeBoost(creep, m, st, patient, effects) {
     const lab = industry.boostLab(creep, st, effects);
     if (!lab || (lab === 'wait' && !patient)) {
         m.boosted = Game.time;
+        delete m.ws;
         return false;
     }
     if (lab === 'wait') {
         if (creep.room.name === st.name && (m.bw = (m.bw || 0) + 1) > 150) {
             m.boosted = Game.time;
+            delete m.ws;
             return false;
         }
         util.markIdle(creep);
-        // With an armory the labs stand by the way in: wait a few tiles short of them, out of
-        // the chemist's way, instead of deep in the base.
+        // With an armory the labs stand by the way in: wait a few tiles short of them, never
+        // beside a lab, where it would hold a tile the chemist needs to refill it.
         const a = industry.armory(st);
+        if (a && creep.room.name === st.name) {
+            const spot = boostWaitSpot(creep, m, st, a);
+            if (spot && !creep.pos.isEqualTo(spot)) util.travel(creep, spot, { range: 0, reusePath: 10 });
+            return true;
+        }
         const spot = a ? new RoomPosition(a.x, a.y, st.name) : st.idle;
         const range = a ? 5 : 3;
         if (creep.room.name !== st.name || !creep.pos.inRangeTo(spot, range)) util.travel(creep, spot, { range, reusePath: 40 });

@@ -206,6 +206,10 @@ module.exports = {
         // Memory.war.boost = true: one lab per body part in this order, loaded with the
         // strongest boost in stock; soldiers from within boostRange rooms come by before they march.
         warBoosts: [ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE],
+        // Labs left over once each of those has one (the middle of the armory excepted) take a
+        // second load of these, the most used first: every soldier has as many MOVE as other parts.
+        warBoostsTwice: [MOVE, ATTACK, TOUGH, HEAL, RANGED_ATTACK],
+        warChemists: 3,         // chemists the hub keeps while Memory.war.boost is on (spawned before soldiers)
         boostRange: 4,
         // A room with leftovers of another player and no storage or terminal of its own: their
         // stores take no deposits, so `porters` (CARRY/MOVE, spawned there) carry it all, boosts

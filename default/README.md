@@ -322,10 +322,14 @@ Memory.war = Memory.war || {}
 Memory.war.boost = true
 ```
 
-Reactions stop and the chemist loads one boost per lab in the order of
-`warBoosts`: ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE (five labs; the
-others are emptied). Each lab is filled to 3000 and refilled below 1500,
-with 2000 energy. See what they hold:
+Reactions stop and the chemists load one boost per lab in the order of
+`warBoosts`: ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE, into the labs a
+creep can reach from the most tiles first. Labs left over take a second
+load of `warBoostsTwice` (MOVE, ATTACK, TOUGH, ...), but never one reached
+from three tiles or fewer (the two in the middle of the armory, which stay
+empty). Each lab is filled to 3000 and refilled below 2000, with 2000
+energy refilled below 1333. The hub keeps `warChemists` (3) full-size
+chemists all the while, spawned before soldiers. See what the labs hold:
 
 ```js
 Game.rooms.W46N29.find(FIND_MY_STRUCTURES, { filter: s => s.structureType === STRUCTURE_LAB }).map(l => l.pos.x + ',' + l.pos.y + ' ' + (l.mineralType || '-') + ':' + (l.mineralType ? l.store[l.mineralType] : 0) + ' e' + l.store.energy).join(' | ')
@@ -342,8 +346,10 @@ Every soldier fresh from the spawn (900 ticks or more to live) whose room is
 within `industry.boostRange` (4) rooms of the hub walks to the hub first
 (⚗️), takes a boost for every kind of part it has from the nearest lab
 holding one, then marches, or rallies with `gather`. A lab being loaded is
-waited for (within 5 tiles of the armory, on the way in), up to 150 ticks in
-the hub; then it goes with what it has. Rooms further away (W47N24 and
+waited for up to 150 ticks in the hub, then it goes with what it has. With
+an armory it waits on a free tile within 5 of the spot and 2 or more from
+every lab (off roads where it can), never beside a lab, where it would
+stand on the tile a chemist needs to refill it. Rooms further away (W47N24 and
 W51N26 are 5 from W46N29) send their soldiers unboosted; raising
 `boostRange` in `config.js` changes that. Unclaimers, upgraders and workers
 take no boost while it is on.
@@ -354,10 +360,16 @@ take no boost while it is on.
 - **Use `gather`**: boosting takes each soldier a few hundred ticks of its
   1500, and one that arrives alone is shot alone. With `gather` the wave
   meets at the rally room and marches together.
-- **How many**: a lab of 3000 boosts four full MOVE sets, and the chemist
-  needs a while to refill it (the armory is about 20 tiles from the
-  storage). Ten soldiers in a row take about 15000 units; soldiers who find
-  a lab empty wait for it.
+- **How many**: a lab of 3000 boosts four full MOVE sets; MOVE, ATTACK and
+  TOUGH sit in two labs each at the armory. Ten soldiers in a row take
+  about 15000 units and 10000 energy, carried 800 at a time some 25 tiles
+  from the storage. In the simulator (W46N29, all ten labs at the armory,
+  three spawns making soldiers, those of W46N28 coming as well) 25 of 28
+  soldiers left fully boosted, 98% of their parts, after 24 ticks at the
+  labs (median); with one chemist, one lab per boost and soldiers waiting
+  beside the labs it was 0 of 28 and 42%, after 170 ticks. Switching
+  `boost` on together with `muster` leaves the first few soldiers short:
+  the labs are not loaded yet.
 - **Fewer MOVE boosts**: our soldiers have one MOVE per part already, so the
   MOVE boost only helps in swamps. Leaving MOVE out of `warBoosts` in
   `config.js` (a deploy) halves what each soldier takes.
@@ -681,13 +693,19 @@ lab is already enough for boosting.
   and the chemist, one the build and repair boost for workers.
 - **Soldiers**: `Memory.war.boost = true` stops the reactions and loads one
   boost per lab in the order of `warBoosts` (ATTACK, HEAL, TOUGH,
-  RANGED_ATTACK, MOVE), each time the strongest tier in stock. Soldiers from
-  rooms within `boostRange` (4) of the hub walk by the labs before they
-  rally (⚗️) and wait up to 150 ticks for a lab that is being loaded.
+  RANGED_ATTACK, MOVE), each time the strongest tier in stock, the labs
+  easiest to reach first; labs left over hold a second load of
+  `warBoostsTwice`. Soldiers from rooms within `boostRange` (4) of the hub
+  walk by the labs before they rally (⚗️) and wait up to 150 ticks for a lab
+  that is being loaded.
   `delete Memory.war.boost` puts the labs back to work.
 - **Chemist**: a room gets one `chemist` (CARRY/MOVE, priority 420) while
   labs or a factory need loading, or more than `chemistAt` (3000) units
-  wait to be carried; a bigger one for tens of thousands.
+  wait to be carried; a bigger one for tens of thousands. While
+  `Memory.war.boost` is on the hub keeps `warChemists` (3) full-size ones
+  (priority above soldiers), replaced 100 ticks before they die. Two
+  chemists can carry the same resource from the same store at once when
+  it goes to different places.
 
 ### Armory
 
@@ -704,7 +722,7 @@ delete Memory.rooms.W46N29.armory               // back to normal; the labs stay
   (its middle within 6 tiles): the two reagent labs in the middle, the other
   eight around them within range 2 of both. The corners and the other two
   middle tiles stay open and nothing else is built on them, so every lab can
-  be reached. Lab tiles hold nothing but roads, lie off the perimeter and
+  be reached (war boosts go to the outer eight). Lab tiles hold nothing but roads, lie off the perimeter and
   keep clear of spawns, sources, the mineral, the controller and the tiles
   beside containers and links. The planner's next pass (every 100 ticks)
   logs `W46N29: armory of 10 labs planned on 23,8-26,11 (reagent labs 24,9
@@ -727,8 +745,10 @@ delete Memory.rooms.W46N29.armory               // back to normal; the labs stay
   armory is set. XGHO2 is the slowest (150 ticks for 5 units in a lab):
   seven output labs make about 1400 in 6000 ticks.
 - **Soldiers**: see [Boosted soldiers](#boosted-soldiers-memorywarboost); a soldier waiting
-  for a lab that is being loaded waits within 5 tiles of the spot, on its
-  way in, instead of at the idle spot of the base.
+  for a lab that is being loaded waits within 5 tiles of the spot and 2 or
+  more from every lab, instead of at the idle spot of the base. Waiting
+  beside a lab, soldiers held all three tiles that reach a middle lab while
+  the chemist carrying its refill stood outside.
 - **Deleted**: nothing more is moved (labs already at the armory stay, and
   so do those still elsewhere), the labs make `goals` again after the run
   in progress, workers are sized as before.
@@ -778,6 +798,8 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `goals` | `[{ res: 'GH', keep: 3000 }]` | what the labs make |
 | `armoryGoals` | XGHO2, XLHO2, XUH2O, XKHO2, XZHO2: 5000 each, then 20000 each | what the labs make while the hub has an [armory](#armory) |
 | `warBoosts`, `boostRange` | ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE; 4 | boost per lab in war; how far soldiers come from |
+| `warBoostsTwice` | MOVE, ATTACK, TOUGH, HEAL, RANGED_ATTACK | in war, the boosts that labs left over hold a second load of |
+| `warChemists` | 3 | chemists the hub keeps while `Memory.war.boost` is on |
 | `porters`, `porterRange` | 3; 3 | porters emptying another player's stores in a room with no store of ours; how far (rooms by road) they carry it |
 | `salvage`, `salvageRange` | true; 5 | empty stores of players who left in rooms nobody holds; how far from a base (rooms by road around towers) |
 | `salvageMin`, `salvageEnergyMin` | 2000; 10000 | units in a room before porters go; energy pile in one store worth taking |
