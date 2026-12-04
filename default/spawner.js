@@ -253,6 +253,9 @@ function wants(room, st) {
     const bigJob = st.sites.length > 0 && !!st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > 50000;
     if (bigJob) workerWant++;
     workerWant = Math.min(workerWant, POP.maxWorkers);
+    // The armory's labs stand far from the storage: there the walk is most of the trip, so
+    // workers are built at full size (12 WORK, 600 a load).
+    const far = bigJob && !!industry.armory(st);
     if (alive(workers, 30) < workerWant) {
         list.push({
             role: 'worker',
@@ -260,7 +263,7 @@ function wants(room, st) {
             have: alive(workers, 30),
             priority: st.sites.length && !workers.length ? 600 : 400,
             shrink: false,
-            body: e => bodies.worker(Math.min(e, st.sites.length > 6 || fortify || bigJob ? 1500 : 1000)),
+            body: e => bodies.worker(far ? e : Math.min(e, st.sites.length > 6 || fortify || bigJob ? 1500 : 1000)),
         });
     }
 

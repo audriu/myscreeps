@@ -784,7 +784,12 @@ function takeBoost(creep, m, st, patient, effects) {
             return false;
         }
         util.markIdle(creep);
-        if (creep.room.name !== st.name || !creep.pos.inRangeTo(st.idle, 3)) util.travel(creep, st.idle, { range: 3, reusePath: 40 });
+        // With an armory the labs stand by the way in: wait a few tiles short of them, out of
+        // the chemist's way, instead of deep in the base.
+        const a = industry.armory(st);
+        const spot = a ? new RoomPosition(a.x, a.y, st.name) : st.idle;
+        const range = a ? 5 : 3;
+        if (creep.room.name !== st.name || !creep.pos.inRangeTo(spot, range)) util.travel(creep, spot, { range, reusePath: 40 });
         return true;
     }
     if (!creep.pos.isNearTo(lab)) {

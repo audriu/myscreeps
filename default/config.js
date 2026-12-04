@@ -194,6 +194,15 @@ module.exports = {
         // What the labs make, in this order, until the room holds `keep` of it. Reagents that
         // are missing are made first. Console override: Memory.empire.labGoals = [{ res, keep }].
         goals: [{ res: 'GH', keep: 3000 }],
+        // The hub with an armory (Memory.rooms[hub].armory = { x, y }: all labs at that spot)
+        // makes war boosts instead: the strongest tier for TOUGH, HEAL, ATTACK, RANGED_ATTACK
+        // and MOVE, 5000 of each first, then up to 20000. Console override: armory.goals.
+        armoryGoals: [
+            { res: 'XGHO2', keep: 5000 }, { res: 'XLHO2', keep: 5000 }, { res: 'XUH2O', keep: 5000 },
+            { res: 'XKHO2', keep: 5000 }, { res: 'XZHO2', keep: 5000 },
+            { res: 'XGHO2', keep: 20000 }, { res: 'XLHO2', keep: 20000 }, { res: 'XUH2O', keep: 20000 },
+            { res: 'XKHO2', keep: 20000 }, { res: 'XZHO2', keep: 20000 },
+        ],
         // Memory.war.boost = true: one lab per body part in this order, loaded with the
         // strongest boost in stock; soldiers from within boostRange rooms come by before they march.
         warBoosts: [ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE],

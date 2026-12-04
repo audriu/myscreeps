@@ -359,6 +359,58 @@ function destination(st, r, from) {
 /* ------------------------------------------------------------------ */
 
 /**
+ * The armory of the hub (Memory.rooms[hub].armory = { x, y }), or null: all its
+ * labs stand together at that spot (the planner moves them there) and make war
+ * boosts. Soldiers from other rooms are boosted there, by the way in, instead
+ * of deep in the base. Ignored in any other room.
+ */
+function armory(st) {
+    const a = st.mem.armory;
+    if (!a || typeof a !== 'object' || !isHub(st.name)) return null;
+    const x = Math.round(+a.x);
+    const y = Math.round(+a.y);
+    if (!(x >= 3 && x <= 46 && y >= 3 && y <= 46)) return null;
+    return { x, y, key: x + ',' + y, goals: Array.isArray(a.goals) ? a.goals : null };
+}
+
+/**
+ * While the armory takes the labs over: the one lab outside it that goes next,
+ * or null. One at a time, and only once every lab the room may have stands,
+ * so the slot it frees goes to the next one at the armory and the rest keep
+ * working; reagent labs and full ones last. Kept in Memory.rooms[room].labs.out
+ * until it is gone: the chemist empties it, then the planner removes it.
+ */
+function leaving(st) {
+    const a = armory(st);
+    const plan = st.mem.plan;
+    const lm = st.mem.labs;
+    if (!a || !plan || !plan.labs || plan.labsFor !== a.key) {
+        if (lm) delete lm.out;
+        return null;
+    }
+    const tiles = {};
+    for (let i = 0; i < plan.labs.length; i++) tiles[plan.labs[i]] = true;
+    const off = st.labs.filter(l => !tiles[l.pos.y * 50 + l.pos.x]);
+    if (!off.length) {
+        if (lm) delete lm.out;
+        return null;
+    }
+    for (let i = 0; i < off.length; i++) if (lm && off[i].id === lm.out) return off[i];
+    if (st.labs.length < (CONTROLLER_STRUCTURES[STRUCTURE_LAB][st.rcl] || 0)) return null;
+    const rank = l => (lm && (l.id === lm.a || l.id === lm.b) ? 2 : 0) + (l.mineralType ? 1 : 0);
+    off.sort((p, q) => rank(p) - rank(q) || (p.id < q.id ? -1 : 1));
+    (st.mem.labs || (st.mem.labs = {})).out = off[0].id;
+    return off[0];
+}
+
+/** What the labs make: war boosts at the armory, else Memory.empire.labGoals, else config. */
+function labGoals(st) {
+    const a = armory(st);
+    if (a) return a.goals || CFG.armoryGoals;
+    return (Memory.empire && Array.isArray(Memory.empire.labGoals)) ? Memory.empire.labGoals : CFG.goals;
+}
+
+/**
  * The strongest boost for a body part that the room has at least 300 of.
  * `key`: what it has to do, when that is not the part's usual effect (EFFECT).
  */
@@ -381,8 +433,7 @@ function bestBoost(st, type, taken, key) {
 }
 
 /** The two labs every other lab can react from (range 2 of both). */
-function pickInputs(st, lm) {
-    const labs = st.labs;
+function pickInputs(labs, lm) {
     let best = null;
     for (let i = 0; i < labs.length; i++) {
         for (let j = i + 1; j < labs.length; j++) {
@@ -419,7 +470,7 @@ function resolve(st, r, depth) {
 
 /** Next reaction: the first goal the room is short of and can work toward. */
 function pickJob(st) {
-    const goals = (Memory.empire && Array.isArray(Memory.empire.labGoals)) ? Memory.empire.labGoals : CFG.goals;
+    const goals = labGoals(st);
     for (let i = 0; i < goals.length; i++) {
         const g = goals[i];
         if (!g || !RECIPE[g.res] || avail(st, g.res) >= g.keep) continue;
@@ -434,10 +485,16 @@ function pickJob(st) {
  *  - Memory.war.boost on: one war boost per lab, the strongest tier in stock;
  *  - otherwise the current reaction: two reagent labs, the rest collect the
  *    product; a lab that is not needed keeps the upgrade boost ready.
+ * A lab that leaves for the armory (leaving) gets nothing, so it is emptied.
  */
 function planLabs(st) {
     const lm = st.mem.labs || (st.mem.labs = {});
-    if (lm.n !== st.labs.length || !Game.getObjectById(lm.a) || !Game.getObjectById(lm.b)) pickInputs(st, lm);
+    const out = leaving(st);
+    const labs = out ? st.labs.filter(l => l !== out) : st.labs;
+    if (lm.n !== labs.length || !Game.getObjectById(lm.a) || !Game.getObjectById(lm.b) ||
+        (out && (out.id === lm.a || out.id === lm.b))) pickInputs(labs, lm);
+    // Emptied: the planner removes it now rather than on its next round.
+    if (out && !out.mineralType && st.mem.plan) st.mem.plan.dirty = true;
     const want = {};
     const war = !!(Memory.war && Memory.war.boost);
     lm.mode = war ? 'boost' : 'react';
@@ -447,12 +504,12 @@ function planLabs(st) {
         lm.job = null;
         const taken = {};
         let t = 0;
-        for (let i = 0; i < st.labs.length; i++) {
+        for (let i = 0; i < labs.length; i++) {
             let r = null;
             while (t < CFG.warBoosts.length && !r) r = bestBoost(st, CFG.warBoosts[t++], taken);
             if (!r) break;
             taken[r] = true;
-            want[st.labs[i].id] = { r, fill: LAB_MINERAL_CAPACITY, low: LAB_MINERAL_CAPACITY / 2, energy: LAB_ENERGY_CAPACITY };
+            want[labs[i].id] = { r, fill: LAB_MINERAL_CAPACITY, low: LAB_MINERAL_CAPACITY / 2, energy: LAB_ENERGY_CAPACITY };
         }
     } else {
         let job = A && B ? lm.job : null;
@@ -467,15 +524,15 @@ function planLabs(st) {
         const makesBoost = !!(job && BOOSTS[WORK][job.p] && BOOSTS[WORK][job.p].upgradeController);
         // A lab to keep the upgrade boost in: one that is not reacting (with four or more labs one is set aside).
         let spare = null;
-        for (let i = st.labs.length - 1; i >= 0 && !spare; i--) {
-            const lab = st.labs[i];
+        for (let i = labs.length - 1; i >= 0 && !spare; i--) {
+            const lab = labs[i];
             if (lab.id === lm.a || lab.id === lm.b) continue;
             const reacts = job && A && B && lab.pos.inRangeTo(A, 2) && lab.pos.inRangeTo(B, 2);
-            if (!reacts || (st.labs.length >= 4 && !makesBoost)) spare = lab.id;
+            if (!reacts || (labs.length >= 4 && !makesBoost)) spare = lab.id;
         }
-        const held = roleLabs(st, lm, job, spare, A, B);
-        for (let i = 0; i < st.labs.length; i++) {
-            const lab = st.labs[i];
+        const held = roleLabs(st, labs, lm, job, spare, A, B);
+        for (let i = 0; i < labs.length; i++) {
+            const lab = labs[i];
             if (job && (lab.id === lm.a || lab.id === lm.b)) {
                 want[lab.id] = { r: lab.id === lm.a ? job.a : job.b, fill: Math.min(job.left, 1500), low: Math.min(job.left, 300) };
             } else if (lab.id === spare) {
@@ -503,16 +560,16 @@ function planLabs(st) {
  * does not move when a reaction starts or ends. Needs five labs: with fewer they
  * all work on the upgrade boost.
  */
-function roleLabs(st, lm, job, spare, A, B) {
+function roleLabs(st, labs, lm, job, spare, A, B) {
     const held = {};
-    if (!config.focus.roleBoosts || st.labs.length < 5 || !logistics.isFocus(st.name)) return held;
+    if (!config.focus.roleBoosts || labs.length < 5 || !logistics.isFocus(st.name)) return held;
     const wanted = [];
     const carry = bestBoost(st, CARRY, null, 'capacity');
     if (carry) wanted.push(carry);
     const build = job ? null : bestBoost(st, WORK, null, 'build');
     if (build) wanted.push(build);
     const reacts = lab => !!(A && B && lab.pos.inRangeTo(A, 2) && lab.pos.inRangeTo(B, 2));
-    const free = st.labs.filter(lab => lab.id !== lm.a && lab.id !== lm.b && lab.id !== spare);
+    const free = labs.filter(lab => lab.id !== lm.a && lab.id !== lm.b && lab.id !== spare);
     const order = free.filter(lab => !reacts(lab)).concat(free.filter(reacts));
     for (let i = 0; i < order.length && i < wanted.length; i++) held[order[i].id] = wanted[i];
     return held;
@@ -925,4 +982,5 @@ function wantsFactory() {
 module.exports = {
     run, plan, moves, destination, energySink, chemistWanted, terminalFee, wantsMineral, wantsFactory,
     hubName, isHub, hubState, boostLab, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
+    armory, leaving,
 };

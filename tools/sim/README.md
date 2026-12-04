@@ -53,6 +53,7 @@ node tools/sim/run.js default W46N28,W45N28 3200 --invade=W45N28:1800          #
 node tools/sim/run.js default W46N28,W45N28 3500 --core=W45N28                 # remote room held by an invader core
 node tools/sim/run.js default W46N29 14000 --hub=W46N29 --give=W46N29:energy=300000,G=3000,H=3000   # hub: labs get built, make GH, upgraders take it
 node tools/sim/run.js default W46N29 6500 --hub=W46N29 --give=W46N29:energy=500000,XUH2O=3000,LHO2=3000 --war=W46N28:99999 --boost   # war boosts
+node tools/sim/run.js default W46N29 20000 --hub=W46N29 --armory=W46N29:25,10 --map   # armory: the labs move to 25,10 one at a time and make war boosts
 node tools/sim/run.js default W46N29 12000 --hub=W46N29 --rcl=W46N29:7 --give=W46N29:energy=600000,battery=8000   # RCL7: second spawn, third tower, factory opens batteries
 node tools/sim/run.js default W46N29,W46N28,W46N31,W47N27 6000 --hub=W46N29 --focus=W46N29   # upgrade focus: the others ship energy, W46N29 burns it (load every owned room for real numbers)
 node tools/sim/run.js default W46N27 8000                                      # leftovers of another player gathered, the empty ones removed
@@ -87,8 +88,9 @@ the real hub as well when that matters.
 room (the terminal when there is no storage), `--rcl=ROOM:7` sets a
 controller level, `--hub=ROOM` sets `Memory.empire.hub`, `--focus=ROOM` sets
 `Memory.empire.focus` (both on the second tick: the first one migrates
-`Memory` and drops `Memory.empire`, which used to wipe `--hub`), `--boost` sets
-`Memory.war.boost`. With a focus, read the `Focus ROOM: ...` console lines
+`Memory` and drops `Memory.empire`, which used to wipe `--hub`),
+`--armory=ROOM:X,Y[:TICK]` sets `Memory.rooms[ROOM].armory` on the second tick
+(and deletes it at TICK), `--boost` sets `Memory.war.boost`. With a focus, read the `Focus ROOM: ...` console lines
 (every 500 ticks) and the focus room's `prog=`; `sent.energy` and `sendFees`
 in the summary are what the terminals moved. Owned rooms list what they hold besides energy
 (`stock=`, `terminal=`, `labs=[mineral:amount/energy ...]`, `factory=`,

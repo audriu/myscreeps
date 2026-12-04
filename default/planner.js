@@ -115,10 +115,12 @@ function buildContext(room, st) {
 
     const anchor = st.anchor;
     const mineral = st.mineral;
-    // Tiles set aside for the lab cluster: nothing else is placed there.
+    // Tiles set aside for the lab cluster (and the open tiles inside an armory): nothing else is placed there.
     const keep = new Uint8Array(2500);
     const labTiles = st.mem.plan && st.mem.plan.labs;
     if (labTiles) for (let i = 0; i < labTiles.length; i++) keep[labTiles[i]] = 1;
+    const labOpen = st.mem.plan && st.mem.plan.labsOpen;
+    if (labOpen) for (let i = 0; i < labOpen.length; i++) keep[labOpen[i]] = 1;
 
     const ctx = {
         room,
@@ -1148,6 +1150,171 @@ function placeLabs(ctx, need) {
     return placed;
 }
 
+/* ------------------------------------------------------------------ */
+/* Armory: all of the hub's labs at a spot of the player's choosing     */
+/* ------------------------------------------------------------------ */
+
+// Ten labs on a 4x4 square: the two reagent labs in the middle of one diagonal, the other
+// eight around them, each within range 2 of both. The corners and the middle of the other
+// diagonal stay open, so a creep gets to every lab. Two mirror images; reagent labs first.
+const ARMORY = [
+    {
+        labs: [[1, 1], [2, 2], [1, 0], [2, 0], [0, 1], [3, 1], [0, 2], [3, 2], [1, 3], [2, 3]],
+        open: [[0, 0], [3, 0], [2, 1], [1, 2], [0, 3], [3, 3]],
+    },
+    {
+        labs: [[2, 1], [1, 2], [1, 0], [2, 0], [0, 1], [3, 1], [0, 2], [3, 2], [1, 3], [2, 3]],
+        open: [[0, 0], [3, 0], [1, 1], [2, 2], [0, 3], [3, 3]],
+    },
+];
+// How far from the chosen spot the middle of the square may lie.
+const ARMORY_REACH = 6;
+
+/** Labs on these offsets from (ox, oy): does each keep a free neighbour that creeps can walk to from the base? */
+function armoryReachable(ctx, ox, oy, labs) {
+    const lab = {};
+    for (let i = 0; i < labs.length; i++) lab[idx(ox + labs[i][0], oy + labs[i][1])] = 1;
+    const inWindow = (x, y) => x >= ox - 1 && x <= ox + 4 && y >= oy - 1 && y <= oy + 4;
+    const free = (x, y) => inBounds(x, y, 1) && !lab[idx(x, y)] && !ctx.blocked[idx(x, y)];
+    const seen = {};
+    const queue = [];
+    // From the walkable ground of the base around the square, inward.
+    for (let x = ox - 1; x <= ox + 4; x++) {
+        for (let y = oy - 1; y <= oy + 4; y++) {
+            const inside = x >= ox && x <= ox + 3 && y >= oy && y <= oy + 3;
+            if (inside || !free(x, y) || !ctx.reach[idx(x, y)]) continue;
+            seen[idx(x, y)] = 1;
+            queue.push(x, y);
+        }
+    }
+    for (let q = 0; q < queue.length; q += 2) {
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+                const x = queue[q] + dx;
+                const y = queue[q + 1] + dy;
+                if (!inWindow(x, y) || seen[idx(x, y)] || !free(x, y)) continue;
+                seen[idx(x, y)] = 1;
+                queue.push(x, y);
+            }
+        }
+    }
+    return labs.every(p => {
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) if (seen[idx(ox + p[0] + dx, oy + p[1] + dy)]) return true;
+        }
+        return false;
+    });
+}
+
+/**
+ * The armory's square (industry.armory), as near the chosen spot as the ground
+ * allows: lab tiles free of everything but roads (or holding a lab of ours already),
+ * off the perimeter, clear of spawns, sources, the mineral, the controller and the
+ * container and link access tiles; open tiles walkable; every lab reachable; the
+ * most open ground around it on a tie. It becomes plan.labs (reagent labs first),
+ * with plan.labsOpen (kept free) and plan.labsFor (the spot it was made for).
+ */
+function planArmory(ctx, a) {
+    const st = ctx.st;
+    const plan = st.mem.plan;
+    if (plan.labsFor === a.key && plan.labs) return true;
+    if (plan.armoryFail && plan.armoryFail.k === a.key && Game.time - plan.armoryFail.t < 5000) return false;
+    const wall = {};
+    if (plan.wall) for (let i = 0; i < plan.wall.length; i++) wall[plan.wall[i]] = 1;
+    const ours = {};
+    const labs = st.byType[STRUCTURE_LAB] || [];
+    for (let i = 0; i < labs.length; i++) if (labs[i].my) ours[idx(labs[i].pos.x, labs[i].pos.y)] = 1;
+    const labOk = (x, y) => {
+        if (!inBounds(x, y, 3)) return false;
+        const k = idx(x, y);
+        if (ours[k]) return true;
+        if (ctx.blocked[k] || ctx.rampart[k] || wall[k] || (ctx.occupied[k] && !ctx.road[k])) return false;
+        return !nearSpawn(ctx, x, y, 1) && !nearImportant(ctx, x, y, 3, false);
+    };
+    const openOk = (x, y) => inBounds(x, y, 2) && !ctx.blocked[idx(x, y)];
+    let best = null;
+    // The middle of the square is (ox + 1.5, oy + 1.5).
+    for (let oy = a.y - ARMORY_REACH - 1; oy <= a.y + ARMORY_REACH - 2; oy++) {
+        for (let ox = a.x - ARMORY_REACH - 1; ox <= a.x + ARMORY_REACH - 2; ox++) {
+            const d = (ox + 1.5 - a.x) * (ox + 1.5 - a.x) + (oy + 1.5 - a.y) * (oy + 1.5 - a.y);
+            if (best && d > best.d) continue;
+            let ring = 0;
+            for (let x = ox - 1; x <= ox + 4; x++) {
+                for (let y = oy - 1; y <= oy + 4; y++) {
+                    if (x >= ox && x <= ox + 3 && y >= oy && y <= oy + 3) continue;
+                    if (inBounds(x, y, 1) && !ctx.blocked[idx(x, y)]) ring++;
+                }
+            }
+            if (best && d === best.d && ring <= best.ring) continue;
+            for (let v = 0; v < ARMORY.length; v++) {
+                const s = ARMORY[v];
+                if (!s.labs.every(p => labOk(ox + p[0], oy + p[1]))) continue;
+                if (!s.open.every(p => openOk(ox + p[0], oy + p[1]))) continue;
+                if (!armoryReachable(ctx, ox, oy, s.labs)) continue;
+                best = { d, ring, ox, oy, s };
+                break;
+            }
+        }
+    }
+    if (!best) {
+        plan.armoryFail = { k: a.key, t: Game.time };
+        util.warn(st.name + ': no room for an armory of 10 labs within ' + ARMORY_REACH + ' tiles of ' + a.key + '; the labs stay where they are');
+        return false;
+    }
+    delete plan.armoryFail;
+    const at = p => idx(best.ox + p[0], best.oy + p[1]);
+    plan.labs = best.s.labs.map(at);
+    plan.labsOpen = best.s.open.map(at);
+    plan.labsFor = a.key;
+    for (let i = 0; i < plan.labs.length; i++) ctx.keep[plan.labs[i]] = 1;
+    for (let i = 0; i < plan.labsOpen.length; i++) ctx.keep[plan.labsOpen[i]] = 1;
+    let away = 0;
+    for (let i = 0; i < labs.length; i++) if (labs[i].my && plan.labs.indexOf(idx(labs[i].pos.x, labs[i].pos.y)) < 0) away++;
+    const r1 = best.s.labs[0];
+    const r2 = best.s.labs[1];
+    util.log(st.name + ': armory of 10 labs planned on ' + best.ox + ',' + best.oy + '-' + (best.ox + 3) + ',' + (best.oy + 3) +
+        ' (reagent labs ' + (best.ox + r1[0]) + ',' + (best.oy + r1[1]) + ' and ' + (best.ox + r2[0]) + ',' + (best.oy + r2[1]) + ')' +
+        (away ? '; the ' + away + ' lab(s) elsewhere are emptied and replaced one at a time' : ''));
+    return true;
+}
+
+/**
+ * The armory of the hub: plan its square, then remove the lab that leaves next
+ * (industry.leaving) once the chemist has emptied it of minerals; its energy
+ * stays in the ruin for the haulers, its slot goes to the next lab of the armory
+ * on the following pass. An armory set in any other room is reported.
+ */
+function runArmory(ctx) {
+    const st = ctx.st;
+    const a = industry.armory(st);
+    if (!a) {
+        if (st.mem.armory && (!st.mem.armoryWarned || Game.time - st.mem.armoryWarned > 5000)) {
+            st.mem.armoryWarned = Game.time;
+            util.warn(st.name + ': Memory.rooms.' + st.name + '.armory is ignored: ' + (industry.isHub(st.name)
+                ? 'x and y must lie between 3 and 46' : 'only the hub (' + industry.hubName() + ') has labs'));
+        }
+        return;
+    }
+    if (!st.storage || !planArmory(ctx, a)) return;
+    // A lab site placed elsewhere before the armory was set would only be built to be removed.
+    const plan = st.mem.plan;
+    for (let i = 0; i < st.sites.length; i++) {
+        const s = st.sites[i];
+        if (s.structureType !== STRUCTURE_LAB || plan.labs.indexOf(idx(s.pos.x, s.pos.y)) >= 0 || s.remove() !== OK) continue;
+        plan.dirty = true;
+        util.log(st.name + ': armory: cancelled the lab site at ' + s.pos.x + ',' + s.pos.y);
+    }
+    const lab = industry.leaving(st);
+    if (!lab || lab.mineralType || lab.destroy() !== OK) return;
+    plan.dirty = true;
+    let left = 0;
+    for (let i = 0; i < st.labs.length; i++) {
+        const l = st.labs[i];
+        if (l !== lab && plan.labs.indexOf(idx(l.pos.x, l.pos.y)) < 0) left++;
+    }
+    util.log(st.name + ': armory: removed the emptied lab at ' + lab.pos.x + ',' + lab.pos.y + ' for one at ' + a.key + ' (' + left + ' left elsewhere)');
+}
+
 /**
  * Structures of other players in a room of ours are dead weight: inactive, in
  * the way and counted against our RCL allowance. Every one that holds nothing
@@ -1344,6 +1511,7 @@ function run(room, st) {
     ensureConnected(ctx);
     unboxSpawns(room, st, ctx);
     fixUnreachable(ctx);
+    runArmory(ctx);
     placeAll(room, st, ctx);
 }
 

@@ -56,7 +56,7 @@ modules from the branch first; `main.js` only requires the modules listed below.
 - **Planner**: checkerboard layout around the first spawn, nothing non-walkable
   next to a spawn, containers at sources and controller, towers (before the
   extensions; further out when the base is cramped), storage,
-  links, terminal, extractor, the hub's labs and factory, extra spawns, roads (RCL3+), ramparts on key structures
+  links, terminal, extractor, the hub's labs (at its [armory](#armory) when one is set) and factory, extra spawns, roads (RCL3+), ramparts on key structures
   (spawns, towers, storage, terminal) from RCL4, then a perimeter of ramparts
   (`planner.wallFromRcl`): the minimum cut between every exit and the base
   (our structures plus `planner.wallMargin` = 3 tiles where the terrain
@@ -128,7 +128,9 @@ modules from the branch first; `main.js` only requires the modules listed below.
   mine their mineral while the empire is short of it, terminals send
   everything that is not energy to the hub, its labs run reactions (the
   upgrade boost by default) and boost upgraders and, on request, soldiers;
-  at RCL7 its factory turns batteries into energy. Stores another player
+  an armory (`Memory.rooms[hub].armory`) puts all its labs at a spot of your
+  choosing and has them make war boosts; at RCL7 its factory turns batteries
+  into energy. Stores another player
   left in a room of ours are emptied through that network and removed once
   empty. See [Minerals, labs and the factory](#minerals-labs-and-the-factory).
 - **Traffic**: parked miners are routed around, jammed creeps push idle
@@ -589,7 +591,8 @@ reserved now. Anyone may empty them unless a rampart (not public) covers them.
 
 Built in the hub only, in one cluster near the storage (`plan.labs`: two
 reagent labs and up to six more within range 2 of both; 3 at RCL6, 6 at
-RCL7, 8 at RCL8). One lab is already enough for boosting.
+RCL7, 8 at RCL8), or all ten at its [armory](#armory) when one is set. One
+lab is already enough for boosting.
 
 - **Reactions**: `goals` lists what to make and how much to keep
   (`[{ res: 'GH', keep: 3000 }]`: the upgrade boost, +50% per WORK part).
@@ -612,6 +615,58 @@ RCL7, 8 at RCL8). One lab is already enough for boosting.
   labs or a factory need loading, or more than `chemistAt` (3000) units
   wait to be carried; a bigger one for tens of thousands.
 
+### Armory
+
+A room setting of the hub, meant to be temporary: all its labs stand
+together at a spot you choose and make war boosts. Put by the way in, the
+soldiers of other rooms are boosted there instead of deep in the base.
+
+```js
+Memory.rooms.W46N29.armory = { x: 25, y: 10 }   // the hub only; x and y between 3 and 46
+delete Memory.rooms.W46N29.armory               // back to normal; the labs stay where they are
+```
+
+- **Where**: ten labs on a 4x4 square as near the spot as the ground allows
+  (its middle within 6 tiles): the two reagent labs in the middle, the other
+  eight around them within range 2 of both. The corners and the other two
+  middle tiles stay open and nothing else is built on them, so every lab can
+  be reached. Lab tiles hold nothing but roads, lie off the perimeter and
+  keep clear of spawns, sources, the mineral, the controller and the tiles
+  beside containers and links. The planner's next pass (every 100 ticks)
+  logs `W46N29: armory of 10 labs planned on 23,8-26,11 (reagent labs 24,9
+  and 25,10); the 8 lab(s) elsewhere are emptied and replaced one at a
+  time`, or warns that there is no room for it (the labs then stay).
+- **Moving**: free lab slots are built at the armory first; a lab site
+  elsewhere is cancelled. Once every lab the RCL allows stands, one lab
+  elsewhere is picked (the reagent labs last), the chemist empties it, the
+  planner removes it (`armory: removed the emptied lab at 35,25 for one at
+  25,10 (7 left elsewhere)`; energy left in it lies in the ruin for the
+  haulers) and its slot goes to the next lab at the armory. The others keep
+  working meanwhile. While a site waits and storage holds 50k energy,
+  workers are built at full size (12 WORK): the walk from the storage is
+  most of their trip.
+- **What the labs make**: `armoryGoals` instead of `goals`: the strongest
+  tier for TOUGH, HEAL, ATTACK, RANGED_ATTACK and MOVE (XGHO2, XLHO2,
+  XUH2O, XKHO2, XZHO2), 5000 of each first, then 20000 of each, reagents
+  first as usual. `Memory.rooms.W46N29.armory.goals = [{ res, keep }]`
+  replaces the list; `Memory.empire.labGoals` does not count while the
+  armory is set. XGHO2 is the slowest (150 ticks for 5 units in a lab):
+  seven output labs make about 1400 in 6000 ticks.
+- **Soldiers**: `Memory.war.boost = true` works as above; a soldier waiting
+  for a lab that is being loaded waits within 5 tiles of the spot, on its
+  way in, instead of at the idle spot of the base.
+- **Deleted**: nothing more is moved (labs already at the armory stay, and
+  so do those still elsewhere), the labs make `goals` again after the run
+  in progress, workers are sized as before.
+
+In the simulator (W46N29, snapshot of 2026-12-04, armory at 25,10) the
+eight labs by the storage were gone after 15,400 ticks and all ten stood at
+the armory after 17,500: 500k energy of building, most of it from the
+factory's batteries; storage energy went down to 50k and the labs made
+XGHO2 throughout, apart from a pause of a few hundred ticks when the
+reagent labs changed sides. Soldiers of W46N31 came in by the highway and
+the north gate, took their boosts at the armory and went home.
+
 ### Factory
 
 At RCL7 the hub builds a factory once the empire holds `factoryMin` (5000)
@@ -629,6 +684,9 @@ Memory.rooms.W46N29.labs                            // { a, b, job: { p, a, b, l
 Memory.empire.labGoals = [{ res: 'GH2O', keep: 3000 }]   // what the labs make (replaces config.industry.goals)
 delete Memory.empire.labGoals
 Memory.war.boost = true                             // labs hold war boosts, soldiers come by before they march
+Memory.rooms.W46N29.armory = { x: 25, y: 10 }       // all labs of the hub at that spot, making war boosts (see Armory)
+Memory.rooms.W46N29.armory.goals = [{ res: 'XGHO2', keep: 30000 }]   // what the armory makes (replaces armoryGoals)
+delete Memory.rooms.W46N29.armory                   // the labs stay, nothing more is moved, they make `goals` again
 delete Memory.rooms.W46N27.noDeposit                // try again to gather leftovers in the storage a player left
 ```
 
@@ -644,6 +702,7 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `chemistAt` | 3000 | units waiting inside a room before it gets a chemist |
 | `labBatch`, `labMin` | 1000, 200 | product per reaction run; reagent stock a reaction needs |
 | `goals` | `[{ res: 'GH', keep: 3000 }]` | what the labs make |
+| `armoryGoals` | XGHO2, XLHO2, XUH2O, XKHO2, XZHO2: 5000 each, then 20000 each | what the labs make while the hub has an [armory](#armory) |
 | `warBoosts`, `boostRange` | ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE; 4 | boost per lab in war; how far soldiers come from |
 | `porters`, `porterRange` | 3; 3 | porters emptying another player's stores in a room with no store of ours; how far (rooms by road) they carry it |
 | `salvage`, `salvageRange` | true; 5 | empty stores of players who left in rooms nobody holds; how far from a base (rooms by road around towers) |

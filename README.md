@@ -65,6 +65,15 @@ opens batteries. Porters empty what other players left behind: in our rooms,
 and in rooms nobody holds within 5 rooms (salvage). Details in
 [default/README.md#minerals-labs-and-the-factory](default/README.md#minerals-labs-and-the-factory).
 
+An armory moves all of the hub's labs to one spot (by the way in, so the
+soldiers of other rooms are boosted there) and has them make war boosts until
+it is deleted; see [default/README.md#armory](default/README.md#armory):
+
+```js
+Memory.rooms.W46N29.armory = { x: 25, y: 10 }
+delete Memory.rooms.W46N29.armory
+```
+
 ## Deploy
 
 Pushing to `main` deploys: the Screeps GitHub integration

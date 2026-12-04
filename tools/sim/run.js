@@ -1,4 +1,4 @@
-/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--data=DIR]
+/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--data=DIR]
  * Room data comes from tools/sim/data (see fetch.js). */
 const fs = require('fs');
 const path = require('path');
@@ -49,6 +49,7 @@ for (const a of args.filter(a => a.startsWith('--give='))) {
 }
 const hubArg = args.find(a => a.startsWith('--hub='));         // --hub=ROOM (Memory.empire.hub from tick 1)
 const focusArg = args.find(a => a.startsWith('--focus='));     // --focus=ROOM (Memory.empire.focus from tick 1)
+const armoryArg = args.find(a => a.startsWith('--armory='));   // --armory=ROOM:X,Y[:TICK] (Memory.rooms[ROOM].armory from tick 1, deleted at TICK)
 
 // module loader mimicking Screeps' flat require()
 const cache = {};
@@ -132,6 +133,11 @@ for (let i = 0; i < ticks; i++) {
     // The first tick migrates Memory (Memory.empire is dropped): what the console would set goes in on the second.
     if (hubArg && i === 1) { Memory.empire = Memory.empire || {}; Memory.empire.hub = hubArg.split('=')[1]; }
     if (focusArg && i === 1) { Memory.empire = Memory.empire || {}; Memory.empire.focus = focusArg.split('=')[1]; }
+    if (armoryArg) {
+        const [room, xy, until] = armoryArg.split('=')[1].split(':'); const [x, y] = xy.split(',').map(Number);
+        if (i === 1) { Memory.rooms = Memory.rooms || {}; (Memory.rooms[room] = Memory.rooms[room] || {}).armory = { x, y }; }
+        if (until && i + 1 === +until && Memory.rooms && Memory.rooms[room]) delete Memory.rooms[room].armory;
+    }
     if (args.includes('--boost') && i === 0) { Memory.war = Memory.war || {}; Memory.war.boost = true; }
     if (cheapArg && i === 0) { Memory.war = Memory.war || {}; if (!args.includes('--nomuster')) Memory.war.muster = true; Memory.war.cheap = cheapArg.includes('=') ? +cheapArg.split('=')[1] : true; }
     const unclaimArg = args.find(a => a === '--unclaim' || a.startsWith('--unclaim='));
