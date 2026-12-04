@@ -25,6 +25,17 @@ Attacking another room is driven from the in-game console through
 enemy controller. Commands, the stop table and settings are in
 [default/README.md#war](default/README.md#war).
 
+Boosted soldiers: load the hub's labs first, then go to war with `boost`
+kept in; soldiers within 4 rooms of the hub take their boosts there before
+they march. Step by step in
+[default/README.md#boosted-soldiers-memorywarboost](default/README.md#boosted-soldiers-memorywarboost).
+
+```js
+Memory.war = Memory.war || {}; Memory.war.boost = true                   // ~300 ticks ahead
+Memory.war = { boost: true, muster: true, gather: true, target: 'E11N36' }
+delete Memory.war.boost                                                  // after the war
+```
+
 ## Colonizing
 
 New rooms are claimed automatically once the gates pass (free GCL slot, every

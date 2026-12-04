@@ -294,6 +294,80 @@ with `finalSweep: false` the old ending applies (ownerless containers, then
 the whole squad on the weakest rampart, walls only when they block the
 path). Roads are never hit.
 
+### Boosted soldiers (`Memory.war.boost`)
+
+The hub's labs (all ten at the [armory](#armory) in W46N29 when it is set)
+boost soldiers before they march. A boosted part does far more: ATTACK and
+RANGED_ATTACK hit up to 4 times as hard, HEAL heals up to 4 times as much,
+TOUGH takes as little as 30% of the damage, MOVE takes off up to 4 times
+the fatigue. Each part costs 30 units of the compound and 20 energy, so a
+50-part soldier boosted all over takes 1500 units (750 of them the MOVE
+boost) and 1000 energy.
+
+**1. Check the stock** (the strongest tier of each part is used, as long as
+the hub holds 300 of it; otherwise the next tier down):
+
+```js
+['XUH2O', 'XKHO2', 'XLHO2', 'XGHO2', 'XZHO2', 'UH2O', 'KHO2', 'LHO2', 'GHO2', 'ZHO2'].map(r => r + ' ' + ((Game.rooms.W46N29.storage.store[r] || 0) + (Game.rooms.W46N29.terminal.store[r] || 0))).join(', ')
+```
+
+(XUH2O ATTACK, XKHO2 RANGED_ATTACK, XLHO2 HEAL, XGHO2 TOUGH, XZHO2 MOVE; the
+others are the tier below.) With an armory set, also check that the labs
+have moved: while some still stand by the storage, soldiers walk there too.
+
+**2. Load the labs** some 300 ticks before the first soldier needs them:
+
+```js
+Memory.war = Memory.war || {}
+Memory.war.boost = true
+```
+
+Reactions stop and the chemist loads one boost per lab in the order of
+`warBoosts`: ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE (five labs; the
+others are emptied). Each lab is filled to 3000 and refilled below 1500,
+with 2000 energy. See what they hold:
+
+```js
+Game.rooms.W46N29.find(FIND_MY_STRUCTURES, { filter: s => s.structureType === STRUCTURE_LAB }).map(l => l.pos.x + ',' + l.pos.y + ' ' + (l.mineralType || '-') + ':' + (l.mineralType ? l.store[l.mineralType] : 0) + ' e' + l.store.energy).join(' | ')
+```
+
+**3. Go to war** as usual, keeping `boost` in (`Memory.war = { ... }`
+replaces everything, so write it out):
+
+```js
+Memory.war = { boost: true, muster: true, gather: true, target: 'E11N36' }
+```
+
+Every soldier fresh from the spawn (900 ticks or more to live) whose room is
+within `industry.boostRange` (4) rooms of the hub walks to the hub first
+(⚗️), takes a boost for every kind of part it has from the nearest lab
+holding one, then marches, or rallies with `gather`. A lab being loaded is
+waited for (within 5 tiles of the armory, on the way in), up to 150 ticks in
+the hub; then it goes with what it has. Rooms further away (W47N24 and
+W51N26 are 5 from W46N29) send their soldiers unboosted; raising
+`boostRange` in `config.js` changes that. Unclaimers, upgraders and workers
+take no boost while it is on.
+
+- **Switch it on before the target**: a soldier that has not been boosted
+  yet and still has 900 ticks to live goes back to the hub when `boost`
+  comes on, even halfway to the target.
+- **Use `gather`**: boosting takes each soldier a few hundred ticks of its
+  1500, and one that arrives alone is shot alone. With `gather` the wave
+  meets at the rally room and marches together.
+- **How many**: a lab of 3000 boosts four full MOVE sets, and the chemist
+  needs a while to refill it (the armory is about 20 tiles from the
+  storage). Ten soldiers in a row take about 15000 units; soldiers who find
+  a lab empty wait for it.
+- **Fewer MOVE boosts**: our soldiers have one MOVE per part already, so the
+  MOVE boost only helps in swamps. Leaving MOVE out of `warBoosts` in
+  `config.js` (a deploy) halves what each soldier takes.
+- **Which are boosted**:
+  `_.filter(Game.creeps, c => c.memory.role === 'soldier').map(c => c.name + ' ' + c.body.filter(p => p.boost).length + '/' + c.body.length).join(' | ')`
+
+**4. After the war**: `delete Memory.war.boost` (or
+`Memory.war = { muster: false }`, which ends the war too). The labs go back
+to their reactions; the boosts still in them are carried back to storage.
+
 ### Low-energy muster (`Memory.war.cheap`)
 
 `Memory.war.cheap = true` drops the storage gate and lets haulers spend the
@@ -652,7 +726,7 @@ delete Memory.rooms.W46N29.armory               // back to normal; the labs stay
   replaces the list; `Memory.empire.labGoals` does not count while the
   armory is set. XGHO2 is the slowest (150 ticks for 5 units in a lab):
   seven output labs make about 1400 in 6000 ticks.
-- **Soldiers**: `Memory.war.boost = true` works as above; a soldier waiting
+- **Soldiers**: see [Boosted soldiers](#boosted-soldiers-memorywarboost); a soldier waiting
   for a lab that is being loaded waits within 5 tiles of the spot, on its
   way in, instead of at the idle spot of the base.
 - **Deleted**: nothing more is moved (labs already at the armory stay, and
