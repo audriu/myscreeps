@@ -55,7 +55,9 @@ modules from the branch first; `main.js` only requires the modules listed below.
   checkerboard grid, reconnects sources to the controller area.
 - **Planner**: checkerboard layout around the first spawn, nothing non-walkable
   next to a spawn, containers at sources and controller, towers (before the
-  extensions; further out when the base is cramped), storage,
+  extensions; further out when the base is cramped), storage (within five
+  tiles of the first spawn; when the base has grown tight around that,
+  beside the terminal or up to twelve tiles out),
   links, terminal, extractor, the hub's labs (at its [armory](#armory) when one is set) and factory, extra spawns, roads (RCL3+), ramparts on key structures
   (spawns, towers, storage, terminal) from RCL4, then a perimeter of ramparts
   (`planner.wallFromRcl`): the minimum cut between every exit and the base

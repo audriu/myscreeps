@@ -882,9 +882,13 @@ function placeAll(room, st, ctx) {
     if (rcl >= PLAN.wallFromRcl) spend(placeWall(ctx, budget));
     if (used()) return;
 
-    // Storage.
+    // Storage: near the anchor. In a base that grew tight around it before it had a storage of
+    // ours (another player's stood there), beside the terminal or further out: a room is never
+    // left without one for want of a tile within five.
     if (allowed(STRUCTURE_STORAGE, rcl) > have(ctx, STRUCTURE_STORAGE)) {
-        if (placeNear(ctx, STRUCTURE_STORAGE, ctx.anchor, 2, 5)) spend(1);
+        if (placeNear(ctx, STRUCTURE_STORAGE, ctx.anchor, 2, 5) ||
+            (st.terminal && placeNear(ctx, STRUCTURE_STORAGE, st.terminal.pos, 1, 3)) ||
+            placeNear(ctx, STRUCTURE_STORAGE, ctx.anchor, 6, 12)) spend(1);
     }
     if (used()) return;
 
