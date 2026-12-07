@@ -1,5 +1,6 @@
 /**
- * Remote mining: sources in the unowned rooms next to ours.
+ * Remote mining: sources in the unowned rooms next to ours, and in the rooms
+ * behind a highway or another room our creeps may cross (config.remote.depth).
  *
  * Every empire pass (20 ticks) at most one new room is taken on: a neighbour
  * of an owned room with sources, a free controller and no towers, picked from
@@ -29,6 +30,16 @@ function all() {
 function get(name) {
     const e = Memory.empire;
     return (e && e.remotes && e.remotes[name]) || null;
+}
+
+/**
+ * Do our creeps stay out of this remote right now: armed strangers in it, or in the remote
+ * of ours they have to cross to get there.
+ */
+function unsafe(r) {
+    if (r.unsafe > Game.time) return true;
+    const way = r.via ? get(r.via) : null;
+    return !!way && way.unsafe > Game.time;
 }
 
 function drop(name, why, skip) {
@@ -125,20 +136,68 @@ function reservePairs(st) {
     return pairs >= 2 ? pairs : 0;
 }
 
-/** Walking distance from the home storage to each source: d tiles, c ticks for a loaded hauler. */
-function measure(st, name, intel) {
+/**
+ * Walking distance from the home storage to each source: d tiles, c ticks for a loaded hauler.
+ * `via`: the room in between when the remote is two rooms out.
+ */
+function measure(st, name, intel, via) {
     const out = [];
     for (let i = 0; i < intel.src.length; i++) {
         const s = intel.src[i];
         const res = PathFinder.search(st.storage.pos, { pos: new RoomPosition(s.x, s.y, name), range: 1 }, {
             plainCost: 2,
             swampCost: 10,
-            maxRooms: 2,
-            maxOps: 8000,
-            roomCallback: rn => (rn === st.name || rn === name ? util.routeMatrix(rn) : false),
+            maxRooms: via ? 3 : 2,
+            maxOps: via ? 16000 : 8000,
+            roomCallback: rn => (rn === st.name || rn === name || rn === via ? util.routeMatrix(rn) : false),
         });
         if (res.incomplete || !res.path.length || res.path.length > CFG.maxDist) continue;
         out.push({ id: s.id, x: s.x, y: s.y, d: res.path.length, c: Math.ceil(res.cost / 2) });
+    }
+    return out;
+}
+
+/**
+ * May our creeps walk through this room on their way to a remote two rooms out: a highway,
+ * a room of ours, a remote of ours, or a room known to be nobody's and unguarded. Never a
+ * keeper room or an avoided one.
+ */
+function passable(name, remotes, intel) {
+    if (util.isAvoided(name) || util.isKeeperRoom(name)) return false;
+    if (util.isHighway(name) || util.isOwned(name) || remotes[name]) return true;
+    const i = intel[name];
+    return !!i && Game.time - i.t < 100000 && !i.owner && !i.towers && !i.core && !i.armed;
+}
+
+/** The room in between was claimed by somebody, or put on the avoid list: no way through any more. */
+function closed(name, intel) {
+    if (util.isAvoided(name)) return true;
+    const i = intel[name];
+    return !!i && !!i.owner && i.owner !== util.myName();
+}
+
+/**
+ * Rooms a home could mine: its neighbours, and (config.remote.depth 2) the rooms behind a
+ * neighbour it may walk through. [{ name, via }], via null for a neighbour.
+ */
+function candidates(st, remotes, intel) {
+    const exits = util.exitRooms(st.name);
+    const out = [];
+    const seen = { [st.name]: true };
+    for (let i = 0; i < exits.length; i++) {
+        seen[exits[i]] = true;
+        out.push({ name: exits[i], via: null });
+    }
+    if (CFG.depth >= 2) {
+        for (let i = 0; i < exits.length; i++) {
+            if (!passable(exits[i], remotes, intel)) continue;
+            const next = util.exitRooms(exits[i]);
+            for (let j = 0; j < next.length; j++) {
+                if (seen[next[j]]) continue;
+                seen[next[j]] = true;
+                out.push({ name: next[j], via: exits[i] });
+            }
+        }
     }
     return out;
 }
@@ -168,17 +227,30 @@ function adopt(wants, states, perHome, busy, record) {
     const remotes = e.remotes;
     const me = util.myName();
     const skip = e.remoteSkip || (e.remoteSkip = {});
+    for (const key in skip) if (!(skip[key] > Game.time)) delete skip[key];
     const scoutFor = {};
     let best = null;
+    // Homes that can take on a room now. A room next to a home that still has a place for it
+    // (busy with its last one or not) is left to that home: nobody two rooms away takes it.
+    const homes = [];
+    const nextTo = {};
     for (let i = 0; i < states.length; i++) {
         const st = states[i];
-        if (!eligibleHome(st) || busy[st.name]) continue;
+        if (!eligibleHome(st)) continue;
         if ((perHome[st.name] || 0) >= CFG.perRoom + (st.activeSpawns.length > 1 ? 1 : 0)) continue;
         const exits = util.exitRooms(st.name);
-        for (let j = 0; j < exits.length; j++) {
-            const name = exits[j];
+        for (let j = 0; j < exits.length; j++) nextTo[exits[j]] = true;
+        if (!busy[st.name]) homes.push(st);
+    }
+    for (let i = 0; i < homes.length; i++) {
+        const st = homes[i];
+        const list = candidates(st, remotes, e.intel);
+        for (let j = 0; j < list.length; j++) {
+            const name = list[j].name;
+            const via = list[j].via;
             if (remotes[name] || util.isOwned(name) || util.isAvoided(name) || util.isHighway(name) || util.isKeeperRoom(name)) continue;
-            if (skip[name] > Game.time) continue;
+            // (name|home: too far from this home, another one may still be near enough.)
+            if (skip[name] > Game.time || skip[name + '|' + st.name] > Game.time || (via && nextTo[name])) continue;
             if (Game.rooms[name]) record(Game.rooms[name], true);
             const intel = e.intel[name];
             // Somebody's base (seen at any time): no scout needs to die there to confirm it.
@@ -199,10 +271,11 @@ function adopt(wants, states, perHome, busy, record) {
                 skip[name] = Game.time + 3000;
                 continue;
             }
-            // Free rooms first; a room held by an invader core has to be cleared before it pays.
+            // Free rooms first; a room held by an invader core has to be cleared before it pays,
+            // and one two rooms out costs more carrying than a neighbour.
             const score = intel.sources * 100 - (intel.reserved === INVADER || intel.core ? 60 : 0) -
-                (perHome[st.name] || 0) * 30 + st.rcl;
-            if (!best || score > best.score) best = { score, name, st, intel };
+                (perHome[st.name] || 0) * 30 + st.rcl - (via ? 40 : 0);
+            if (!best || score > best.score) best = { score, name, st, intel, via };
         }
     }
     for (const home in scoutFor) wantScout(wants, e, home, scoutFor[home]);
@@ -210,10 +283,11 @@ function adopt(wants, states, perHome, busy, record) {
 
     const st = best.st;
     const name = best.name;
-    const src = measure(st, name, best.intel);
+    const src = measure(st, name, best.intel, best.via);
     if (!src.length) {
-        skip[name] = Game.time + 20000;
-        util.log('Remote ' + name + ': no source within ' + CFG.maxDist + ' tiles of ' + st.name + '; skipped');
+        // Too far from this home. Two rooms out another home may be nearer: only this pair is set aside.
+        skip[best.via ? name + '|' + st.name : name] = Game.time + 20000;
+        util.log('Remote ' + name + ': no source within ' + CFG.maxDist + ' tiles of ' + st.name + (best.via ? ' through ' + best.via : '') + '; skipped');
         return;
     }
     // Spawn time: a miner per source, the haulers, the reserver.
@@ -226,6 +300,7 @@ function adopt(wants, states, perHome, busy, record) {
         return;
     }
     const r = remotes[name] = { home: st.name, t: Game.time, src };
+    if (best.via) r.via = best.via;
     if (best.intel.cx != null) {
         r.cx = best.intel.cx;
         r.cy = best.intel.cy;
@@ -235,7 +310,7 @@ function adopt(wants, states, perHome, busy, record) {
         r.resBy = best.intel.reserved;
         r.resEnd = best.intel.t + (best.intel.resTicks || 0);
     }
-    util.log('Remote ' + name + ' taken on by ' + st.name + ': ' + src.length + ' source(s) at ' + src.map(s => s.d).join('/') +
+    util.log('Remote ' + name + ' taken on by ' + st.name + (r.via ? ' through ' + r.via : '') + ': ' + src.length + ' source(s) at ' + src.map(s => s.d).join('/') +
         ' tiles, spawn load ' + load.toFixed(2) + ' + ' + extra.toFixed(2) + (r.core ? ', invader core to clear first' : ''));
 }
 
@@ -245,17 +320,16 @@ function adopt(wants, states, perHome, busy, record) {
 
 function addWants(wants, name, r, st) {
     const index = roomState.creepIndex().byHome[r.home] || {};
-    const unsafe = r.unsafe > Game.time;
     const want = (role, count, priority, memory, match, extra) => wants.push(Object.assign({
         role, spawnIn: r.home, home: r.home, count, priority, memory, match, minBucket: CFG.pauseBucket,
     }, extra || {}));
 
     // Guards: invaders we can beat, or a core to knock down (it does not fight back).
-    const beatable = unsafe && r.threat && r.threat.npc && r.threat.parts <= CFG.guardMaxParts;
+    const beatable = r.unsafe > Game.time && r.threat && r.threat.npc && r.threat.parts <= CFG.guardMaxParts;
     if (beatable || r.core) {
         want('guard', beatable && r.threat.n > 2 ? 2 : 1, 560, { remote: name }, { remote: name }, { lead: 50 });
     }
-    if (unsafe) return;
+    if (unsafe(r)) return;
 
     const blocked = !!r.resBy;
     if (!blocked) {
@@ -308,6 +382,7 @@ function plan(wants, states, record) {
         if (!st || !st.activeSpawns.length || st.rcl < CFG.minRcl) why = 'home ' + r.home + ' cannot support it';
         else if (util.isOwned(name)) why = 'the room is ours now';
         else if (util.isAvoided(name)) why = 'the room is on the avoid list';
+        else if (r.via && !util.isOwned(r.via) && closed(r.via, e.intel)) why = 'the way through ' + r.via + ' is closed';
         else if (r.owner) why = 'claimed by ' + r.owner;
         else if (r.resBy && r.resBy !== INVADER && r.resBy !== me) why = 'reserved by ' + r.resBy;
         else if ((r.raids || 0) >= CFG.maxRaids) why = r.raids + ' raids within ' + CFG.raidWindow + ' ticks';
@@ -332,7 +407,7 @@ function income(homeName) {
         for (let i = 0; i < list.length; i++) {
             const c = list[i];
             const r = get(c.memory.remote);
-            if (c.spawning || !r || r.unsafe > Game.time || r.resBy) continue;
+            if (c.spawning || !r || unsafe(r) || r.resBy) continue;
             w += r.res > Game.time ? 8 : 4;
         }
         return w;
@@ -373,4 +448,4 @@ function count() {
     return e && e.remotes ? Object.keys(e.remotes).length : 0;
 }
 
-module.exports = { get, run, plan, income, view, count, spawnLoad };
+module.exports = { get, run, plan, income, view, count, spawnLoad, unsafe };

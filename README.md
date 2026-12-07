@@ -67,7 +67,8 @@ ends by itself at RCL 8; `delete Memory.empire.focus` stops it. Details in
 
 ## Remote mining
 
-Sources in the unowned rooms next to ours are mined automatically (miners,
+Sources in the unowned rooms next to ours, and one room further out behind a
+highway or another room our creeps may cross, are mined automatically (miners,
 haulers, reservers, guards against invaders). What is mined, how to drop a
 room and the settings are in
 [default/README.md#remote-mining](default/README.md#remote-mining).

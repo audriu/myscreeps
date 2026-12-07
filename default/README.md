@@ -123,8 +123,9 @@ modules from the branch first; `main.js` only requires the modules listed below.
 - **Remote mining** (`remote.js`): sources in the unowned rooms next to
   ours are mined by the neighbouring home room: a miner per source, haulers
   sized by the walk, a reserver that doubles the sources' output, guards
-  against invaders and invader cores. One new room per empire pass, only
-  while CPU and the home's spawn time allow. See
+  against invaders and invader cores. Rooms two out (behind a highway, a
+  room of ours or a remote) are mined too when no home is nearer. One new
+  room per empire pass, only while CPU and the home's spawn time allow. See
   [Remote mining](#remote-mining).
 - **Minerals, labs, factory** (`industry.js`): one room is the hub. Rooms
   mine their mineral while the empire is short of it, terminals send
@@ -604,7 +605,8 @@ controller neutral.
 ## Remote mining
 
 Rooms next to ours that nobody owns are mined from the neighbouring home
-room. Nothing has to be typed: `remote.js` picks the rooms, and
+room, and so are the rooms one further out when our creeps can walk there.
+Nothing has to be typed: `remote.js` picks the rooms, and
 `Memory.empire.remotes` shows what is mined.
 
 ### How a remote runs
@@ -614,7 +616,13 @@ room. Nothing has to be typed: `remote.js` picks the rooms, and
    hauler. Highways, keeper rooms, avoided rooms, rooms owned by anyone,
    rooms with towers, rooms reserved by another player or holding another
    player's armed creeps are left out (and not looked at again for 3000 to
-   20000 ticks).
+   20000 ticks). With `depth` 2 (the default) the rooms behind such an exit
+   are candidates as well, when the room in between is a highway, a room of
+   ours, a remote of ours, or a room that intel shows to be nobody's, with
+   no towers, invader core or armed players in it (never a keeper room or
+   an avoided one). Several of our rooms have nothing but a highway next to
+   them; this is how they get a remote at all. A room that lies next to a
+   home with a place left for it is never taken by a home two rooms away.
 2. **Intel**: a room is judged from `Memory.empire.intel` (sources and
    controller position included). When that is missing or older than
    `intelTtl` (10000) the home sends a 1-MOVE scout; a room known to be
@@ -622,13 +630,18 @@ room. Nothing has to be typed: `remote.js` picks the rooms, and
    left alone for 5000.
 3. **Taking it on** (one room per empire pass, 20 ticks): the best candidate
    (most sources; rooms held by an invader core last) is measured from the
-   home storage with a path search. Sources further than `maxDist` (110)
-   tiles are dropped. The room is only taken while the CPU bucket is at
+   home storage with a path search (for a room two out: through the room
+   in between, which its creeps then always walk through). Sources further
+   than `maxDist` (110) tiles are dropped; two rooms out only that home is
+   set aside, another one may be nearer. A neighbour beats a room two out
+   with the same number of sources. The room is only taken while the CPU bucket is at
    `minBucket` (6000)+, no muster is on, the home has fewer than `perRoom`
    (2, one more with a second spawn) remotes, its last remote is 600 ticks
    old, and the creeps it keeps alive plus the new ones take at most
    `maxSpawnLoad` (75%) of its spawn time. The log says `Remote W45N28 taken
-   on by W46N28: 2 source(s) at 24/38 tiles, spawn load 0.23 + 0.18`.
+   on by W46N28: 2 source(s) at 24/38 tiles, spawn load 0.23 + 0.18`, or
+   `Remote W49N29 taken on by W49N31 through W49N30: 1 source(s) at 109
+   tiles, spawn load 0.10 + 0.14`.
 4. **Creeps** (spawned by the home, counted against it):
 
    | Role | Body | Priority | What it does |
@@ -647,25 +660,35 @@ room. Nothing has to be typed: `remote.js` picks the rooms, and
    guards (two for more than two invaders); bigger groups are waited out
    until they die of age. Another player's creeps: ours stay away for
    `playerPause` (300) ticks and try again. `maxRaids` (6) raids within
-   `raidWindow` (20000) ticks and the room is given up for 20000.
+   `raidWindow` (20000) ticks and the room is given up for 20000. A room
+   reached through another remote of ours is left as well while that one
+   is unsafe.
 6. **Invader cores**: a lesser core reserves the controller, and the engine
    then refuses our harvest. A guard knocks the core down (it does not fight
    back), reservers wear the reservation down, miners follow. Rooms held by
    a core are taken on like any other, after the free ones.
 7. **Given up** (logged with the reason): the home lost its spawn, the room
    was claimed or reserved by a player, it is on the avoid list, too many
-   raids. Its haulers finish life as haulers at home, the rest recycle.
+   raids, or the room in between was claimed by somebody or put on the
+   avoid list. Its haulers finish life as haulers at home, the rest recycle.
+
+What two rooms out is worth: in the simulator (the whole empire, 12000
+ticks) five more rooms were mined, 81 to 109 tiles from their homes. They
+brought in 524,000 energy more, and 3.4% more went into the controllers
+(the rest pays for the miners, reservers and the long hauls), for 13% more
+creeps and 19% more CPU. If the CPU bucket runs low, set `depth` to 1: far
+rooms already mined stay until they are given up or deleted.
 
 ### Console
 
 ```js
-JSON.stringify(Memory.empire.remotes)       // { W45N28: { home, t, src: [{ id, x, y, d, c }], res, resBy, core, unsafe, threat, raids } }
+JSON.stringify(Memory.empire.remotes)       // { W45N28: { home, t, src: [{ id, x, y, d, c }], via, res, resBy, core, unsafe, threat, raids } }
 delete Memory.empire.remotes.W45N28         // give one up now (it may be picked again)
 Memory.empire.remoteSkip.W45N28 = Game.time + 50000   // do not pick it again for 50000 ticks
 delete Memory.empire.remoteSkip.W45N28      // allow a skipped room again
-// Hand-pick a room the picker never looks at (only rooms next to an owned room are
-// candidates, and towers a player left behind count as towers). Source id and
-// positions from the room; d and c are rough tiles from home (they set lead times).
+// Hand-pick a room the picker never looks at (towers a player left behind count as
+// towers, for one). Source id and positions from the room; d and c are rough tiles from
+// home (they set lead times). Two rooms out: add via: 'W50N25', the room to walk through.
 // core: Game.time sends a guard to break an invader core first; reservers then
 // wear the Invader reservation down and reserve the room for us.
 Memory.empire.remotes.W52N25 = { home: 'W51N26', t: Game.time, cx: 12, cy: 40, core: Game.time, src: [{ id: '59bbc4012052a716c3ce7380', x: 19, y: 18, d: 90, c: 70 }] }
@@ -673,8 +696,8 @@ _.filter(Game.creeps, c => c.memory.remote).map(c => c.name + ' ' + c.pos)
 ```
 
 `res` is the tick our reservation runs out, `resBy` who else holds one,
-`unsafe` the tick until which our creeps stay out. The 100-tick summary shows
-`remotes=N`.
+`unsafe` the tick until which our creeps stay out, `via` the room in between
+when the remote is two rooms out. The 100-tick summary shows `remotes=N`.
 
 ### Settings (`config.remote`)
 
@@ -683,6 +706,7 @@ _.filter(Game.creeps, c => c.memory.remote).map(c => c.name + ' ' + c.pos)
 | `enabled` | true | off: every remote is given up |
 | `minRcl` | 4 | homes below this mine no remotes |
 | `perRoom` | 2 | remote rooms per home (one more with a second spawn) |
+| `depth` | 2 | 2: rooms behind a highway, a room of ours, a remote or an unguarded room are mined too; 1: neighbours only |
 | `maxDist` | 110 | path tiles from the home storage to a source |
 | `maxSpawnLoad` | 0.75 | share of its spawn time a home's creeps may take |
 | `minBucket`, `pauseBucket` | 6000, 2000 | CPU bucket to take on another room; below the second no remote creep is replaced |

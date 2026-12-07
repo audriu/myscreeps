@@ -292,9 +292,21 @@ function defended(name) {
  * Rooms to cross from one room to another (Game.map.findRoute), or null.
  * Highways and our own rooms are preferred, keeper rooms cost extra; avoided
  * rooms (other than the two ends) and edges found walled off are left out.
+ * `via`: a room the route has to pass (when there is a way through it).
  */
-function roomRoute(from, to, avoid, safe) {
-    const key = from + '>' + to + '|' + (avoid || '') + (safe ? '|safe' : '');
+function routeKey(from, to, avoid, safe) {
+    return from + '>' + to + '|' + (avoid || '') + (safe ? '|safe' : '');
+}
+
+function roomRoute(from, to, avoid, safe, via) {
+    // By way of a given room (a remote two rooms out is reached the way it was measured,
+    // not through whichever neighbour the map makes cheapest).
+    if (via && via !== from && via !== to) {
+        const a = roomRoute(from, via, avoid, safe);
+        const b = a && roomRoute(via, to, avoid, safe);
+        if (b) return a.concat(b);
+    }
+    const key = routeKey(from, to, avoid, safe);
     const hit = heap.routes[key];
     if (hit && Game.time - hit.t < ROUTE_TTL) return hit.route;
     const res = Game.map.findRoute(from, to, {
@@ -387,9 +399,9 @@ function planExit(origin, pos, range, route, look, self) {
  * on the room map first and walked one exit at a time. An edge the route
  * crosses but no path does is remembered and routed around.
  */
-function exitWaypoint(creep, pos, range, avoid, replan, safe) {
+function exitWaypoint(creep, pos, range, avoid, replan, safe, via) {
     const from = creep.pos.roomName;
-    const dest = pos.roomName + '|' + (avoid || '') + (safe ? '|safe' : '');
+    const dest = pos.roomName + '|' + (avoid || '') + (safe ? '|safe' : '') + (via ? '|' + via : '');
     let way = heap.way[creep.name];
     if (!way || way.dest !== dest) way = heap.way[creep.name] = { dest, at: {} };
     const hit = way.at[from];
@@ -403,7 +415,7 @@ function exitWaypoint(creep, pos, range, avoid, replan, safe) {
     budget.n++;
     let exit = null;
     for (let attempt = 0; attempt < 3 && !exit; attempt++) {
-        const route = roomRoute(from, pos.roomName, avoid, safe);
+        const route = roomRoute(from, pos.roomName, avoid, safe, via);
         if (!route) break;
         // Jammed: first try around the creeps in the way, then the plain plan again.
         if (replan) exit = planExit(creep.pos, pos, range, route, LOOKAHEAD, creep).exit;
@@ -421,7 +433,11 @@ function exitWaypoint(creep, pos, range, avoid, replan, safe) {
         if (!bad && isOwned(from)) break;
         const a = bad ? route[bad - 1].room : from;
         heap.badEdges[a + '>' + route[bad].room] = Game.time;
-        delete heap.routes[from + '>' + pos.roomName + '|' + (avoid || '') + (safe ? '|safe' : '')];
+        delete heap.routes[routeKey(from, pos.roomName, avoid, safe)];
+        if (via) {
+            delete heap.routes[routeKey(from, via, avoid, safe)];
+            delete heap.routes[routeKey(via, pos.roomName, avoid, safe)];
+        }
         log('Route: no way from ' + a + ' into ' + route[bad].room + ' (' + creep.name + ' at ' + creep.pos.x + ',' + creep.pos.y + ' ' + from + ' bound for ' + pos.roomName + '); going around');
     }
     // Keep this room and the one before it (a creep may be thrown back across the edge).
@@ -442,6 +458,8 @@ function exitWaypoint(creep, pos, range, avoid, replan, safe) {
  * opts.avoidRoom: a room name the path must not cross (e.g. the war target
  * while the squad is still gathering). opts.safe: keep out of other players'
  * rooms with towers and of invader cores (other than the target room).
+ * opts.via: a room to pass on the way (remote.js: the room between a home and
+ * a remote two rooms out).
  */
 function travel(creep, target, opts) {
     opts = opts || {};
@@ -466,7 +484,7 @@ function travel(creep, target, opts) {
     const sameRoom = pos.roomName === creep.pos.roomName;
     // Another room: head for the exit tile the room route leads through. Jammed for
     // a while: plan again around the creeps in the way (another exit tile may be free).
-    const exit = sameRoom ? null : exitWaypoint(creep, pos, range, opts.avoidRoom, !bouncing && stuckFor >= 6 && stuckFor % 6 === 0, !!opts.safe);
+    const exit = sameRoom ? null : exitWaypoint(creep, pos, range, opts.avoidRoom, !bouncing && stuckFor >= 6 && stuckFor % 6 === 0, !!opts.safe, opts.via);
     if (exit === undefined) {
         heap.stuck[key] = 0;
         return ERR_TIRED;

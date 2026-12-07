@@ -163,6 +163,7 @@ module.exports = {
         enabled: true,
         minRcl: 4,              // homes below this (or without storage) mine no remotes
         perRoom: 2,             // remote rooms per home (one more with a second spawn)
+        depth: 2,               // 2: also rooms behind a highway, a room of ours or an unguarded room; 1: neighbours only
         maxDist: 110,           // path tiles from the home storage to a source
         maxSpawnLoad: 0.75,     // share of a home's spawn time its creeps may take, remotes included
         minBucket: 6000,        // CPU bucket needed to take on another remote

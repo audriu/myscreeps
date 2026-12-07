@@ -2041,12 +2041,12 @@ function remoteMiner(creep, m) {
         recycle(creep);
         return;
     }
-    if (r.unsafe > Game.time) {
+    if (remote.unsafe(r)) {
         idle(creep, st);
         return;
     }
     if (creep.room.name !== m.remote) {
-        util.travel(creep, new RoomPosition(s.x, s.y, m.remote), { range: 1, reusePath: 40 });
+        util.travel(creep, new RoomPosition(s.x, s.y, m.remote), { range: 1, reusePath: 40, via: r.via });
         return;
     }
     const src = Game.getObjectById(s.id);
@@ -2122,7 +2122,7 @@ function remoteHauler(creep, m) {
         return;
     }
     const carried = creep.store[RESOURCE_ENERGY] || 0;
-    const unsafe = r.unsafe > Game.time;
+    const unsafe = remote.unsafe(r);
     if (m.working && carried === 0) {
         m.working = false;
         delete m.t;
@@ -2135,7 +2135,7 @@ function remoteHauler(creep, m) {
     }
     if (m.working) {
         if (creep.room.name !== st.name) {
-            util.travel(creep, st.storage || st.anchor, { range: 1, reusePath: 40 });
+            util.travel(creep, st.storage || st.anchor, { range: 1, reusePath: 40, via: r.via });
             return;
         }
         if (!deliver(creep, st, {})) idle(creep, st);
@@ -2153,7 +2153,7 @@ function remoteHauler(creep, m) {
     }
     let wait = r.src[util.hashString(creep.name) % r.src.length];
     if (creep.room.name !== m.remote) {
-        util.travel(creep, new RoomPosition(wait.x, wait.y, m.remote), { range: 2, reusePath: 40 });
+        util.travel(creep, new RoomPosition(wait.x, wait.y, m.remote), { range: 2, reusePath: 40, via: r.via });
         return;
     }
     const view = remote.view(creep.room);
@@ -2193,13 +2193,13 @@ function reserver(creep, m) {
         recycle(creep);
         return;
     }
-    if (r.unsafe > Game.time) {
+    if (remote.unsafe(r)) {
         idle(creep, st);
         return;
     }
     const pos = new RoomPosition(r.cx, r.cy, m.remote);
     if (creep.room.name !== m.remote || !creep.pos.isNearTo(pos)) {
-        util.travel(creep, pos, { range: 1, reusePath: 40 });
+        util.travel(creep, pos, { range: 1, reusePath: 40, via: r.via });
         return;
     }
     const ctrl = creep.room.controller;
@@ -2231,7 +2231,7 @@ function guard(creep, m) {
     if (creep.room.name !== m.remote) {
         mend();
         if (m.clear > 20) recycle(creep);
-        else util.travel(creep, util.roomCenter(m.remote), { range: 20, reusePath: 20 });
+        else util.travel(creep, util.roomCenter(m.remote), { range: 20, reusePath: 20, via: r.via });
         return;
     }
     const hostiles = util.find(creep.room, FIND_HOSTILE_CREEPS);
