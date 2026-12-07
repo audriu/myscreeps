@@ -141,7 +141,8 @@ modules from the branch first; `main.js` only requires the modules listed below.
   empty. See [Minerals, labs and the factory](#minerals-labs-and-the-factory).
 - **Nukers** (`industry.js`): every RCL8 room builds a nuker and keeps it
   loaded with 300k energy and 5000 G, ready to launch; the hub makes and
-  sends the ghodium. Launching is a console command. See [Nukers](#nukers).
+  sends the ghodium, and the other rooms' terminals send the energy they
+  hold in reserve. Launching is a console command. See [Nukers](#nukers).
 - **Power** (`power.js`): RCL8 rooms build an observer and watch the
   highways for power banks; teams of an attacker and a healer break a bank
   and haulers bring the power home; the hub's power spawn burns it with
@@ -1085,27 +1086,53 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 
 Automatic, nothing to switch on (`config.nuker.enabled = false` turns it all off):
 
-- **Building**: a room at RCL 8 whose storage holds `buildEnergy` (150k)
-  places a nuker 2 to 8 tiles from the storage. It costs 100k energy to
-  build; workers build every other site first (ramparts included), so it
-  goes up when nothing else is waiting.
-- **Ghodium**: each nuker takes 5000 G. A nuker room keeps the G it has for
+- **Building**: a room at RCL 8 that holds `buildEnergy` (150k) of energy in
+  its storage and terminal together places a nuker 2 to 8 tiles from the
+  storage. It costs 100k energy to build; workers build every other site
+  first (ramparts included), so it goes up when nothing else is waiting.
+  With the storage under 50k they take the energy from the terminal (down to
+  its usual reserve, `terminal.keep`).
+- **Saving**: from the moment a room at RCL 8 has no nuker until the nuker
+  holds its 300k, the room puts nothing but 3 WORK into its controller
+  (which gains no level any more) and its workers stand by instead of
+  upgrading when they have nothing to build or mend.
+- **Ghodium**: each nuker takes 5000 G, and that counts from the moment its
+  construction site stands, so the G is there when the nuker is. A nuker
+  room keeps the G it has for
   its own nuker instead of shipping it to the hub; what it still lacks the
   hub's terminal sends (every 20 ticks, `Nuker: W46N29 sent 1400 G to ...`
   in the console). While any nuker lacks G the hub's labs make G first (from
   ZK and UL, which they make from Z, K, U and L), and G kept for nukers is
   not used up in other reactions (GH, the war boosts). The hub's own nuker
   is loaded from its storage.
-- **Energy**: a chemist carries energy from the storage into the nuker, only
-  from what the storage holds above `fillAbove` (100k), and not while a tower
-  is under 70% or armed hostiles are in the room. A donor of the [upgrade
-  focus](#upgrade-focus) keeps what its nuker still lacks before giving
-  (`beforeFocus`); while a donor's nuker fills, it sends nothing to the
-  focus room. With `beforeFocus: false` the donor gives first, so its
-  nuker only fills once the focus has ended.
+- **Energy**: a chemist carries energy into the nuker from the terminal
+  (all but `fundKeep`, 10k) and from what the storage holds above
+  `fillAbove` (50k), not while a tower
+  is under 70% or armed hostiles are in the room. 300k is more than a room
+  at RCL 8 puts aside in weeks, so the other rooms help (`fund`): while a
+  nuker stands and lacks energy, every other terminal sends what it holds
+  above `fundKeep`, the nearest first (`Nuker: W49N31 sent 27311 energy to
+  W46N29 (its nuker still lacks 300000)`). That is energy that lies idle:
+  haulers leave a terminal's reserve alone, and it is filled up again only
+  by rooms with more than 100k in the storage. It is also what a low-energy
+  muster (`Memory.war.cheap`) spends, so after a nuker is loaded there is
+  less of that until rich rooms have refilled their terminals; `fund: false`
+  or a higher `fundKeep` keeps it. Not while an upgrade focus is on: then
+  the terminals' energy goes to that room. A donor of the [upgrade
+  focus](#upgrade-focus) with a nuker to save for, to build or to load
+  gives nothing to the focus room meanwhile, from its storage or its
+  terminal (`beforeFocus`). With `beforeFocus: false` the donor gives
+  first, so its nuker is only built and filled once the focus has ended.
 - **Before the power spawn**: a room builds and loads its nuker first; its
   power spawn is built and burns power afterwards (`config.power.afterNuker`,
   see [Power](#power)). The nuker is a job that ends, burning power never does.
+- **How long**: in the simulator, with the whole empire of 2026-12-07
+  loaded, W46N29 (64k in the storage, 136k in the terminal, 1400 G) had its
+  nuker built after 2,700 ticks, 200k of energy in it after 6,000, all the
+  ghodium after 9,600 and 270k after 12,000. The first 180k came from nine
+  terminals at once; the last 70k come at the 8 a tick the room makes to
+  spare. Lowering `fundKeep` to 5000 and `fillAbove` to 30000 brings about
+  65k more at once.
 - **Armed**: once a nuker holds 300k energy and 5000 G the console says
   `W46N29: nuker armed (300k energy, 5000 G), ready to launch (id ...)` and a
   notification is mailed. After a launch it is refilled the same way.
@@ -1126,8 +1153,9 @@ Game.rooms.W46N29.find(FIND_MY_STRUCTURES, { filter: { structureType: STRUCTURE_
 | Key | Default | |
 |---|---|---|
 | `enabled` | true | off: no nuker is placed, loaded or sent G |
-| `buildEnergy` | 150000 | storage energy before the planner places the nuker |
-| `fillAbove` | 100000 | storage energy never loaded into the nuker |
+| `buildEnergy` | 150000 | energy in storage and terminal before the planner places the nuker |
+| `fillAbove` | 50000 | storage energy never loaded into the nuker |
+| `fund`, `fundKeep`, `fundMin` | true, 10000, 2000 | terminals send a nuker that lacks energy what they hold above `fundKeep` (its own room's terminal keeps the same), in shipments of `fundMin` or more |
 | `beforeFocus` | true | a donor of the upgrade focus fills its nuker before it gives |
 
 ## Power

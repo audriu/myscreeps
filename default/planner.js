@@ -997,9 +997,10 @@ function placeAll(room, st, ctx) {
     }
     if (used()) return;
 
-    // Nuker at RCL8, once the storage can pay for it (100k), near the storage inside the wall.
+    // Nuker at RCL8, once the room can pay for it (100k; the energy in the storage and in
+    // the terminal counts), near the storage inside the wall.
     if (config.nuker.enabled && st.storage && allowed(STRUCTURE_NUKER, rcl) > have(ctx, STRUCTURE_NUKER) &&
-        (st.storage.store[RESOURCE_ENERGY] || 0) >= config.nuker.buildEnergy) {
+        industry.nukerFunds(st) >= config.nuker.buildEnergy) {
         if (placeNear(ctx, STRUCTURE_NUKER, st.storage.pos, 2, 8)) spend(1);
     }
     if (used()) return;

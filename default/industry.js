@@ -143,11 +143,46 @@ function labKeep(st, r) {
     return labTree()[r] ? CFG.supply * 2 : 0;
 }
 
-/** What this room's nuker still lacks of a resource (energy or G); 0 without a nuker. */
+/**
+ * Energy in this room's terminal that a nuker may have: all but config.nuker.fundKeep, which
+ * pays for what the terminal sends. (Haulers leave a terminal's 40k alone, so it lies idle.)
+ */
+function terminalSpare(st) {
+    return st.terminal ? Math.max(0, (st.terminal.store[RESOURCE_ENERGY] || 0) - NUKE.fundKeep) : 0;
+}
+
+/**
+ * What a room can pay for a nuker with: the energy in its storage and in its terminal
+ * (but for fundKeep). W46N29 had 64k and 136k on 2026-12-07 and waited for 150k in the
+ * storage alone, which its income never brought.
+ */
+function nukerFunds(st) {
+    return amount(st.storage, RESOURCE_ENERGY) + terminalSpare(st);
+}
+
+/** The construction site of this room's nuker while it is being built. */
+function nukerSite(st) {
+    for (let i = 0; i < st.sites.length; i++) if (st.sites[i].structureType === STRUCTURE_NUKER) return st.sites[i];
+    return null;
+}
+
+/**
+ * What this room's nuker still lacks of a resource (energy or G); 0 without a nuker.
+ * One that is being built lacks all its ghodium already: it is kept, made and sent
+ * while the workers build, so it is there when the nuker stands.
+ */
 function nukerNeed(st, r) {
-    const n = NUKE.enabled ? st.nuker : null;
-    if (!n || (r !== RESOURCE_ENERGY && r !== RESOURCE_GHODIUM)) return 0;
+    if (!NUKE.enabled || (r !== RESOURCE_ENERGY && r !== RESOURCE_GHODIUM)) return 0;
+    const n = st.nuker;
+    if (!n) return r === RESOURCE_GHODIUM && nukerSite(st) ? NUKER_GHODIUM_CAPACITY : 0;
     return Math.max(0, n.store.getFreeCapacity(r) || 0);
+}
+
+/** Energy this room's nuker still waits for beyond what the room can load into it now. */
+function nukerLack(st) {
+    const need = nukerNeed(st, RESOURCE_ENERGY);
+    if (need <= 0) return 0;
+    return Math.max(0, need - terminalSpare(st) - Math.max(0, amount(st.storage, RESOURCE_ENERGY) - NUKE.fillAbove));
 }
 
 /**
@@ -965,16 +1000,21 @@ function build(st, list) {
         }
     }
 
-    // The nuker: ghodium (haulers too), energy from what the storage holds above fillAbove
-    // (chemists), not while a tower needs energy or hostiles are in the room.
+    // The nuker: ghodium (haulers too), energy from what the terminal holds above fundKeep
+    // (that is where the other rooms' energy arrives, fundNukers) and from what the storage
+    // holds above fillAbove (chemists), not while a tower needs energy or hostiles are in the room.
     const nk = NUKE.enabled ? st.nuker : null;
     if (nk) {
         const g = nukerNeed(st, RESOURCE_GHODIUM);
         const s = g > 0 ? source(st, RESOURCE_GHODIUM) : null;
         if (s) add(s, nk, RESOURCE_GHODIUM, Math.min(g, s.store[RESOURCE_GHODIUM]));
         const e = nukerNeed(st, RESOURCE_ENERGY);
-        const spare = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) - NUKE.fillAbove : 0;
-        if (e > 0 && spare > 0 && !st.danger && !st.towersNeedy.length) add(st.storage, nk, RESOURCE_ENERGY, Math.min(e, spare), 1);
+        if (e > 0 && !st.danger && !st.towersNeedy.length) {
+            const fromTerminal = Math.min(e, terminalSpare(st));
+            const fromStorage = Math.min(e - fromTerminal, amount(st.storage, RESOURCE_ENERGY) - NUKE.fillAbove);
+            if (fromTerminal > 0) add(st.terminal, nk, RESOURCE_ENERGY, fromTerminal, 1);
+            if (fromStorage > 0) add(st.storage, nk, RESOURCE_ENERGY, fromStorage, 1);
+        }
     }
 
     // The mineral miner's container.
@@ -1085,9 +1125,7 @@ function nukerPending(st) {
     // Not built: the room is saving up for it or building it. With the energy there and no
     // site for 500 ticks, the planner found no place for one, and nothing waits for that.
     const rh = util.roomHeap(st.name);
-    let waiting = (st.storage.store[RESOURCE_ENERGY] || 0) < NUKE.buildEnergy;
-    for (let i = 0; i < st.sites.length && !waiting; i++) if (st.sites[i].structureType === STRUCTURE_NUKER) waiting = true;
-    if (waiting) {
+    if (nukerFunds(st) < NUKE.buildEnergy || nukerSite(st)) {
         rh.nukerSince = 0;
         return true;
     }
@@ -1126,7 +1164,7 @@ function chemistWanted(st) {
     // the size carries that and still has most of its time for the labs.
     if (st.powerSpawn && powerProcessing(st) && (st.powerSpawn.store[RESOURCE_POWER] || 0) + stock(st, RESOURCE_POWER) > 0) v = 3;
     if (NUKE.enabled && st.nuker && st.storage && nukerNeed(st, RESOURCE_ENERGY) >= 20000 &&
-        (st.storage.store[RESOURCE_ENERGY] || 0) - NUKE.fillAbove >= 20000) v = 3;
+        terminalSpare(st) + Math.max(0, (st.storage.store[RESOURCE_ENERGY] || 0) - NUKE.fillAbove) >= 20000) v = 3;
     rh.chem = { t: Game.time, v };
     return v;
 }
@@ -1303,6 +1341,7 @@ function plan(states) {
     for (let i = 0; i < states.length; i++) if (states[i].name === name) hub = states[i];
     pickLabRooms(states);
     armNukers(states, hub);
+    fundNukers(states);
     supplyLabs(states, hub);
     ship(states, hub);
     spill(states, hub);
@@ -1525,6 +1564,43 @@ function supplyLabs(states, hub) {
 }
 
 /**
+ * A nuker takes 300k of energy, more than a room at level 8 puts aside in weeks (W46N29
+ * made about 5 a tick to spare). While one stands and lacks energy the other rooms send
+ * what their terminals hold above config.nuker.fundKeep, the nearest first: energy that
+ * lies there unused (haulers leave a terminal's reserve alone). The chemist carries it
+ * from the terminal into the nuker. Not while an upgrade focus is on: then the terminals'
+ * energy goes to that room.
+ */
+function fundNukers(states) {
+    if (!NUKE.enabled || !NUKE.fund || logistics.focusName()) return;
+    for (let i = 0; i < states.length; i++) {
+        const st = states[i];
+        if (!st.nuker || !st.terminal || st.danger) continue;
+        let lack = nukerLack(st);
+        // What arrives has to fit, with room left for everything else the terminal takes in.
+        let room = st.terminal.store.getFreeCapacity() - 50000;
+        if (lack < NUKE.fundMin || room < NUKE.fundMin) continue;
+        const donors = states.filter(d => d !== st && d.terminal && d.storageActive && !d.danger && !d.terminal.cooldown &&
+            !logistics.terminalUsed(d.terminal) && !nukerPending(d) &&
+            (d.terminal.store[RESOURCE_ENERGY] || 0) - NUKE.fundKeep >= NUKE.fundMin);
+        donors.sort((a, b) => util.roomDistance(a.name, st.name) - util.roomDistance(b.name, st.name));
+        for (let j = 0; j < donors.length && lack >= NUKE.fundMin && room >= NUKE.fundMin; j++) {
+            const d = donors[j];
+            const spare = (d.terminal.store[RESOURCE_ENERGY] || 0) - NUKE.fundKeep;
+            const rate = Game.market.calcTransactionCost(1000, d.name, st.name) / 1000;
+            const n = Math.min(Math.floor(spare / (1 + rate)), lack, room);
+            if (n < NUKE.fundMin) continue;
+            if (d.terminal.send(RESOURCE_ENERGY, n, st.name, 'nuker') === OK) {
+                logistics.useTerminal(d.terminal);
+                lack -= n;
+                room -= n;
+                util.log('Nuker: ' + d.name + ' sent ' + n + ' energy to ' + st.name + ' (its nuker still lacks ' + nukerNeed(st, RESOURCE_ENERGY) + ')');
+            }
+        }
+    }
+}
+
+/**
  * The hub's storage is over its mark (config.industry.hubMax): a batch of its largest pile
  * goes to the owned room with the most room in its storage (the nearest among those with
  * plenty), which keeps it until the hub takes shipments again.
@@ -1572,11 +1648,7 @@ function armNukers(states, hub) {
     if (NUKE.enabled) {
         for (let i = 0; i < states.length; i++) {
             const st = states[i];
-            if (!st.nuker) {
-                delete st.mem.nukerArmed;
-                continue;
-            }
-            const armed = !nukerNeed(st, RESOURCE_ENERGY) && !nukerNeed(st, RESOURCE_GHODIUM);
+            const armed = !!st.nuker && !nukerNeed(st, RESOURCE_ENERGY) && !nukerNeed(st, RESOURCE_GHODIUM);
             if (armed && !st.mem.nukerArmed) {
                 const msg = st.name + ': nuker armed (300k energy, 5000 G), ' +
                     (st.nuker.cooldown ? 'cooldown ' + st.nuker.cooldown : 'ready to launch') + ' (id ' + st.nuker.id + ')';
@@ -1585,6 +1657,7 @@ function armNukers(states, hub) {
             }
             if (armed) st.mem.nukerArmed = 1;
             else delete st.mem.nukerArmed;
+            // (A nuker that is being built gets its ghodium sent already.)
             if (st === hub || !st.terminal) continue;
             const lack = nukerNeed(st, RESOURCE_GHODIUM) - stock(st, RESOURCE_GHODIUM);
             // A terminal sends 100 at least: a smaller lack is rounded up (the rest goes back later).
@@ -1616,5 +1689,5 @@ function wantsFactory() {
 module.exports = {
     run, plan, moves, destination, energySink, chemistWanted, terminalFee, wantsMineral, wantsFactory,
     hubName, isHub, hubState, boostLab, nukerNeed, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
-    armory, leaving, powerProcessing, nukerPending, labRoom, labsWanted,
+    armory, leaving, powerProcessing, nukerPending, nukerFunds, labRoom, labsWanted,
 };

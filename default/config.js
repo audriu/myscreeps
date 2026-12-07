@@ -315,8 +315,11 @@ module.exports = {
     // console: Game.getObjectById(id).launchNuke(new RoomPosition(x, y, 'W1N1')).
     nuker: {
         enabled: true,
-        buildEnergy: 150000,    // storage energy before the planner places the nuker (it costs 100k)
-        fillAbove: 100000,      // storage energy kept back from the nuker
+        buildEnergy: 150000,    // energy in the room's storage and terminal before the planner places the nuker (it costs 100k)
+        fillAbove: 50000,       // storage energy kept back from the nuker
+        fund: true,             // a nuker that lacks energy gets what the terminals hold (its own room's and the others') ...
+        fundKeep: 10000,        // ... above this much, which stays in each of them for what it sends
+        fundMin: 2000,          // ... in shipments of this size at least
         beforeFocus: true,      // a donor of the upgrade focus fills its nuker before it gives (false: gives first)
     },
 

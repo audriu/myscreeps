@@ -1122,7 +1122,15 @@ function chooseTask(creep, st) {
     }
     if (repairObjects(st).length) return 'repair';
     if (defense.spareEnergy(st) && defense.fortifyTargets(st).length) return 'fortify';
-    return 'upgrade';
+    return saving(st) ? 'wait' : 'upgrade';
+}
+
+/**
+ * A room at level 8 that saves for its nuker, builds it or loads it (industry.nukerPending):
+ * its workers do not put the spare energy into the controller, which gains no level from it.
+ */
+function saving(st) {
+    return st.rcl === 8 && !st.downgrade && industry.nukerPending(st);
 }
 
 function worker(creep, m) {
@@ -1145,10 +1153,15 @@ function worker(creep, m) {
     if (!m.working) {
         const haulers = st.count('hauler');
         const reserve = workerRearm(st) ? 0 : (haulers ? 2000 : 300) + towerDeficit(st);
+        const stored = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
         const ok = acquire(creep, st, {
             dropped: true,
             sourceContainers: true,
-            storage: !!(st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > reserve),
+            storage: !!(st.storage && stored > reserve),
+            // Something to build and the storage run low: what the terminal holds beyond its
+            // reserve is there to be spent (haulers take it under the same rule).
+            terminal: !!(st.terminal && st.sites.length && stored < 50000 &&
+                (st.terminal.store[RESOURCE_ENERGY] || 0) > terminalKeep(st) + 2000),
             // Harvest only while sources lack miners: miners own the harvest spots.
             harvest: st.count('miner') < st.sources.length,
         });
@@ -1175,7 +1188,8 @@ function worker(creep, m) {
     delete m.task;
     delete m.t;
     delete m.tk;
-    upgrade(creep, st);
+    if (saving(st)) idle(creep, st);
+    else upgrade(creep, st);
 }
 
 function setTask(m, task) {
@@ -1191,6 +1205,12 @@ function runTask(creep, st, m) {
     if (m.task === 'build') return doBuild(creep, st, m);
     if (m.task === 'repair') return doRepair(creep, st, m);
     if (m.task === 'fortify') return doFortify(creep, st, m);
+    // Nothing to do and the energy is being saved: stand by, and look for a job again next tick.
+    if (m.task === 'wait') {
+        delete m.task;
+        idle(creep, st);
+        return true;
+    }
     upgrade(creep, st);
     return true;
 }

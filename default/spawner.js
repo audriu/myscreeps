@@ -58,6 +58,8 @@ function feedDistance(st) {
 function upgraderWorkWanted(st) {
     const storageEnergy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
     if (st.rcl === 8) {
+        // Saving for its nuker, building or loading it: the controller only gets what holds its level.
+        if (industry.nukerPending(st)) return 3;
         if (storageEnergy > 300000) return 15;
         if (storageEnergy > 100000) return 8;
         return 3;

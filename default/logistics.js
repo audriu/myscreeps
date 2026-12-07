@@ -131,16 +131,21 @@ function isDonor(st) {
 }
 
 /**
- * Storage energy of a donor above what it keeps for itself. Nothing while armed hostiles are in the room.
- * A nuker that is not full yet comes first (config.nuker.beforeFocus): the donor also keeps what
- * the nuker lacks, on top of what is never loaded into it (config.nuker.fillAbove).
+ * A room at level 8 whose nuker comes before the upgrade focus (config.nuker.beforeFocus):
+ * it is saving for one, building it or loading it (industry.nukerPending), and gives
+ * nothing meanwhile, from its storage or from its terminal.
+ */
+function nukerFirst(st) {
+    return config.nuker.enabled && config.nuker.beforeFocus && st.rcl === 8 && require('industry').nukerPending(st);
+}
+
+/**
+ * Storage energy of a donor above what it keeps for itself. Nothing while armed hostiles are
+ * in the room, and nothing while its nuker comes first (nukerFirst).
  */
 function donorSurplus(st) {
-    if (!isDonor(st) || st.danger) return 0;
-    const nk = config.nuker.enabled && config.nuker.beforeFocus ? st.nuker : null;
-    const lack = nk ? nk.store.getFreeCapacity(RESOURCE_ENERGY) || 0 : 0;
-    const keep = lack > 0 ? Math.max(FOCUS.donorKeep, config.nuker.fillAbove) + lack : FOCUS.donorKeep;
-    return (st.storage.store[RESOURCE_ENERGY] || 0) - keep;
+    if (!isDonor(st) || st.danger || nukerFirst(st)) return 0;
+    return (st.storage.store[RESOURCE_ENERGY] || 0) - FOCUS.donorKeep;
 }
 
 /**
@@ -215,8 +220,8 @@ function feedFocus(states) {
     for (let i = 0; i < donors.length && room >= FOCUS.minSend; i++) {
         const st = donors[i];
         const term = st.terminal;
-        // A room under attack keeps what it has.
-        if (st.danger || term.cooldown || terminalUsed(term)) continue;
+        // A room under attack keeps what it has, and so does one whose nuker comes first.
+        if (st.danger || term.cooldown || terminalUsed(term) || nukerFirst(st)) continue;
         // The fee for whatever else the terminal ships stays in it.
         const spare = (term.store[RESOURCE_ENERGY] || 0) - config.industry.feeEnergy;
         if (spare < FOCUS.minSend) continue;
