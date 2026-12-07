@@ -73,6 +73,76 @@ function hubState() {
     return name ? roomState.get(Game.rooms[name]) : null;
 }
 
+/**
+ * A room that runs labs of its own: one of Memory.empire.labRooms (pickLabRooms keeps
+ * config.industry.labRooms of them on that list) or the room of the upgrade focus; not the
+ * hub, level 6 or more, with a storage and a terminal of ours. Its labs make the upgrade
+ * boost for its own upgraders; what they need comes by terminal (supplyLabs).
+ */
+function labRoom(st) {
+    if (!CFG.enabled || !(CFG.roomLabs > 0) || st.rcl < 6 || !st.terminal || !st.storageActive || st.bootstrap || isHub(st.name)) return false;
+    const e = Memory.empire;
+    return (!!e && Array.isArray(e.labRooms) && e.labRooms.indexOf(st.name) >= 0) || logistics.isFocus(st.name);
+}
+
+/** Labs this room should have: the hub all its level allows, a lab room config.industry.roomLabs. */
+function labsWanted(st) {
+    const max = CONTROLLER_STRUCTURES[STRUCTURE_LAB][st.rcl] || 0;
+    if (isHub(st.name)) return max;
+    return labRoom(st) ? Math.min(max, CFG.roomLabs) : 0;
+}
+
+/** What the labs away from the hub make: Memory.empire.roomGoals, else config. */
+function roomGoals() {
+    const e = Memory.empire;
+    return e && Array.isArray(e.roomGoals) ? e.roomGoals : CFG.roomGoals;
+}
+
+const UPGRADE_BOOSTS = Object.keys(BOOSTS[WORK]).filter(r => BOOSTS[WORK][r].upgradeController)
+    .sort((a, b) => BOOSTS[WORK][b].upgradeController - BOOSTS[WORK][a].upgradeController);
+
+/**
+ * What the room of the upgrade focus boosts its haulers and workers with (focus.roleBoosts,
+ * see roleLabs): the tiers of the carry and of the build boost, strongest first.
+ */
+const ROLE_BOOSTS = [[CARRY, 'capacity'], [WORK, 'build']].map(p => Object.keys(BOOSTS[p[0]])
+    .filter(r => BOOSTS[p[0]][r][p[1]]).sort((a, b) => BOOSTS[p[0]][b][p[1]] - BOOSTS[p[0]][a][p[1]]));
+const ROLE_BOOST = {};
+for (let k = 0; k < ROLE_BOOSTS.length; k++) for (let i = 0; i < ROLE_BOOSTS[k].length; i++) ROLE_BOOST[ROLE_BOOSTS[k][i]] = true;
+
+/**
+ * Everything a lab room handles for its goals: the goals, what they are made from all the
+ * way down to the base minerals, and the upgrade boosts (whichever of them reaches the room
+ * is used). resource -> true.
+ */
+function labTree() {
+    const goals = roomGoals();
+    const key = goals.map(g => (g && g.res) || '').join(',');
+    const cache = util.heap.labTree;
+    if (cache && cache.key === key) return cache.set;
+    const set = {};
+    const walk = r => {
+        if (set[r]) return;
+        set[r] = true;
+        if (RECIPE[r]) {
+            walk(RECIPE[r][0]);
+            walk(RECIPE[r][1]);
+        }
+    };
+    for (let i = 0; i < goals.length; i++) if (goals[i] && goals[i].res) walk(goals[i].res);
+    for (let i = 0; i < UPGRADE_BOOSTS.length; i++) set[UPGRADE_BOOSTS[i]] = true;
+    util.heap.labTree = { key, set };
+    return set;
+}
+
+/** Of a resource in a lab room, what stays there for its labs: the terminal does not ship it. */
+function labKeep(st, r) {
+    if (!st.labs.length || !labRoom(st)) return 0;
+    // The room of the upgrade focus burns boosts by the thousand: it sends none of them back.
+    if (logistics.isFocus(st.name)) return labTree()[r] || ROLE_BOOST[r] ? Infinity : 0;
+    return labTree()[r] ? CFG.supply * 2 : 0;
+}
+
 /** What this room's nuker still lacks of a resource (energy or G); 0 without a nuker. */
 function nukerNeed(st, r) {
     const n = NUKE.enabled ? st.nuker : null;
@@ -109,8 +179,8 @@ function reserved(st, r) {
 function shippable(st, r) {
     const hub = hubState();
     if (!hub || hub.name === st.name || !hub.terminal) return false;
-    // Ghodium for the room's own nuker stays.
-    if (stock(st, r) <= nukerNeed(st, r)) return false;
+    // Ghodium for the room's own nuker stays, and what its labs work with.
+    if (stock(st, r) <= nukerNeed(st, r) + labKeep(st, r)) return false;
     if (!hubOpen(hub)) return false;
     return stock(hub, r) < (r === RESOURCE_BATTERY ? CFG.batteryCap : CFG.hubCap);
 }
@@ -503,8 +573,12 @@ function boostOrder(st, labs) {
     return bo.ids.map(id => ({ lab: Game.getObjectById(id), access: bo.access[id] })).filter(o => o.lab);
 }
 
-/** What the labs make: war boosts at the armory, else Memory.empire.labGoals, else config. */
+/**
+ * What the labs make: in the hub war boosts at the armory, else Memory.empire.labGoals,
+ * else config; in any other room the upgrade boost (roomGoals).
+ */
 function labGoals(st) {
+    if (!isHub(st.name)) return roomGoals();
     const a = armory(st);
     const goals = a ? (a.goals || CFG.armoryGoals)
         : (Memory.empire && Array.isArray(Memory.empire.labGoals)) ? Memory.empire.labGoals : CFG.goals;
@@ -627,7 +701,8 @@ function planLabs(st) {
     // Emptied: the planner removes it now rather than on its next round.
     if (out && !out.mineralType && st.mem.plan) st.mem.plan.dirty = true;
     const want = {};
-    const war = !!(Memory.war && Memory.war.boost);
+    // War boosts are the hub's business: the labs of the other rooms go on with theirs.
+    const war = !!(Memory.war && Memory.war.boost) && isHub(st.name);
     lm.mode = war ? 'boost' : 'react';
     const A = Game.getObjectById(lm.a);
     const B = Game.getObjectById(lm.b);
@@ -666,7 +741,8 @@ function planLabs(st) {
         }
         lm.job = job;
         const ready = readyLabs(st, labs, lm);
-        const up = bestBoost(st, WORK, null);
+        // A room that gives to the upgrade focus hardly upgrades: its boost goes there (supplyLabs).
+        const up = logistics.isDonor(st) ? null : bestBoost(st, WORK, null);
         const makesBoost = !!(job && BOOSTS[WORK][job.p] && BOOSTS[WORK][job.p].upgradeController);
         // A lab to keep the upgrade boost in: one that is not reacting (with four or more labs one is set aside).
         let spare = null;
@@ -686,9 +762,10 @@ function planLabs(st) {
                 want[lab.id] = { r: lab.id === lm.a ? job.a : job.b, fill: Math.min(job.left, 1500), low: Math.min(job.left, 300) };
             } else if (lab.id === spare) {
                 // The focus room boosts 29 WORK at a time (870 units, 580 energy): a fuller lab.
+                // Elsewhere one upgrader of 20 WORK (600 units, 400 energy) finds a full load.
                 if (up) {
                     want[lab.id] = logistics.isFocus(st.name) ? { r: up, fill: 2400, low: 900, energy: 2000 }
-                        : { r: up, fill: 900, low: 300, energy: 1000 };
+                        : { r: up, fill: 1200, low: 600, energy: 800, eLow: 400 };
                 }
             } else if (held[lab.id]) {
                 // 32 CARRY take 960 units and 640 energy.
@@ -818,7 +895,11 @@ function energySink(st) {
 function labMoves(st, add) {
     const want = util.roomHeap(st.name).labWant;
     if (!want) return;
-    const energy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
+    // Energy for the boosts: the storage while it holds some to spare, else the terminal
+    // (a poor room's storage is empty most of the time, and a boost costs 20 a part).
+    const eFrom = amount(st.storage, RESOURCE_ENERGY) > 1000 ? st.storage
+        : amount(st.terminal, RESOURCE_ENERGY) > 1000 ? st.terminal
+            : amount(st.storage, RESOURCE_ENERGY) >= 300 ? st.storage : null;
     for (let i = 0; i < st.labs.length; i++) {
         const lab = st.labs[i];
         const w = want[lab.id] || {};
@@ -837,7 +918,7 @@ function labMoves(st, add) {
             }
         }
         const e = lab.store[RESOURCE_ENERGY] || 0;
-        if (w.energy && e < (w.eLow || w.energy / 2) && energy > 1000) add(st.storage, lab, RESOURCE_ENERGY, w.energy - e, 1);
+        if (w.energy && e < (w.eLow || w.energy / 2) && eFrom) add(eFrom, lab, RESOURCE_ENERGY, Math.min(w.energy - e, eFrom.store[RESOURCE_ENERGY]), 1);
     }
 }
 
@@ -863,7 +944,7 @@ function build(st, list) {
         const s = p < POWER_SPAWN_POWER_CAPACITY / 4 ? source(st, RESOURCE_POWER) : null;
         if (s) add(s, ps, RESOURCE_POWER, Math.min(POWER_SPAWN_POWER_CAPACITY - p, s.store[RESOURCE_POWER]), 1);
     }
-    if (hub && st.labs.length) labMoves(st, add);
+    if (st.labs.length) labMoves(st, add);
 
     // Factory: batteries in, energy out.
     const fac = st.factory;
@@ -927,7 +1008,10 @@ function build(st, list) {
     const term = st.terminal;
     const stor = st.storageActive ? st.storage : null;
     const free = stor ? stor.store.getFreeCapacity() : 0;
-    const sale = (util.heap.marketOut && util.heap.marketOut[st.name]) || {};
+    // What waits in the terminal: for sale (market.js), and for the labs of other rooms (supplyLabs).
+    const sale = Object.assign({}, util.heap.marketOut && util.heap.marketOut[st.name]);
+    const lent = (util.heap.supplyOut && util.heap.supplyOut[st.name]) || {};
+    for (const r in lent) sale[r] = (sale[r] || 0) + lent[r];
     if (term && stor) {
         if (hub) {
             // Ghodium for the other rooms' nukers waits in the terminal.
@@ -953,18 +1037,23 @@ function build(st, list) {
                 if (r === RESOURCE_ENERGY || !(stor.store[r] > 0) || room <= 0 || sale[r] || !shippable(st, r)) continue;
                 // Too little to ever be sent: leave it where it is.
                 if (stor.store[r] + (term.store[r] || 0) < TERMINAL_MIN_SEND) continue;
-                const n = Math.min(stor.store[r], room, CFG.batch * 2);
+                // What the room's labs work with stays behind.
+                const keep = labKeep(st, r);
+                const n = Math.min(stor.store[r], room, CFG.batch * 2, keep ? stock(st, r) - keep - (term.store[r] || 0) : Infinity);
+                if (n <= 0) continue;
                 add(stor, term, r, n);
                 room -= n;
             }
             for (const r in term.store) {
                 if (r === RESOURCE_ENERGY || !(term.store[r] > 0) || free < ROOM_FOR_LOAD || shippable(st, r)) continue;
+                // A reagent that came in by terminal for the labs: the chemist takes it from there.
+                if (labKeep(st, r) > 0 && stock(st, r) <= labKeep(st, r)) continue;
                 // The nuker's ghodium goes straight from the terminal (its own move above); what is for sale stays.
                 const n = term.store[r] - (r === RESOURCE_GHODIUM ? nukerNeed(st, r) : 0) - (sale[r] || 0);
                 if (n > 0) add(term, stor, r, Math.min(n, free));
             }
         }
-        // For sale (market.js): that much of it waits in the terminal.
+        // For sale or for another room's labs: that much of it waits in the terminal.
         for (const r in sale) {
             const n = sale[r] - (term.store[r] || 0);
             if (n >= TERMINAL_MIN_SEND && amount(stor, r) > 0 && term.store.getFreeCapacity() >= n + 10000) add(stor, term, r, Math.min(n, amount(stor, r)));
@@ -1081,7 +1170,8 @@ function run(st) {
     if (fac && !fac.cooldown && (fac.store[RESOURCE_BATTERY] || 0) >= 50 && fac.store.getFreeCapacity() >= 500) {
         fac.produce(RESOURCE_ENERGY);
     }
-    if (!st.labs.length || !isHub(st.name)) return;
+    // Labs: the hub's, and those of the lab rooms (config.industry.roomLabs).
+    if (!st.labs.length || !(isHub(st.name) || CFG.roomLabs > 0)) return;
     if (Game.time % 10 === 0 || !util.roomHeap(st.name).labWant) planLabs(st);
     react(st);
 }
@@ -1151,8 +1241,10 @@ function ship(states, hub) {
         const types = byWorth(term.store);
         for (let j = 0; j < types.length; j++) {
             const r = types[j];
-            // Ghodium the room's own nuker still lacks is not shipped.
-            const have = term.store[r] - nukerNeed(st, r === RESOURCE_GHODIUM ? r : null);
+            // Ghodium the room's own nuker still lacks is not shipped, nor what its labs work with.
+            const nuke = nukerNeed(st, r === RESOURCE_GHODIUM ? r : null);
+            const keep = labKeep(st, r);
+            const have = Math.min(term.store[r] - nuke, keep ? stock(st, r) - nuke - keep : Infinity);
             if (have < TERMINAL_MIN_SEND) continue;
             let dest = null;
             let room = 0;
@@ -1209,9 +1301,227 @@ function plan(states) {
     const name = pickHub(states);
     let hub = null;
     for (let i = 0; i < states.length; i++) if (states[i].name === name) hub = states[i];
-    ship(states, hub);
+    pickLabRooms(states);
     armNukers(states, hub);
+    supplyLabs(states, hub);
+    ship(states, hub);
     spill(states, hub);
+}
+
+/* ------------------------------------------------------------------ */
+/* Lab rooms: what their labs need comes by terminal                    */
+/* ------------------------------------------------------------------ */
+
+/** The planner looked for a place for labs in this room and found none (it looks again after 50000 ticks). */
+function noLabPlace(st) {
+    const plan = st.mem.plan;
+    return !!plan && !plan.labs && !!plan.labsAt && Game.time - plan.labsAt < 50000;
+}
+
+/**
+ * How fast each room upgrades, measured: the progress of its controller over windows of
+ * config.industry.upgradeWindow ticks (Memory.rooms[name].upg = { t, p, l, rate }). A room
+ * that gives to the upgrade focus keeps the rate it had before: it is told to hold back.
+ */
+function measureUpgrading(states) {
+    for (let i = 0; i < states.length; i++) {
+        const st = states[i];
+        const c = st.room.controller;
+        if (!c || c.level >= 8) continue;
+        const m = st.mem.upg;
+        if (!m || m.l !== c.level || c.progress < m.p || logistics.isDonor(st)) {
+            st.mem.upg = { t: Game.time, p: c.progress, l: c.level };
+            if (m && m.rate !== undefined) st.mem.upg.rate = m.rate;
+        } else if (Game.time - m.t >= CFG.upgradeWindow) {
+            m.rate = Math.round((c.progress - m.p) / (Game.time - m.t) * 10) / 10;
+            m.t = Game.time;
+            m.p = c.progress;
+        }
+    }
+}
+
+/**
+ * Which rooms run labs of their own: the ones that upgrade most (measureUpgrading; a room
+ * that has labs already first), up to config.industry.labRooms, and only labRoomsAtOnce of
+ * them building their labs at a time. Kept in Memory.empire.labRooms: a room stays on the
+ * list until it is taken off from the console or lost.
+ */
+function pickLabRooms(states) {
+    const e = Memory.empire;
+    if (!(CFG.roomLabs > 0)) return;
+    measureUpgrading(states);
+    const list = Array.isArray(e.labRooms) ? e.labRooms : (e.labRooms = []);
+    for (let i = list.length - 1; i >= 0; i--) if (!util.isOwned(list[i])) list.splice(i, 1);
+    // A few at a time: building labs takes a room's income for a day or more.
+    let building = 0;
+    for (let i = 0; i < states.length; i++) {
+        const st = states[i];
+        const at = list.indexOf(st.name);
+        if (at < 0 || !labRoom(st)) continue;
+        // The planner found no place for labs there (planner.planLabs): another room gets the turn.
+        if (!st.labs.length && noLabPlace(st)) {
+            list.splice(at, 1);
+            util.log('Labs: ' + st.name + ' has no place for labs near its storage and is no longer a lab room');
+            continue;
+        }
+        const plan = st.mem.plan;
+        const tiles = plan && plan.labs ? plan.labs.length : Infinity;
+        if (st.labs.length < Math.min(labsWanted(st), tiles)) building++;
+    }
+    if (list.length >= CFG.labRooms || !hubName() || building >= CFG.labRoomsAtOnce) return;
+    let best = null;
+    let bestScore = -Infinity;
+    for (let i = 0; i < states.length; i++) {
+        const st = states[i];
+        if (list.indexOf(st.name) >= 0 || isHub(st.name) || !st.terminal || !st.storageActive || st.bootstrap || st.danger || st.downgrade) continue;
+        // A level that allows fewer labs than a lab room is to have: its turn comes later.
+        if ((CONTROLLER_STRUCTURES[STRUCTURE_LAB][st.rcl] || 0) < CFG.roomLabs || noLabPlace(st)) continue;
+        // With the upgrade focus on, the energy of the other rooms goes to that room, not into labs.
+        if (logistics.isDonor(st)) continue;
+        // Not measured yet (the first window after the script starts, or a room new at its level).
+        const rate = st.mem.upg ? st.mem.upg.rate : undefined;
+        if (rate === undefined) continue;
+        const score = st.labs.length * 1000 + rate + amount(st.storage, RESOURCE_ENERGY) / 100000;
+        if (score > bestScore) {
+            bestScore = score;
+            best = st;
+        }
+    }
+    if (!best) return;
+    list.push(best.name);
+    util.log('Labs: ' + best.name + ' (upgrading ' + best.mem.upg.rate + ' a tick) builds ' + CFG.roomLabs + ' labs, makes ' +
+        roomGoals().map(g => g.res).join(', ') + ' and boosts its upgraders (Memory.empire.labRooms: ' + list.join(', ') + ')');
+}
+
+/**
+ * What a lab room should hold for its labs right now (resource -> true). With three labs or
+ * more, for each goal it is short of: the two reagents, a compound standing in for its own
+ * reagents while the room has some or somebody can send it (`give`), otherwise what that is
+ * made from, down to the base minerals. And the strongest upgrade boost anybody can send:
+ * a room with fewer labs makes none itself.
+ */
+function labNeeds(st, give) {
+    const out = {};
+    const walk = (r, depth) => {
+        const rc = RECIPE[r];
+        if (!rc || depth > 4) return;
+        for (let i = 0; i < 2; i++) {
+            const c = rc[i];
+            if (!RECIPE[c] || avail(st, c) >= CFG.labMin || give(c)) out[c] = true;
+            else walk(c, depth + 1);
+        }
+    };
+    if (st.labs.length >= 3) {
+        const goals = roomGoals();
+        for (let i = 0; i < goals.length; i++) {
+            const g = goals[i];
+            if (g && RECIPE[g.res] && avail(st, g.res) < g.keep) walk(g.res, 0);
+        }
+    }
+    // (Not for a room that gives to the upgrade focus: it keeps no boost loaded.)
+    for (let i = 0; i < UPGRADE_BOOSTS.length && !logistics.isDonor(st); i++) {
+        if (!give(UPGRADE_BOOSTS[i])) continue;
+        out[UPGRADE_BOOSTS[i]] = true;
+        break;
+    }
+    // The room of the upgrade focus boosts its haulers and workers as well (roleLabs).
+    if (logistics.isFocus(st.name) && config.focus.roleBoosts && st.labs.length >= 5) {
+        for (let k = 0; k < ROLE_BOOSTS.length; k++) {
+            for (let i = 0; i < ROLE_BOOSTS[k].length; i++) {
+                if (!give(ROLE_BOOSTS[k][i])) continue;
+                out[ROLE_BOOSTS[k][i]] = true;
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+/**
+ * Every 20 ticks: a lab room that holds less than supplyLow of something its labs need gets
+ * it topped up to `supply` by terminal, from the hub (what that holds beyond supplyFloor) or
+ * from any other room with at least `supply` to spare. What could not be sent yet because no
+ * giver has it in its terminal is carried there for a later pass (util.heap.supplyOut, see
+ * build). One shipment per terminal and pass; the rooms take turns at going first. While the
+ * upgrade focus is on, what the other lab rooms make goes to the room of the focus.
+ */
+function supplyLabs(states, hub) {
+    const stage = {};
+    util.heap.supplyOut = stage;
+    if (!(CFG.roomLabs > 0)) return;
+    const rooms = states.filter(st => st.labs.length > 0 && labRoom(st));
+    if (!rooms.length) return;
+    // Who can give what. For the room of the upgrade focus (`focus`) the lab rooms that give
+    // to it keep none of what they make: that room burns it, they hardly upgrade.
+    const made = {};
+    const goals = roomGoals();
+    for (let i = 0; i < goals.length; i++) if (goals[i] && goals[i].res) made[goals[i].res] = true;
+    const all = (d, r, focus) => focus && made[r] && d !== hub && logistics.isDonor(d);
+    const spare = (d, r, focus) => (d === hub ? stock(d, r) - reserved(d, r) - CFG.supplyFloor
+        : stock(d, r) - nukerNeed(d, r) - (all(d, r, focus) ? 0 : labKeep(d, r)));
+    const least = (d, r, focus) => (d === hub || all(d, r, focus) ? TERMINAL_MIN_SEND : CFG.supply);
+    const givers = {};
+    const giversOf = (r, focus) => {
+        const key = r + (focus ? '|f' : '');
+        return givers[key] || (givers[key] = states.filter(d => d.terminal && d.storageActive && spare(d, r, focus) >= least(d, r, focus)));
+    };
+    const log = util.heap.shipLog || (util.heap.shipLog = {});
+    const first = (util.heap.supplyTurn = ((util.heap.supplyTurn || 0) + 1) % rooms.length);
+    // What is still asked for after this pass.
+    const open = [];
+    for (let k = 0; k < rooms.length; k++) {
+        const st = rooms[(first + k) % rooms.length];
+        if (st.terminal.store.getFreeCapacity() < 20000) continue;
+        const focus = logistics.isFocus(st.name);
+        const needs = labNeeds(st, r => giversOf(r, focus).some(d => d !== st));
+        for (const r in needs) {
+            const have = avail(st, r);
+            // The room of the focus takes a boost by the thousand (29 WORK 870, 32 CARRY 960): more at a time.
+            const much = focus && (UPGRADE_BOOSTS.indexOf(r) >= 0 || ROLE_BOOST[r]);
+            if (have >= (much ? CFG.batch / 2 : CFG.supplyLow)) continue;
+            let need = Math.min((much ? CFG.batch : CFG.supply) - have, CFG.batch);
+            // A giver that can send now: the one with the most of it in its terminal.
+            let now = null;
+            const list = giversOf(r, focus);
+            for (let i = 0; i < list.length; i++) {
+                const d = list[i];
+                if (d === st || d.terminal.cooldown || logistics.terminalUsed(d.terminal)) continue;
+                const held = d.terminal.store[r] || 0;
+                if (held >= TERMINAL_MIN_SEND && (!now || held > (now.terminal.store[r] || 0))) now = d;
+            }
+            if (now) {
+                let n = Math.min(need, now.terminal.store[r], spare(now, r, focus));
+                const energy = now.terminal.store[RESOURCE_ENERGY] || 0;
+                const cost = Game.market.calcTransactionCost(n, now.name, st.name);
+                if (cost > energy) n = Math.floor(n * energy / cost);
+                if (n >= TERMINAL_MIN_SEND && now.terminal.send(r, n, st.name) === OK) {
+                    logistics.useTerminal(now.terminal);
+                    const key = now.name + '>' + st.name + ' ' + r;
+                    log[key] = (log[key] || 0) + n;
+                    need -= n;
+                }
+            }
+            if (need >= TERMINAL_MIN_SEND) open.push({ st, r, need, focus });
+        }
+    }
+    // The rest waits in the terminal of the giver with the most to spare, for the next passes.
+    for (let j = 0; j < open.length; j++) {
+        const q = open[j];
+        const list = giversOf(q.r, q.focus);
+        let best = null;
+        let bestN = 0;
+        for (let i = 0; i < list.length; i++) {
+            const d = list[i];
+            const n = d === q.st ? 0 : spare(d, q.r, q.focus) - ((stage[d.name] && stage[d.name][q.r]) || 0);
+            if (n > bestN) {
+                bestN = n;
+                best = d;
+            }
+        }
+        if (!best) continue;
+        const o = stage[best.name] || (stage[best.name] = {});
+        o[q.r] = Math.min((o[q.r] || 0) + Math.min(q.need, bestN), CFG.batch * 2);
+    }
 }
 
 /**
@@ -1306,5 +1616,5 @@ function wantsFactory() {
 module.exports = {
     run, plan, moves, destination, energySink, chemistWanted, terminalFee, wantsMineral, wantsFactory,
     hubName, isHub, hubState, boostLab, nukerNeed, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
-    armory, leaving, powerProcessing, nukerPending,
+    armory, leaving, powerProcessing, nukerPending, labRoom, labsWanted,
 };

@@ -201,7 +201,28 @@ module.exports = {
         batch: 5000,            // largest single shipment
         feeEnergy: 3000,        // energy kept in a terminal that has something to ship
         chemistAt: 3000,        // units waiting to be carried inside a room before it gets a chemist
-        // Labs (hub only).
+        // Lab rooms: the rooms that upgrade most build labs of their own (one site at a time),
+        // make the upgrade boost with them and keep their upgraders boosted (GH +50%, GH2O +80%,
+        // XGH2O +100% progress for the same energy). Each makes about 0.25 GH2O a tick from base
+        // minerals (0.45 from GH), which keeps 12 WORK parts boosted; six of them use up the
+        // ghodium our minerals give (zynthium is what there is least of, 1.4 a tick). More only
+        // pay when zynthium or the boost is bought (Memory.empire.market.buy).
+        // Memory.empire.labRooms holds the rooms (picked automatically, editable).
+        labRooms: 6,            // how many rooms are picked (0: only those put on the list by hand)
+        labRoomsAtOnce: 3,      // ... and how many of them build their labs at the same time
+        upgradeWindow: 3000,    // ticks over which the upgrading of a room is measured before it can be picked
+        roomLabs: 6,            // labs in each (0: no labs away from the hub)
+        roomLabsWork: 4,        // WORK parts of upgrading such a room keeps while one of its labs is being built
+        // What those labs make until the room holds `keep` of it. Console override:
+        // Memory.empire.roomGoals = [{ res: 'XGH2O', keep: 1500 }]
+        roomGoals: [{ res: 'GH2O', keep: 1500 }],
+        // What the labs need comes by terminal: a room holding less than supplyLow of a reagent
+        // is topped up to `supply`, from the hub (what that holds beyond supplyFloor) or from
+        // any other room with `supply` to spare. A lab room keeps twice `supply` of each.
+        supply: 1500,
+        supplyLow: 500,
+        supplyFloor: 10000,
+        // Labs (the hub's and the lab rooms').
         labBatch: 1000,         // units of product per reaction run
         labMin: 200,            // a reaction needs this much of each reagent in the room
         // What the labs make, in this order, until the room holds `keep` of it. Reagents that

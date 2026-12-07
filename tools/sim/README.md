@@ -85,6 +85,8 @@ node tools/sim/run.js default W46N28,W45N28 4000 --quiet                       #
 node tools/sim/run.js default W46N28,W45N28 3200 --invade=W45N28:1800          # invader in the remote room: retreat, guard, back to work
 node tools/sim/run.js default W46N28,W45N28 3500 --core=W45N28                 # remote room held by an invader core
 node tools/sim/run.js default W46N29 14000 --hub=W46N29 --give=W46N29:energy=300000,G=3000,H=3000   # hub: labs get built, make GH, upgraders take it
+node tools/sim/run.js default W46N29,W46N28,W46N31,W47N27 14000 --hub=W46N29 --give=W46N28:energy=600000 --cfg=industry.labRooms=1   # lab room: W46N28 builds six labs, gets GH, O and H from the hub, makes GH2O, boosts its upgraders
+node tools/sim/run.js default W46N29,W46N28,W46N31,W47N27 16000 --hub=W46N29 --give=W46N28:energy=700000 --cfg=industry.labRooms=1 --cfg=industry.supplyFloor=55000   # ... from base minerals (the hub's GH stays where it is)
 node tools/sim/run.js default W46N29 6500 --hub=W46N29 --give=W46N29:energy=500000,XUH2O=3000,LHO2=3000 --war=W46N28:99999 --boost   # war boosts
 node tools/sim/run.js default W46N29,W46N30,W46N31,W46N32,W46N33 3000 --hub=W46N29 --armory=W46N29:25,10 --boost --war=W46N33:200 --hostile=W46N33 --mem=2:war.gather=true '--mem=2:war.rally="W46N30"' --give=W46N29:energy=300000 --status=500   # gather on the highway, boost at the hub, back, march (W46N29's only exit is north into W46N30)
 node tools/sim/run.js default W46N29 20000 --hub=W46N29 --armory=W46N29:25,10 --map   # armory: the labs move to 25,10 one at a time and make war boosts
@@ -121,8 +123,23 @@ without an owner are listed as `transit` with their reservation, source and
 container contents and the energy mined there (`mined=`).
 
 A run with a single room that has a terminal makes that room the hub, so it
-starts on its labs (three sites of 50000) and upgrades less meanwhile; load
+starts on its labs (sites of 50000 each) and upgrades less meanwhile; load
 the real hub as well when that matters.
+
+Lab rooms (labs away from the hub) need the hub loaded, since their reagents
+come from it by terminal. Read the `Labs: ROOM builds ...` and `ROOM: labs
+make ...` console lines and, in the summary, `built.lab`, `reactions` (units
+made per compound), `boosted` (body parts per compound) and `sent`. A poor
+room takes about 20,000 ticks per lab; `--give=ROOM:energy=600000` shows
+the labs at work within 7,000. `--cfg=industry.roomLabs=0` is the run
+without them to compare with.
+
+`terminal.send` moves only what fits into the other terminal, as in the
+game (the call still returns `OK`; nothing goes and no cooldown starts when
+that terminal is full): `sendsCut` and `sendsFull` in the summary count
+those. Before 2026-12-07 the simulator let a terminal fill beyond 300,000,
+and the hub's ended up 230,000 over, which stopped everything that waits for
+room in it.
 
 `--give=ROOM:energy=300000,G=5000` puts resources into our storage in that
 room (the terminal when there is no storage), `--rcl=ROOM:7` sets a

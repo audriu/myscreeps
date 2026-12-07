@@ -48,11 +48,12 @@ function balanceTerminals(states) {
         const terminalEnergy = (st.terminal.store[RESOURCE_ENERGY] || 0);
         // The focus room keeps what it has: it gives nothing away.
         if (isFocus(st.name)) {
-            if (storageEnergy < cfg.receiverStorage) receivers.push(st);
+            if (storageEnergy < cfg.receiverStorage && st.terminal.store.getFreeCapacity() >= cfg.amount * 2) receivers.push(st);
             continue;
         }
         if (storageEnergy > cfg.donorStorage && terminalEnergy >= cfg.amount + 2000 && !st.terminal.cooldown && !terminalUsed(st.terminal)) donors.push(st);
-        else if (storageEnergy < cfg.receiverStorage) receivers.push(st);
+        // (A terminal with no room takes nothing: the shipment would be cut down to what fits.)
+        else if (storageEnergy < cfg.receiverStorage && st.terminal.store.getFreeCapacity() >= cfg.amount * 2) receivers.push(st);
     }
     if (!donors.length || !receivers.length) return;
     const used = {};

@@ -315,12 +315,20 @@ class Structure extends RoomObject {
         if (!this.isActive()) return C.ERR_RCL_NOT_ENOUGH;
         if (this.cooldown > 0) return C.ERR_TIRED;
         if (!C.RESOURCES_ALL.includes(res) || !(amount >= C.TERMINAL_MIN_SEND)) return C.ERR_INVALID_ARGS;
-        const fee = Math.ceil(Game.market.calcTransactionCost(amount, this.pos.roomName, dest) * (effectOf(this, C.PWR_OPERATE_TERMINAL) || 1));
+        const feeOf = n => Math.ceil(Game.market.calcTransactionCost(n, this.pos.roomName, dest) * (effectOf(this, C.PWR_OPERATE_TERMINAL) || 1));
+        let fee = feeOf(amount);
         const needEnergy = fee + (res === 'energy' ? amount : 0);
         if ((this.store[res] || 0) < amount || (this.store.energy || 0) < needEnergy) return C.ERR_NOT_ENOUGH_RESOURCES;
+        const room = W.rooms[dest]; const t = room && room.structures.find(s => s.structureType === 'terminal' && s.owner && room.controller && room.controller.owner && s.owner.username === room.controller.owner.username);
+        // Like the game: the call is accepted, but only what fits into the other terminal
+        // goes, for the fee of that much (nothing at all, and no cooldown, when that one is full).
+        if (t) {
+            const fits = Math.min(amount, Math.max(0, t.store.getFreeCapacity()));
+            if (!(fits > 0)) { W.stats.sendsFull = (W.stats.sendsFull || 0) + 1; return C.OK; }
+            if (fits < amount) { amount = fits; fee = feeOf(amount); W.stats.sendsCut = (W.stats.sendsCut || 0) + 1; }
+        }
         this.store[res] -= amount; this.store.energy = (this.store.energy || 0) - fee;
         if (!this.store[res]) delete this.store[res];
-        const room = W.rooms[dest]; const t = room && room.structures.find(s => s.structureType === 'terminal' && s.owner && room.controller && room.controller.owner && s.owner.username === room.controller.owner.username);
         if (t) t.store[res] = (t.store[res] || 0) + amount;
         W.stats.sent = W.stats.sent || {}; W.stats.sent[res] = (W.stats.sent[res] || 0) + amount; W.stats.sendFees = (W.stats.sendFees || 0) + fee;
         this.cooldown = C.TERMINAL_COOLDOWN; return C.OK;

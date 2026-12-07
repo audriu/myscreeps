@@ -72,6 +72,15 @@ function upgraderWorkWanted(st) {
         for (let i = 0; i < st.sites.length; i++) owed += st.sites[i].progressTotal - st.sites[i].progress;
         if (owed > 20000) return util.clamp(6 + Math.floor(storageEnergy / 20000), 2, 24);
     }
+    // A lab room building one of its labs (config.industry.roomLabs): the same, down to
+    // roomLabsWork, so the lab stands within a day and the boost pays the pause back.
+    if (industry.labRoom(st) && !st.downgrade) {
+        let owed = 0;
+        for (let i = 0; i < st.sites.length; i++) {
+            if (st.sites[i].structureType === STRUCTURE_LAB) owed += st.sites[i].progressTotal - st.sites[i].progress;
+        }
+        if (owed > 5000) return util.clamp(config.industry.roomLabsWork + Math.floor(storageEnergy / 20000), 2, 24);
+    }
     let w = st.sources.length * 10 - 4 - (st.sites.length ? 4 : 0);
     if (storageEnergy > 50000) w += 5;
     if (storageEnergy > 150000) w += 5;

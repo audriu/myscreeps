@@ -109,7 +109,8 @@ modules from the branch first; `main.js` only requires the modules listed below.
   weakest again, so the whole line rises evenly. The room spawns one extra worker
   for it. It stops when the reserve drops below half the threshold.
 - **Empire**: couriers carry energy from rich storages into weak neighbours;
-  terminals balance energy between RCL6+ rooms; one room can be pushed to
+  terminals balance energy between RCL6+ rooms (a room whose terminal has
+  no space for two shipments gets none: a terminal takes only what fits); one room can be pushed to
   RCL 8 with everybody's spare energy (`Memory.empire.focus`, see
   [Upgrade focus](#upgrade-focus)); owned rooms without a spawn get
   helper workers (three from an RCL4+ room within 3 rooms, otherwise one from
@@ -133,7 +134,9 @@ modules from the branch first; `main.js` only requires the modules listed below.
   upgrade boost by default) and boost upgraders and, on request, soldiers;
   an armory (`Memory.rooms[hub].armory`) puts all its labs at a spot of your
   choosing and has them make war boosts; at RCL7 its factory turns batteries
-  into energy. Stores another player
+  into energy. The rooms that upgrade most are **lab rooms**: six labs of
+  their own, GH2O made from what the terminals bring, every upgrader boosted
+  (+80% progress for the same energy). Stores another player
   left in a room of ours are emptied through that network and removed once
   empty. See [Minerals, labs and the factory](#minerals-labs-and-the-factory).
 - **Nukers** (`industry.js`): every RCL8 room builds a nuker and keeps it
@@ -719,7 +722,8 @@ when the remote is two rooms out. The 100-tick summary shows `remotes=N`.
 ## Minerals, labs and the factory
 
 `industry.js` decides, creeps carry. Nothing needs typing except the war
-boost switch; `Memory.empire.hub` names the hub.
+boost switch; `Memory.empire.hub` names the hub, `Memory.empire.labRooms`
+the rooms that run labs of their own.
 
 ### The hub
 
@@ -727,7 +731,8 @@ The hub is an owned room with a terminal and a storage of ours: the highest
 RCL, then the most central one that lies close to where the stock is. It is
 picked once (`Hub: W46N29 collects minerals and compounds ...`) and kept in
 `Memory.empire.hub`; set that from the console to move it. Only the hub
-gets labs and a factory. The 100-tick summary shows `hub=ROOM`.
+gets a factory; labs stand in the hub and in the [lab rooms](#lab-rooms).
+The 100-tick summary shows `hub=ROOM`.
 
 ### Minerals
 
@@ -832,10 +837,12 @@ reserved now. Anyone may empty them unless a rampart (not public) covers them.
 
 ### Labs
 
-Built in the hub only, in one cluster near the storage (`plan.labs`: two
-reagent labs and up to six more within range 2 of both; 3 at RCL6, 6 at
-RCL7, 8 at RCL8), or all ten at its [armory](#armory) when one is set. One
-lab is already enough for boosting.
+Built in the hub and in the [lab rooms](#lab-rooms), in one cluster near the
+storage (`plan.labs`: two reagent labs and up to six more within range 2 of
+both; in the hub 3 at RCL6, 6 at RCL7, 8 at RCL8, or all ten at its
+[armory](#armory) when one is set). One lab is already enough for boosting.
+Labs are built after roads and ramparts: a rampart of the wall costs 1
+energy and is not kept waiting for 50,000.
 
 - **Reactions**: `goals` lists what to make and how much to keep
   (`[{ res: 'GH', keep: 3000 }]`: the upgrade boost, +50% per WORK part).
@@ -844,7 +851,10 @@ lab is already enough for boosting.
   `labMin` (200) of both inputs. Console: `Memory.empire.labGoals =
   [{ res: 'XGH2O', keep: 3000 }, { res: 'XLHO2', keep: 2000 }]`.
 - **Upgraders** fresh from the spawn take the upgrade boost from a lab that
-  holds one (the product lab itself, or a spare lab kept loaded from stock).
+  holds one (the product lab itself, or a spare lab kept loaded from stock:
+  1200 units, refilled below 600; the energy for it comes from the terminal
+  when the storage is empty). A room that gives to the
+  [upgrade focus](#upgrade-focus) keeps no upgrade boost loaded.
 - **The focus room's other creeps** take a boost as well, see
   [Upgrade focus](#upgrade-focus): one lab holds the carry boost for haulers
   and the chemist, one the build and repair boost for workers.
@@ -852,7 +862,8 @@ lab is already enough for boosting.
   (ATTACK, HEAL, TOUGH, RANGED_ATTACK) loaded with the strongest tier in
   stock, so soldiers can be boosted the moment `Memory.war.boost` comes on.
   Five labs stay on the reactions; with fewer than six none is kept loaded.
-- **Soldiers**: `Memory.war.boost = true` stops the reactions and loads one
+- **Soldiers**: `Memory.war.boost = true` stops the hub's reactions (the
+  lab rooms go on with theirs) and loads one
   boost per lab in the order of `warBoosts` (ATTACK, HEAL, TOUGH,
   RANGED_ATTACK, MOVE), each time the strongest tier in stock, the labs
   easiest to reach first; labs left over hold a second load of
@@ -869,6 +880,97 @@ lab is already enough for boosting.
   (priority above soldiers), replaced 100 ticks before they die. Two
   chemists can carry the same resource from the same store at once when
   it goes to different places.
+
+### Lab rooms
+
+A boosted WORK part upgrades more for the same energy: GH +50%, GH2O +80%,
+XGH2O +100%, for 30 units of the compound and 20 energy per part, once in
+the creep's life. Every room of ours burns all the energy it gets, so the
+boost is the one thing that makes a room upgrade faster without more
+energy. The hub's labs are too few to make it for everybody, and with an
+[armory](#armory) they make war boosts instead, so the rooms that upgrade
+most make it themselves. Nothing has to be typed.
+
+1. **Which rooms**: `labRooms` (6) of them, level 7 with a storage and a
+   terminal, the ones that upgrade most. That is measured: the progress of
+   every controller over `upgradeWindow` (3000) ticks, kept in
+   `Memory.rooms.ROOM.upg.rate`, so the first rooms are picked 3000 ticks
+   after the script starts counting (`Labs: W46N28 (upgrading 24.6 a tick)
+   builds 6 labs, makes GH2O and boosts its upgraders`).
+   Only `labRoomsAtOnce` (3) build their labs at the same time; the next
+   one is picked when one of those has all of its labs. The list is
+   `Memory.empire.labRooms` and can be edited: a room put there by hand
+   becomes a lab room (level 6 gets three labs), a room taken off gets
+   nothing more (its labs stay and use up what the room holds). A room in
+   which the planner finds no place
+   for labs near the storage is taken off again. The room of the
+   [upgrade focus](#upgrade-focus) is a lab room in any case, and while a
+   focus is on no other room is picked: their energy goes to that room.
+2. **Building**: `roomLabs` (6) labs, one site at a time, 50,000 energy
+   each. While one is being built the room upgrades with `roomLabsWork` (4)
+   WORK parts plus one per 20,000 in the storage, so the six labs stand
+   within a day instead of a week (about 4,500 ticks a lab in the rooms the
+   simulator picked). The first lab already boosts with what the hub sends.
+3. **Making the boost**: with three labs or more the room makes
+   `roomGoals` (`[{ res: 'GH2O', keep: 1500 }]`), the same way the hub
+   works: two reagent labs, the others react, a spare lab keeps the boost
+   loaded for the upgraders. From GH that is about 0.45 a tick with six
+   labs, from base minerals about 0.25 (GH2O = GH + OH, GH = G + H,
+   G = ZK + UL: one each of Z, K, U, L and O and two H).
+4. **Supply** (every 20 ticks): a lab room that holds less than
+   `supplyLow` (500) of something its labs need gets it topped up to
+   `supply` (1500) by terminal. A compound stands in for its reagents while
+   somebody can send it, so the hub's GH goes first and the base minerals
+   follow when that is used up. The hub gives what it holds beyond
+   `supplyFloor` (10,000), any other room what it has `supply` to spare of
+   (a mining room its mineral, a room the hub's overflow went to). A giver
+   that does not have it in its terminal has it carried there first
+   (`Shipped: W46N29>W46N28 GH 1500`). A lab room keeps twice `supply` of
+   each of those resources: its terminal does not send them to the hub.
+5. **Chemist**: a lab room gets one while its labs need loading or
+   emptying, like the hub.
+6. **With the upgrade focus on**, the lab rooms that give to the focus
+   keep none of the boost they make: it goes to the room of the focus,
+   which burns it. That room takes its boosts 5000 at a time (the upgrade
+   boost, and the carry and build boosts of its haulers and workers once it
+   has five labs) and keeps all of them.
+
+What it is worth: an upgrader with 19 WORK takes 570 GH2O and then makes
+34 progress a tick out of 19 energy for its whole life. What limits it is
+ghodium: every unit of the boost takes one Z, K, U and L, and on 2026-12-07
+our rooms mined about 1.4 Z a tick (one room; 2.8 K, 3.5 L, 5.6 U). That
+keeps about 70 WORK parts boosted for good: +56 progress a tick, a fifth
+more than the whole empire made that day. The 43,000 GH the hub can spare
+come first and boost every upgrader of the six rooms for about a day.
+More Z means more boost, up to +80% for a room. The [market](#market) buys
+it when told to: `Memory.empire.market.buy = { Z: { price: 30, stock:
+60000 } }` keeps the empire at 60,000 Z by buying what the labs use beyond
+what is mined (the price is the most you want to pay). The same goes for
+any other reagent, and for finished `GH2O` or `XGH2O`, which the lab rooms
+then take from the hub without waiting for their own labs.
+
+The cost: 300,000 energy a room, which is what such a room upgrades in
+half a day, and it comes first. In the simulator (the whole empire from the
+snapshot of 2026-12-07, 30,000 ticks, about a day of play) six rooms were
+picked at tick 3000, three had their six labs at the end and 21 labs stood
+in all. The boosts had added 630,000 progress by then and the labs had
+taken 1.1M energy, so the empire upgraded 4.6% less over that day than
+without lab rooms (8.52M against 8.93M). From then on the three finished
+rooms make about 55 progress a tick more than before, which pays for the
+other three within the second day; after that it is all gain. `roomLabs: 0`
+in `config.js` turns the whole thing off (labs already built stay and are
+no longer used); `labRooms: 0` only stops the picking.
+
+```js
+Memory.empire.labRooms                               // ['W46N28', 'W47N24', ...]: the lab rooms
+Object.keys(Memory.rooms).filter(n => Memory.rooms[n].upg).map(n => n + ' ' + Memory.rooms[n].upg.rate)   // measured upgrading, progress a tick (undefined: first window not over)
+Memory.empire.labRooms.push('W48N27')                // one more, by hand (it starts building labs)
+Memory.empire.labRooms = Memory.empire.labRooms.filter(r => r !== 'W48N27')   // no longer a lab room
+Memory.empire.roomGoals = [{ res: 'XGH2O', keep: 1500 }]   // what their labs make (needs X; replaces config.industry.roomGoals)
+delete Memory.empire.roomGoals
+Memory.rooms.W46N28.labs                             // { a, b, job: { p, a, b, left }, mode }: what its labs are doing
+_.filter(Game.creeps, c => c.memory.role === 'upgrader').map(c => c.name + ' ' + c.body.filter(p => p.boost).length + '/' + c.getActiveBodyparts(WORK))   // boosted WORK parts per upgrader
+```
 
 ### Armory
 
@@ -938,8 +1040,10 @@ stays in the factory, which stops when it is full.
 ```js
 Memory.empire.hub                                   // the hub room; assign another owned room to move it
 Memory.rooms.W46N29.labs                            // { a, b, job: { p, a, b, left }, mode }
-Memory.empire.labGoals = [{ res: 'GH2O', keep: 3000 }]   // what the labs make (replaces config.industry.goals)
+Memory.empire.labGoals = [{ res: 'GH2O', keep: 3000 }]   // what the hub's labs make (replaces config.industry.goals)
 delete Memory.empire.labGoals
+Memory.empire.labRooms                              // the rooms with labs of their own (see Lab rooms)
+Memory.empire.roomGoals = [{ res: 'GH2O', keep: 1500 }]  // what their labs make (replaces config.industry.roomGoals)
 Memory.war.boost = true                             // labs hold war boosts, soldiers come by before they march
 Memory.war = { boost: true, muster: true, gather: true, rally: 'W46N30', target: 'W1N1' }   // gather, boost, back, march
 Memory.rooms.W46N29.armory = { x: 25, y: 10 }       // all labs of the hub at that spot, making war boosts (see Armory)
@@ -960,7 +1064,12 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `terminalMax`, `batch`, `feeEnergy` | 100000, 5000, 3000 | non-energy in a terminal away from the hub; largest shipment; energy kept for fees |
 | `chemistAt` | 3000 | units waiting inside a room before it gets a chemist |
 | `labBatch`, `labMin` | 1000, 200 | product per reaction run; reagent stock a reaction needs |
-| `goals` | `[{ res: 'GH', keep: 3000 }]` | what the labs make |
+| `goals` | `[{ res: 'GH', keep: 3000 }]` | what the hub's labs make |
+| `labRooms`, `labRoomsAtOnce` | 6, 3 | [lab rooms](#lab-rooms) picked automatically (0: only those on `Memory.empire.labRooms`); how many build their labs at the same time |
+| `upgradeWindow` | 3000 | ticks over which the upgrading of a room is measured before it can be picked |
+| `roomLabs`, `roomLabsWork` | 6, 4 | labs in a lab room (0: no labs away from the hub); WORK parts of upgrading it keeps while one is being built |
+| `roomGoals` | `[{ res: 'GH2O', keep: 1500 }]` | what the lab rooms' labs make |
+| `supply`, `supplyLow`, `supplyFloor` | 1500, 500, 10000 | a reagent is topped up to the first when a lab room holds less than the second; what the hub keeps of everything it gives |
 | `armoryGoals` | XGHO2, XLHO2, XUH2O, XKHO2, XZHO2: 5000 each, then 20000 each | what the labs make while the hub has an [armory](#armory) |
 | `warBoosts`, `boostRange` | ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE; 4 | boost per lab in war; how far soldiers come from |
 | `warBoostsTwice` | MOVE, ATTACK, TOUGH, HEAL, RANGED_ATTACK | in war, the boosts that labs left over hold a second load of |
@@ -1349,8 +1458,10 @@ It ends by itself when the room reaches RCL 8 (a log line and an email, and
 - **The focus room** keeps one WORK part upgrading for every `workStock`
   (1000) energy in its storage and terminal above `reserve` (20000), between
   `minWork` and `maxWork` (174): up to `upgraders` (6) upgraders of
-  `upgraderWork` (29) WORK, 50 parts each, boosted in the hub (the lab that
-  holds the upgrade boost is kept at 900 to 2400 units there). An upgrader
+  `upgraderWork` (29) WORK, 50 parts each, boosted in the room's own labs
+  (the lab that holds the upgrade boost is kept at 900 to 2400 units). Away
+  from the hub the focus room is a [lab room](#lab-rooms): it builds six
+  labs, and the hub and the other lab rooms send it the boost. An upgrader
   or hauler with fewer than `replaceAt` (250) ticks left is replaced
   already.
 - **Feeding the controller**: haulers fill the link beside the storage
@@ -1374,6 +1485,9 @@ It ends by itself when the room reaches RCL 8 (a log line and an email, and
   no more than a 6-WORK miner takes. Each takes the strongest tier in stock
   and none is made for it (the labs make only `industry.goals`): five
   haulers use about 4800 KH per generation, so 60000 last 15000 ticks.
+  Away from the hub the focus room gets them by terminal like the upgrade
+  boost: the strongest tier the hub can spare, topped up to 5000 whenever
+  the room holds less than 2500, and it sends none of its boosts back.
 - The focus room sends out no couriers and gives no terminal energy away.
 
 Every 500 ticks: `Focus W46N29: RCL7 19.9%, 6 upgraders, 207k energy to

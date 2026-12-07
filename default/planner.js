@@ -958,11 +958,18 @@ function placeAll(room, st, ctx) {
     }
     if (used()) return;
 
-    // Hub: labs in one cluster, a factory once there are batteries to open.
-    if (industry.isHub(room.name) && st.storage) {
-        const labNeed = allowed(STRUCTURE_LAB, rcl) - have(ctx, STRUCTURE_LAB);
-        if (labNeed > 0) spend(placeLabs(ctx, Math.min(labNeed, budget)));
+    // Labs in one cluster: the hub as many as its level allows, a lab room
+    // config.industry.roomLabs, one site at a time (the first one boosts upgraders already).
+    const labsWanted = st.storage ? industry.labsWanted(st) : 0;
+    if (labsWanted > 0) {
+        const hub = industry.isHub(room.name);
+        const labNeed = labsWanted - have(ctx, STRUCTURE_LAB);
+        const building = !hub && st.sites.some(s => s.structureType === STRUCTURE_LAB);
+        if (labNeed > 0 && !building) spend(placeLabs(ctx, Math.min(labNeed, budget, hub ? labNeed : 1)));
         if (used()) return;
+    }
+    // Hub: a factory once there are batteries to open.
+    if (industry.isHub(room.name) && st.storage) {
         if (allowed(STRUCTURE_FACTORY, rcl) > have(ctx, STRUCTURE_FACTORY) && industry.wantsFactory()) {
             if (placeNear(ctx, STRUCTURE_FACTORY, st.storage.pos, 1, 5)) spend(1);
         }

@@ -78,7 +78,9 @@ room and the settings are in
 One room is the hub (`Memory.empire.hub`): terminals send minerals and
 compounds there, its labs make the upgrade boost and, with
 `Memory.war.boost = true`, hold war boosts for soldiers; at RCL7 its factory
-opens batteries. Porters empty what other players left behind: in our rooms,
+opens batteries. The six rooms that upgrade most are lab rooms
+(`Memory.empire.labRooms`): six labs each, reagents by terminal, GH2O for
+their own upgraders (+80% progress for the same energy). Porters empty what other players left behind: in our rooms,
 and in rooms nobody holds within 5 rooms (salvage). Details in
 [default/README.md#minerals-labs-and-the-factory](default/README.md#minerals-labs-and-the-factory).
 

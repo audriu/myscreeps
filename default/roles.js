@@ -37,6 +37,9 @@ const SITE_PRIORITY = {
     [STRUCTURE_ROAD]: 3,
     [STRUCTURE_RAMPART]: 2,
     [STRUCTURE_WALL]: 1,
+    // 50k of energy each, weeks of work in a poor room: roads and the wall (1 energy a
+    // rampart) are not kept waiting for them.
+    [STRUCTURE_LAB]: 1.5,
     // 100k of energy: everything else in the base is built first.
     [STRUCTURE_NUKER]: 1,
 };
@@ -1025,8 +1028,9 @@ function upgrader(creep, m) {
         return;
     }
     // Fresh from the spawn: take the upgrade boost when the labs here hold one.
+    // (While Memory.war.boost is on the hub's labs hold war boosts; the other rooms' labs go on.)
     if (!m.boosted && st.labs.length) {
-        if (creep.ticksToLive < 1200 || (Memory.war && Memory.war.boost)) m.boosted = Game.time;
+        if (creep.ticksToLive < 1200 || (Memory.war && Memory.war.boost && industry.isHub(st.name))) m.boosted = Game.time;
         else if (takeBoost(creep, m, st, false, UPGRADE_BOOST)) return;
     }
     const feed = (st.ctrlLink && (st.ctrlLink.store[RESOURCE_ENERGY] || 0) > 0) ? st.ctrlLink
