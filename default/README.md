@@ -179,6 +179,66 @@ an avoided room, and only into the target.
 Memory.war = { muster: true, cheap: true, unclaim: 5, target: 'E11N36', go: Game.time }
 ```
 
+### Full example: boosted wave from a rally point
+
+Every field you can set, in one war: all rooms build soldiers, they gather on
+the highway outside the hub (W46N29's only exit is north into W46N30), go to
+the hub's labs three at a time, come back, and march together; CLAIM teams
+follow. Paste the one line into the console (it **replaces** `Memory.war`):
+
+```js
+Memory.war = { muster: true, cheap: true, boost: true, gather: true, rally: 'W46N30', rallyAt: { x: 25, y: 25 }, wave: 12, boostBatch: 3, unclaim: 3, target: 'W42N29' }
+```
+
+The same, field by field:
+
+```js
+Memory.war = {
+    muster: true,               // every room at RCL4+ builds and replaces soldiers (config.war.maxPerRoom each)
+    cheap: true,                // optional: no 20k storage gate, haulers spend the terminal reserve
+    boost: true,                // soldiers take boosts at the hub's labs (the hub: Memory.empire.hub)
+    gather: true,               // gather at the rally point first; with boost: gather, boost, come back, march
+    rally: 'W46N30',            // optional: rally room, any room (default: our room nearest the target)
+    rallyAt: { x: 25, y: 25 },  // optional: the tile in it (default: anchor of our room, else open tile nearest the centre)
+    wave: 12,                   // optional: soldiers the wave needs (gatherShare 80% of it; default: all alive when target set)
+    boostBatch: 3,              // optional: soldiers at the labs at a time (default 0 = all at once)
+    unclaim: 3,                 // optional: CLAIM creeps per controller strike (true = 1, up to 8)
+    target: 'W42N29',           // the room to attack (setting fields one by one: set this last, it starts the war)
+    // everything: true,        // optional: no sparing walls or covered structures from the start
+    // go: true,                // set later to march at once without waiting
+}
+```
+
+What follows, and what the console says:
+
+1. `WAR: target W42N29 set with N soldier(s) alive`, `WAR: rally room ...`
+   (only when the script picks it). Soldiers walk to W46N30 unboosted;
+   every 50 ticks `WAR: gathering at W46N30 7/10 (150 ticks)`.
+2. Once 80% of `wave` stands there (or after `maxGather` 600 ticks with at
+   least one): `WAR: 10 soldier(s) gathered at W46N30; boosting in W46N29, 3
+   at a time`. They go three at a time (⚗️), the next as one comes back.
+3. All back and boosted, or `maxBoost` (800) ticks gone: `WAR: 10 soldier(s)
+   at W46N30, all boosted; marching on W42N29`. Soldiers spawned from now
+   on boost on their way out (homes within 4 rooms of the hub) and follow.
+4. `warStatus()` at any time; the phase line reads `gathering at W46N30 ...`,
+   `boosting for W42N29 since ...: wave of 10, 6 boosted, 3 at the labs`,
+   then `attacking W42N29`.
+
+Change one thing on the way, not the whole object:
+
+```js
+Memory.war.go = true            // march now, whoever is there
+Memory.war.boostBatch = 0       // all remaining to the labs at once
+Memory.war.rally = 'W46N31'     // another rally room (delete Memory.war.rallyAt if the tile does not fit it)
+Memory.war.muster = false       // no more soldiers; the living keep fighting
+Memory.war = { muster: false }  // end: soldiers walk home and recycle, labs back to reactions
+```
+
+The labs need nothing beforehand: the hub keeps ATTACK, HEAL, TOUGH and
+RANGED_ATTACK boosts loaded at all times, and `boost: true` adds MOVE and
+second loads within a few hundred ticks. Check the stock first (see
+[Boosted soldiers](#boosted-soldiers-memorywarboost)).
+
 `warStatus()` in the console prints the war at a glance: the switches, the
 phase (mustering, gathering, attacking, safe mode, cleared), the target (owner,
 towers' energy, targets left), soldiers by kind (count, body size, time to
