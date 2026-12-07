@@ -170,7 +170,7 @@ const CAPACITY = {
     spawn: () => 300, extension: s => C.EXTENSION_ENERGY_CAPACITY[s.room.controller ? s.room.controller.level : 0] || 50,
     tower: () => 1000, link: () => 800, storage: () => 1000000, terminal: () => 300000, container: () => 2000,
     lab: (s, res) => (res && res !== 'energy' ? C.LAB_MINERAL_CAPACITY : C.LAB_ENERGY_CAPACITY), factory: () => C.FACTORY_CAPACITY,
-    nuker: () => 300000, powerSpawn: () => 5000,
+    nuker: (s, res) => (!res || res === 'energy' ? C.NUKER_ENERGY_CAPACITY : res === 'G' ? C.NUKER_GHODIUM_CAPACITY : 0), powerSpawn: () => 5000,
 };
 class Structure extends RoomObject {
     constructor(x, y, r, type, opts) {
@@ -181,7 +181,7 @@ class Structure extends RoomObject {
         // opts.owner: another player's structure (a leftover in our room, an invader core, an enemy base).
         this.owner = opts.neutral ? undefined : { username: opts.owner || MY_NAME };
         this.my = !opts.neutral && !opts.owner;
-        if (CAPACITY[type]) this.store = makeStore(res => CAPACITY[type](this, res), opts.store, type === 'lab');
+        if (CAPACITY[type]) this.store = makeStore(res => CAPACITY[type](this, res), opts.store, type === 'lab' || type === 'nuker');
         if (type === 'link') this.cooldown = 0;
         if (type === 'terminal' || type === 'lab' || type === 'extractor' || type === 'factory') this.cooldown = 0;
         if (type === 'invaderCore') this.level = opts.level || 0;

@@ -97,9 +97,9 @@ would (`--mem=2:war.gather=true '--mem=2:war.rally="W46N30"'`; `null`
 deletes it; repeat the flag for several). With a focus, read the `Focus ROOM: ...` console lines
 (every 500 ticks) and the focus room's `prog=`; `sent.energy` and `sendFees`
 in the summary are what the terminals moved. Owned rooms list what they hold besides energy
-(`stock=`, `terminal=`, `labs=[mineral:amount/energy ...]`, `factory=`,
+(`stock=`, `terminal=`, `labs=[mineral:amount/energy ...]`, `factory=`, `nuker=ENERGYe/GHODIUMG`,
 `leftovers=[...]` for stores of other players, `mineral=` once an extractor
-stands). Construction sites of other players in a snapshot are loaded
+stands); `sites=N(type:progress/total,...)` lists the construction sites. Construction sites of other players in a snapshot are loaded
 too: they take their tile, count against the RCL allowance and can be
 removed in a room we own (`remove() extension site of ...` in the events). Their storages and terminals in a room we own can be emptied but take
 no deposits (`transfer` returns `ERR_RCL_NOT_ENOUGH`), as in the live

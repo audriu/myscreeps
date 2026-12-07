@@ -36,6 +36,8 @@ const SITE_PRIORITY = {
     [STRUCTURE_ROAD]: 3,
     [STRUCTURE_RAMPART]: 2,
     [STRUCTURE_WALL]: 1,
+    // 100k of energy: everything else in the base is built first.
+    [STRUCTURE_NUKER]: 1,
 };
 
 /* ------------------------------------------------------------------ */

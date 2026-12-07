@@ -129,9 +129,17 @@ function isDonor(st) {
     return !st.bootstrap && !st.downgrade;
 }
 
-/** Storage energy of a donor above what it keeps for itself. Nothing while armed hostiles are in the room. */
+/**
+ * Storage energy of a donor above what it keeps for itself. Nothing while armed hostiles are in the room.
+ * A nuker that is not full yet comes first (config.nuker.beforeFocus): the donor also keeps what
+ * the nuker lacks, on top of what is never loaded into it (config.nuker.fillAbove).
+ */
 function donorSurplus(st) {
-    return isDonor(st) && !st.danger ? (st.storage.store[RESOURCE_ENERGY] || 0) - FOCUS.donorKeep : 0;
+    if (!isDonor(st) || st.danger) return 0;
+    const nk = config.nuker.enabled && config.nuker.beforeFocus ? st.nuker : null;
+    const lack = nk ? nk.store.getFreeCapacity(RESOURCE_ENERGY) || 0 : 0;
+    const keep = lack > 0 ? Math.max(FOCUS.donorKeep, config.nuker.fillAbove) + lack : FOCUS.donorKeep;
+    return (st.storage.store[RESOURCE_ENERGY] || 0) - keep;
 }
 
 /**

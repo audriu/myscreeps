@@ -15,6 +15,7 @@ const roomState = require('roomState');
 const logistics = require('logistics');
 
 const CFG = config.industry;
+const NUKE = config.nuker;
 
 // Product -> its two reagents.
 const RECIPE = {};
@@ -72,10 +73,44 @@ function hubState() {
     return name ? roomState.get(Game.rooms[name]) : null;
 }
 
+/** What this room's nuker still lacks of a resource (energy or G); 0 without a nuker. */
+function nukerNeed(st, r) {
+    const n = NUKE.enabled ? st.nuker : null;
+    if (!n || (r !== RESOURCE_ENERGY && r !== RESOURCE_GHODIUM)) return 0;
+    return Math.max(0, n.store.getFreeCapacity(r) || 0);
+}
+
+/**
+ * Ghodium the other rooms' nukers still lack beyond what those rooms hold
+ * themselves (room name -> amount): the hub sends it. Counted in plan().
+ */
+function nukerOrders() {
+    return util.heap.nukerG || {};
+}
+
+function nukerOrdersTotal() {
+    const o = nukerOrders();
+    let n = 0;
+    for (const k in o) n += o[k];
+    return n;
+}
+
+/**
+ * Of a resource in this room, what is kept for nukers (the labs leave it alone,
+ * the terminal does not ship it): the room's own nuker's lack of G, in the hub
+ * also what it still has to send to the other nukers.
+ */
+function reserved(st, r) {
+    if (r !== RESOURCE_GHODIUM) return 0;
+    return nukerNeed(st, r) + (isHub(st.name) ? nukerOrdersTotal() : 0);
+}
+
 /** Would the hub take more of this resource (it holds less than its cap)? Never true in the hub itself. */
 function shippable(st, r) {
     const hub = hubState();
     if (!hub || hub.name === st.name || !hub.terminal) return false;
+    // Ghodium for the room's own nuker stays.
+    if (stock(st, r) <= nukerNeed(st, r)) return false;
     return stock(hub, r) < (r === RESOURCE_BATTERY ? CFG.batteryCap : CFG.hubCap);
 }
 
@@ -438,8 +473,11 @@ function boostOrder(st, labs) {
 /** What the labs make: war boosts at the armory, else Memory.empire.labGoals, else config. */
 function labGoals(st) {
     const a = armory(st);
-    if (a) return a.goals || CFG.armoryGoals;
-    return (Memory.empire && Array.isArray(Memory.empire.labGoals)) ? Memory.empire.labGoals : CFG.goals;
+    const goals = a ? (a.goals || CFG.armoryGoals)
+        : (Memory.empire && Array.isArray(Memory.empire.labGoals)) ? Memory.empire.labGoals : CFG.goals;
+    // Nukers that lack ghodium: it is made first.
+    const g = reserved(st, RESOURCE_GHODIUM);
+    return g > 0 ? [{ res: RESOURCE_GHODIUM, keep: g }].concat(goals) : goals;
 }
 
 /**
@@ -517,8 +555,9 @@ function pickInputs(labs, lm) {
 function resolve(st, r, depth) {
     const rc = RECIPE[r];
     if (!rc || depth > 4) return null;
-    const a = avail(st, rc[0]);
-    const b = avail(st, rc[1]);
+    // Ghodium kept for nukers is no reagent.
+    const a = avail(st, rc[0]) - reserved(st, rc[0]);
+    const b = avail(st, rc[1]) - reserved(st, rc[1]);
     if (a >= CFG.labMin && b >= CFG.labMin) {
         const n = Math.min(a, b, CFG.labBatch);
         return { p: r, a: rc[0], b: rc[1], left: n - n % LAB_REACTION_AMOUNT };
@@ -801,6 +840,18 @@ function build(st, list) {
         }
     }
 
+    // The nuker: ghodium (haulers too), energy from what the storage holds above fillAbove
+    // (chemists), not while a tower needs energy or hostiles are in the room.
+    const nk = NUKE.enabled ? st.nuker : null;
+    if (nk) {
+        const g = nukerNeed(st, RESOURCE_GHODIUM);
+        const s = g > 0 ? source(st, RESOURCE_GHODIUM) : null;
+        if (s) add(s, nk, RESOURCE_GHODIUM, Math.min(g, s.store[RESOURCE_GHODIUM]));
+        const e = nukerNeed(st, RESOURCE_ENERGY);
+        const spare = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) - NUKE.fillAbove : 0;
+        if (e > 0 && spare > 0 && !st.danger && !st.towersNeedy.length) add(st.storage, nk, RESOURCE_ENERGY, Math.min(e, spare), 1);
+    }
+
     // The mineral miner's container.
     const box = st.mineralContainer;
     if (box) {
@@ -834,8 +885,15 @@ function build(st, list) {
     const free = stor ? stor.store.getFreeCapacity() : 0;
     if (term && stor) {
         if (hub) {
+            // Ghodium for the other rooms' nukers waits in the terminal.
+            const send = Math.min(nukerOrdersTotal(), CFG.batch);
+            const gTerm = term.store[RESOURCE_GHODIUM] || 0;
+            if (send > gTerm && amount(stor, RESOURCE_GHODIUM) > 0) {
+                add(stor, term, RESOURCE_GHODIUM, Math.min(send - gTerm, amount(stor, RESOURCE_GHODIUM)));
+            }
             for (const r in term.store) {
-                if (r !== RESOURCE_ENERGY && term.store[r] > 0 && free >= ROOM_FOR_LOAD) add(term, stor, r, Math.min(term.store[r], free));
+                const n = term.store[r] - (r === RESOURCE_GHODIUM ? send : 0);
+                if (r !== RESOURCE_ENERGY && n > 0 && free >= ROOM_FOR_LOAD) add(term, stor, r, Math.min(n, free));
             }
         } else {
             let room = CFG.terminalMax - nonEnergy(term.store);
@@ -848,7 +906,10 @@ function build(st, list) {
                 room -= n;
             }
             for (const r in term.store) {
-                if (r !== RESOURCE_ENERGY && term.store[r] > 0 && free >= ROOM_FOR_LOAD && !shippable(st, r)) add(term, stor, r, Math.min(term.store[r], free));
+                if (r === RESOURCE_ENERGY || !(term.store[r] > 0) || free < ROOM_FOR_LOAD || shippable(st, r)) continue;
+                // The nuker's ghodium goes straight from the terminal (its own move above).
+                const n = term.store[r] - (r === RESOURCE_GHODIUM ? nukerNeed(st, r) : 0);
+                if (n > 0) add(term, stor, r, Math.min(n, free));
             }
         }
     }
@@ -859,7 +920,7 @@ function moves(st) {
     const rh = util.roomHeap(st.name);
     if (rh.moves && Game.time - rh.moves.t < 5) return rh.moves.list;
     const list = [];
-    if (CFG.enabled && (st.terminal || st.lootOther.length || st.droppedOther.length || st.mineralContainer || st.factory || st.labs.length)) build(st, list);
+    if (CFG.enabled && (st.terminal || st.lootOther.length || st.droppedOther.length || st.mineralContainer || st.factory || st.labs.length || st.nuker)) build(st, list);
     rh.moves = { t: Game.time, list };
     return list;
 }
@@ -991,7 +1052,9 @@ function ship(states, hub) {
         const types = byWorth(term.store);
         for (let j = 0; j < types.length; j++) {
             const r = types[j];
-            if (term.store[r] < TERMINAL_MIN_SEND) continue;
+            // Ghodium the room's own nuker still lacks is not shipped.
+            const have = term.store[r] - nukerNeed(st, r === RESOURCE_GHODIUM ? r : null);
+            if (have < TERMINAL_MIN_SEND) continue;
             let dest = null;
             let room = 0;
             if (hub && hub.terminal && hub.terminal.store.getFreeCapacity() > 30000) {
@@ -1007,7 +1070,7 @@ function ship(states, hub) {
                 room = CFG.batch;
             }
             if (!dest) continue;
-            let n = Math.min(term.store[r], CFG.batch, room);
+            let n = Math.min(have, CFG.batch, room);
             const cost = Game.market.calcTransactionCost(n, st.name, dest.name);
             if (cost > energy) n = Math.floor(n * energy / cost);
             if (n < TERMINAL_MIN_SEND) continue;
@@ -1048,6 +1111,51 @@ function plan(states) {
     let hub = null;
     for (let i = 0; i < states.length; i++) if (states[i].name === name) hub = states[i];
     ship(states, hub);
+    armNukers(states, hub);
+}
+
+/**
+ * Nukers: what ghodium each room still has to get (nukerG), the hub's terminal
+ * sending it, and one log line when a nuker is fully loaded.
+ */
+function armNukers(states, hub) {
+    const orders = {};
+    if (NUKE.enabled) {
+        for (let i = 0; i < states.length; i++) {
+            const st = states[i];
+            if (!st.nuker) {
+                delete st.mem.nukerArmed;
+                continue;
+            }
+            const armed = !nukerNeed(st, RESOURCE_ENERGY) && !nukerNeed(st, RESOURCE_GHODIUM);
+            if (armed && !st.mem.nukerArmed) {
+                const msg = st.name + ': nuker armed (300k energy, 5000 G), ' +
+                    (st.nuker.cooldown ? 'cooldown ' + st.nuker.cooldown : 'ready to launch') + ' (id ' + st.nuker.id + ')';
+                util.log(msg);
+                Game.notify(msg);
+            }
+            if (armed) st.mem.nukerArmed = 1;
+            else delete st.mem.nukerArmed;
+            if (st === hub || !st.terminal) continue;
+            const lack = nukerNeed(st, RESOURCE_GHODIUM) - stock(st, RESOURCE_GHODIUM);
+            // A terminal sends 100 at least: a smaller lack is rounded up (the rest goes back later).
+            if (lack > 0) orders[st.name] = Math.max(lack, TERMINAL_MIN_SEND);
+        }
+    }
+    util.heap.nukerG = orders;
+    const term = hub && hub.terminal;
+    if (!term || term.cooldown || logistics.terminalUsed(term)) return;
+    const energy = term.store[RESOURCE_ENERGY] || 0;
+    for (const to in orders) {
+        const n = Math.min(orders[to], term.store[RESOURCE_GHODIUM] || 0, CFG.batch);
+        if (n < TERMINAL_MIN_SEND || Game.market.calcTransactionCost(n, hub.name, to) > energy) continue;
+        if (term.send(RESOURCE_GHODIUM, n, to, 'nuker') === OK) {
+            logistics.useTerminal(term);
+            orders[to] -= n;
+            util.log('Nuker: ' + hub.name + ' sent ' + n + ' G to ' + to);
+        }
+        break;
+    }
 }
 
 /** Is a factory worth building: batteries somewhere in the empire. */
@@ -1058,6 +1166,6 @@ function wantsFactory() {
 
 module.exports = {
     run, plan, moves, destination, energySink, chemistWanted, terminalFee, wantsMineral, wantsFactory,
-    hubName, isHub, hubState, boostLab, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
+    hubName, isHub, hubState, boostLab, nukerNeed, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
     armory, leaving,
 };

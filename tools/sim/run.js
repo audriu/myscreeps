@@ -90,6 +90,8 @@ function industry(room) {
     if (labs.length) parts.push('labs=[' + labs.map(l => (l.mineralType ? l.mineralType + ':' + l.store[l.mineralType] : '-') + '/' + (l.store.energy || 0)).join(' ') + ']');
     const fac = room.structures.find(s => s.structureType === 'factory' && s.my);
     if (fac) parts.push('factory=' + JSON.stringify(Object.assign({}, fac.store)));
+    const nk = room.structures.find(s => s.structureType === 'nuker' && s.my);
+    if (nk) parts.push('nuker=' + (nk.store.energy || 0) + 'e/' + (nk.store.G || 0) + 'G');
     const left = room.structures.filter(s => s.owner && !s.my && s.store && Object.keys(other(s.store)).length + (s.store.energy > 0 ? 1 : 0) > 0);
     if (left.length) parts.push('leftovers=[' + left.map(s => s.structureType + ':' + Object.values(Object.assign({}, s.store)).reduce((a, b) => a + b, 0)).join(' ') + ']');
     const mc = room.minerals[0]; const ex = room.structures.find(s => s.structureType === 'extractor');
@@ -117,7 +119,7 @@ function snapshot(tag) {
             console.log(`[${tag}] ${rn} HOSTILE structures=${room.structures.filter(s => s.owner && !s.my).length} leftovers=${JSON.stringify(room.structures.filter(s => !s.my && !s.owner && s.hits != null).reduce((a, s) => (a[s.structureType] = (a[s.structureType] || 0) + 1, a), {}))} creeps=${room.creeps.filter(c => !c.my).length} ours=${room.creeps.filter(c => c.my).length} inRoom=${JSON.stringify(byRole)} ramparts=${rampartSummary(room)} towers=[${towers.map(t => t.store.energy || 0).join(',')}]` + (room.controller ? ` sign=${room.controller.sign ? room.controller.sign.text : '-'}` : ''));
             continue;
         }
-        console.log(`[${tag}] ${rn} RCL${ctrl.level} prog=${ctrl.progress}/${ctrl.progressTotal || '-'} down=${ctrl.ticksToDowngrade} energy=${room.energyAvailable}/${room.energyCapacityAvailable} store=${stor ? stor.store.energy || 0 : '-'} creeps(home)=${all.length} inRoom=${JSON.stringify(byRole)} sites=${room.sites.length} spawning=[${spawns.map(s => s.name + ':' + (s.spawning ? s.spawning.name + '/' + s.spawning.remainingTime : '-')).join(' ')}] containers=${room.structures.filter(s => s.structureType === 'container').map(c => c.store.energy || 0).join(',')} dropped=${room.resources.reduce((a, r) => a + r.amount, 0)} ramparts=${rampartSummary(room)} sign=${ctrl.sign ? ctrl.sign.text : '-'}${industry(room)}`);
+        console.log(`[${tag}] ${rn} RCL${ctrl.level} prog=${ctrl.progress}/${ctrl.progressTotal || '-'} down=${ctrl.ticksToDowngrade} energy=${room.energyAvailable}/${room.energyCapacityAvailable} store=${stor ? stor.store.energy || 0 : '-'} creeps(home)=${all.length} inRoom=${JSON.stringify(byRole)} sites=${room.sites.length}${room.sites.length ? '(' + room.sites.map(s => s.structureType + ':' + s.progress + '/' + s.progressTotal).join(',') + ')' : ''} spawning=[${spawns.map(s => s.name + ':' + (s.spawning ? s.spawning.name + '/' + s.spawning.remainingTime : '-')).join(' ')}] containers=${room.structures.filter(s => s.structureType === 'container').map(c => c.store.energy || 0).join(',')} dropped=${room.resources.reduce((a, r) => a + r.amount, 0)} ramparts=${rampartSummary(room)} sign=${ctrl.sign ? ctrl.sign.text : '-'}${industry(room)}`);
     }
 }
 

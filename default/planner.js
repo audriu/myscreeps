@@ -974,6 +974,13 @@ function placeAll(room, st, ctx) {
     }
     if (used()) return;
 
+    // Nuker at RCL8, once the storage can pay for it (100k), near the storage inside the wall.
+    if (config.nuker.enabled && st.storage && allowed(STRUCTURE_NUKER, rcl) > have(ctx, STRUCTURE_NUKER) &&
+        (st.storage.store[RESOURCE_ENERGY] || 0) >= config.nuker.buildEnergy) {
+        if (placeNear(ctx, STRUCTURE_NUKER, st.storage.pos, 2, 8)) spend(1);
+    }
+    if (used()) return;
+
     // Roads from RCL3: spawn rings, then paths to containers.
     if (rcl >= PLAN.roadsFromRcl) spend(placeRoads(ctx, budget));
     if (used()) return;

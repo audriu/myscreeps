@@ -141,6 +141,12 @@ function build(room) {
         for (let i = 0; i < list.length; i++) if (list[i].my) factory = list[i];
     }
 
+    let nuker = null;
+    if (rcl >= 8) {
+        const list = byType[STRUCTURE_NUKER] || [];
+        for (let i = 0; i < list.length; i++) if (list[i].my) nuker = list[i];
+    }
+
     let ctrlContainer = null;
     let mineralContainer = null;
     for (let i = 0; i < containers.length; i++) {
@@ -247,6 +253,7 @@ function build(room) {
         mineralContainer,
         labs,
         factory,
+        nuker,
         hostiles,
         danger,
         dropped: util.find(room, FIND_DROPPED_RESOURCES, 'e', r => r.resourceType === RESOURCE_ENERGY && r.amount >= 30),

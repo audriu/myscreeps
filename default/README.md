@@ -133,6 +133,9 @@ modules from the branch first; `main.js` only requires the modules listed below.
   into energy. Stores another player
   left in a room of ours are emptied through that network and removed once
   empty. See [Minerals, labs and the factory](#minerals-labs-and-the-factory).
+- **Nukers** (`industry.js`): every RCL8 room builds a nuker and keeps it
+  loaded with 300k energy and 5000 G, ready to launch; the hub makes and
+  sends the ghodium. Launching is a console command. See [Nukers](#nukers).
 - **Traffic**: parked miners are routed around, jammed creeps push idle
   neighbours aside, spawns push creeps off their exits, unreachable targets are
   dropped (for 300 ticks, for every creep of the room). Our own storage and
@@ -919,6 +922,52 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `salvageRooms`, `salvageScout`, `salvageStale` | 3; 20000; 40000 | rooms emptied at once; ticks between scouting a room around a base; intel older than this sends no porters |
 | `factoryMin` | 5000 | batteries in the empire before a factory is built |
 
+## Nukers
+
+Automatic, nothing to switch on (`config.nuker.enabled = false` turns it all off):
+
+- **Building**: a room at RCL 8 whose storage holds `buildEnergy` (150k)
+  places a nuker 2 to 8 tiles from the storage. It costs 100k energy to
+  build; workers build every other site first (ramparts included), so it
+  goes up when nothing else is waiting.
+- **Ghodium**: each nuker takes 5000 G. A nuker room keeps the G it has for
+  its own nuker instead of shipping it to the hub; what it still lacks the
+  hub's terminal sends (every 20 ticks, `Nuker: W46N29 sent 1400 G to ...`
+  in the console). While any nuker lacks G the hub's labs make G first (from
+  ZK and UL, which they make from Z, K, U and L), and G kept for nukers is
+  not used up in other reactions (GH, the war boosts). The hub's own nuker
+  is loaded from its storage.
+- **Energy**: a chemist carries energy from the storage into the nuker, only
+  from what the storage holds above `fillAbove` (100k), and not while a tower
+  is under 70% or armed hostiles are in the room. A donor of the [upgrade
+  focus](#upgrade-focus) keeps what its nuker still lacks before giving
+  (`beforeFocus`); while a donor's nuker fills, it sends nothing to the
+  focus room. With `beforeFocus: false` the donor gives first, so its
+  nuker only fills once the focus has ended.
+- **Armed**: once a nuker holds 300k energy and 5000 G the console says
+  `W46N29: nuker armed (300k energy, 5000 G), ready to launch (id ...)` and a
+  notification is mailed. After a launch it is refilled the same way.
+
+Launching is never automatic. From the console (a nuke lands 50,000 ticks
+later, anywhere within 10 rooms; the nuker then has a 100,000-tick cooldown):
+
+```js
+// Every nuker of ours, what it holds and its cooldown
+_.filter(Game.structures, s => s.structureType === 'nuker').map(n => n.room.name + ' ' + n.id + ' ' + n.store.energy + 'e ' + n.store.G + 'G cooldown=' + n.cooldown)
+
+// Launch the nuker of W46N29 at tile 25,25 of W42N29 (0 = OK)
+Game.rooms.W46N29.find(FIND_MY_STRUCTURES, { filter: { structureType: STRUCTURE_NUKER } })[0].launchNuke(new RoomPosition(25, 25, 'W42N29'))
+```
+
+### Settings (`config.nuker`)
+
+| Key | Default | |
+|---|---|---|
+| `enabled` | true | off: no nuker is placed, loaded or sent G |
+| `buildEnergy` | 150000 | storage energy before the planner places the nuker |
+| `fillAbove` | 100000 | storage energy never loaded into the nuker |
+| `beforeFocus` | true | a donor of the upgrade focus fills its nuker before it gives |
+
 ## Upgrade focus
 
 One room can be pushed to RCL 8 with the energy of the whole empire:
@@ -1245,7 +1294,7 @@ Email: `Claimed room …`.
 | `logistics.js` | Links, terminal balancing, upgrade focus |
 | `empire.js` | Helpers, couriers, scouting, claiming |
 | `remote.js` | Remote mining: picking rooms, spawn requests, danger |
-| `industry.js` | Hub, mineral mining, terminal network, labs, boosts, factory |
+| `industry.js` | Hub, mineral mining, terminal network, labs, boosts, factory, nukers |
 | `adopt.js` | Memory migration and legacy creep adoption (a soldier without memory gets its kind from its body) |
 
 ## Console
@@ -1292,7 +1341,7 @@ Game.rooms.E11N36.controller.safeMode // ticks of safe mode left in the target (
 
 `config.js`: population caps, courier/terminal thresholds, the `focus` block
 (see [Upgrade focus](#settings-configfocus)), expansion gating,
-planner intervals, `pixels`, `signature` (written on every controller a
+planner intervals, the `nuker` block (see [Nukers](#settings-confignuker)), `pixels`, `signature` (written on every controller a
 claimer, reserver, unclaimer or upgrader stands next to, unless it already
 carries ours), path visuals (`pathStyle`,
 `pathStyleWar`) and the `war` block (see [War settings](#settings-configwar)).

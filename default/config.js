@@ -243,6 +243,19 @@ module.exports = {
         factoryMin: 5000,       // batteries in the empire before the hub builds a factory (RCL7)
     },
 
+    // Nukers (industry.js): every RCL8 room builds one and keeps it loaded (300k energy, 5000 G),
+    // ready to launch. Ghodium comes from the hub (its labs make G first while a nuker lacks it;
+    // other rooms keep G for their own nuker instead of shipping it). Energy is loaded only from
+    // what the storage holds above fillAbove, never while towers need energy or hostiles are in.
+    // Workers build everything else first. Launching is left to the
+    // console: Game.getObjectById(id).launchNuke(new RoomPosition(x, y, 'W1N1')).
+    nuker: {
+        enabled: true,
+        buildEnergy: 150000,    // storage energy before the planner places the nuker (it costs 100k)
+        fillAbove: 100000,      // storage energy kept back from the nuker
+        beforeFocus: true,      // a donor of the upgrade focus fills its nuker before it gives (false: gives first)
+    },
+
     terminal: {
         interval: 100,
         keep: 40000,            // energy haulers keep in each active terminal
