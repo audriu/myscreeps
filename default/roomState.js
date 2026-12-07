@@ -147,6 +147,15 @@ function build(room) {
         for (let i = 0; i < list.length; i++) if (list[i].my) nuker = list[i];
     }
 
+    let powerSpawn = null;
+    let observer = null;
+    if (rcl >= 8) {
+        const ps = byType[STRUCTURE_POWER_SPAWN] || [];
+        for (let i = 0; i < ps.length; i++) if (ps[i].my) powerSpawn = ps[i];
+        const ob = byType[STRUCTURE_OBSERVER] || [];
+        for (let i = 0; i < ob.length; i++) if (ob[i].my) observer = ob[i];
+    }
+
     let ctrlContainer = null;
     let mineralContainer = null;
     for (let i = 0; i < containers.length; i++) {
@@ -254,6 +263,8 @@ function build(room) {
         labs,
         factory,
         nuker,
+        powerSpawn,
+        observer,
         hostiles,
         danger,
         dropped: util.find(room, FIND_DROPPED_RESOURCES, 'e', r => r.resourceType === RESOURCE_ENERGY && r.amount >= 30),

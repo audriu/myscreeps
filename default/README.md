@@ -136,6 +136,11 @@ modules from the branch first; `main.js` only requires the modules listed below.
 - **Nukers** (`industry.js`): every RCL8 room builds a nuker and keeps it
   loaded with 300k energy and 5000 G, ready to launch; the hub makes and
   sends the ghodium. Launching is a console command. See [Nukers](#nukers).
+- **Power** (`power.js`): RCL8 rooms build an observer and watch the
+  highways for power banks; teams of an attacker and a healer break a bank
+  and haulers bring the power home; the hub's power spawn burns it with
+  spare energy into Global Power Level; every level goes into an operator
+  (power creep) that works in the hub. See [Power](#power).
 - **Traffic**: parked miners are routed around, jammed creeps push idle
   neighbours aside, spawns push creeps off their exits, unreachable targets are
   dropped (for 300 ticks, for every creep of the room). Our own storage and
@@ -719,6 +724,16 @@ gets labs and a factory. The 100-tick summary shows `hub=ROOM`.
   before the extensions once the spawn can pay for its next creep. Away
   from the hub a terminal holds `terminalMax` (100000) at most. Shipments
   are logged every 100 ticks (`Shipped: W46N27>W46N29 UH2O 5795, ...`).
+- **The hub's storage keeps room for energy**: it holds `hubMax` (800000) at
+  most of everything that is not energy. Within 20000 of that mark nothing
+  more is sent to the hub and its terminal stops unloading into the
+  storage; above it the largest piles of base minerals and first-tier
+  compounds go back out, a `batch` at a time, to an owned room with 200k
+  or more free in its storage, the nearest of those with plenty
+  (`Shipped: W46N29>W46N28 UH (hub storage full) 5000`). Boosts of the
+  higher tiers, the upgrade boost, ghodium, power and ops stay. On
+  2026-12-07 the hub's storage held 929k of minerals and 71k of energy and
+  was full: 60k of each of 27 kinds, and energy lay on the floor beside it.
 
 ### Stores other players left behind
 
@@ -815,7 +830,9 @@ lab is already enough for boosting.
   `delete Memory.war.boost` puts the labs back to work.
 - **Chemist**: a room gets one `chemist` (CARRY/MOVE, priority 420) while
   labs or a factory need loading, or more than `chemistAt` (3000) units
-  wait to be carried; a bigger one for tens of thousands. While
+  wait to be carried; a bigger one (800 a load) for tens of thousands, the
+  biggest (1600) while a power spawn burns power or a nuker takes its 300k
+  of energy. While
   `Memory.war.boost` is on the hub keeps `warChemists` (3) full-size ones
   (priority above soldiers), replaced 100 ticks before they die. Two
   chemists can carry the same resource from the same store at once when
@@ -907,6 +924,7 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `mineralCap`, `roomStock` | 60000, 30000 | a mineral is mined while the empire and the room hold less |
 | `minEnergy`, `minerEnergy` | 5000, 1500 | storage energy before a mineral miner is spawned; energy for its body |
 | `hubCap`, `batteryCap` | 60000, 300000 | what the hub takes of each resource, and of batteries |
+| `hubMax` | 800000 | what the hub's storage holds of everything but energy; above it the largest piles go back out |
 | `terminalMax`, `batch`, `feeEnergy` | 100000, 5000, 3000 | non-energy in a terminal away from the hub; largest shipment; energy kept for fees |
 | `chemistAt` | 3000 | units waiting inside a room before it gets a chemist |
 | `labBatch`, `labMin` | 1000, 200 | product per reaction run; reagent stock a reaction needs |
@@ -944,6 +962,9 @@ Automatic, nothing to switch on (`config.nuker.enabled = false` turns it all off
   (`beforeFocus`); while a donor's nuker fills, it sends nothing to the
   focus room. With `beforeFocus: false` the donor gives first, so its
   nuker only fills once the focus has ended.
+- **Before the power spawn**: a room builds and loads its nuker first; its
+  power spawn is built and burns power afterwards (`config.power.afterNuker`,
+  see [Power](#power)). The nuker is a job that ends, burning power never does.
 - **Armed**: once a nuker holds 300k energy and 5000 G the console says
   `W46N29: nuker armed (300k energy, 5000 G), ready to launch (id ...)` and a
   notification is mailed. After a launch it is refilled the same way.
@@ -967,6 +988,164 @@ Game.rooms.W46N29.find(FIND_MY_STRUCTURES, { filter: { structureType: STRUCTURE_
 | `buildEnergy` | 150000 | storage energy before the planner places the nuker |
 | `fillAbove` | 100000 | storage energy never loaded into the nuker |
 | `beforeFocus` | true | a donor of the upgrade focus fills its nuker before it gives |
+
+## Power
+
+`power.js`. Automatic from the day a room is RCL 8: observers, bank teams,
+the power spawn and the operator all start by themselves
+(`config.power.enabled = false` turns everything off, `banks: false` and
+`operator: false` the two halves that cost the most). The two console
+switches are at the end of this section.
+
+Power costs energy and brings none for a long time. A bank of 3000 power
+costs about 40k energy to fetch and 150k to burn (50 a point). Global Power
+Level n takes 1000 × n² power in all: 1000 for the first level, 4000 for
+the second, 121000 for the eleventh, the one at which an operator can make
+sources regenerate faster. Only energy the hub has to spare is spent on it.
+On 2026-12-07 that was about 10 a tick (its storage grew by 2800 in 437
+ticks with the room upgrading as usual), which burns one bank in 15000
+ticks. To go faster the hub needs more energy than its two sources give.
+
+### Looking for banks
+
+Every RCL8 room builds an observer once its storage holds `observerEnergy`
+(20000; it costs 8000), 3 to 10 tiles from the storage. Every `scanEvery`
+(3) ticks it looks at the next highway room within `scanRange` (5) rooms,
+round and round; a highway room one of our creeps stands in is read too.
+A bank is logged once and kept in `Memory.empire.banks`:
+
+```
+Power bank in W47N30: 3000 power, 4989 ticks left, 8 tile(s) around it
+```
+
+### Breaking a bank
+
+A bank has 2,000,000 hits, lives 5000 ticks, and returns half of every
+hit to whoever dealt it. A team is sent when all of this holds:
+
+- the bank has `bankMinPower` (2000) or more and no other player's
+  fighters stand in its room;
+- a base can do it: an RCL8 room (`bankMinRcl`) with `bankMinEnergy`
+  (60000) in its storage, no hostiles, no war being mustered, at most
+  `bankRange` (4) rooms away by a road that keeps out of other players'
+  rooms, and the bank lives long enough for the spawning, the walk and the
+  work plus `bankMargin` (300) ticks;
+- no other team is out (`bankRaids` 1) and less than `bankStock` (6000)
+  power waits to be burnt, the bank's own included.
+
+```
+Power bank W48N30 (5200 power, 4890 ticks left): W46N29 sends 3 pair(s), 3 room(s) away, about 1587 ticks, 30300 energy
+Power bank W48N30: 805400 hits left, 5 hauler(s) set off from W46N29
+Power bank W48N30: done
+```
+
+- **Pairs**: a `bankAttacker` (20 ATTACK, 20 MOVE at RCL8: 600 a tick, 300
+  of it coming back) and a `bankHealer` (25 HEAL, 25 MOVE: 300 a tick), no
+  boosts. Up to `bankTeams` (3) pairs, never more than there are free tiles
+  around the bank: the fewest that break it in time, more when that lets
+  one lifetime do. Three pairs break a bank in about 1100 ticks. The healer
+  is spawned first, then its attacker (priority 514 to 516, above
+  upgraders, below miners and haulers).
+- **At the bank**: an attacker hits only with a healer beside it and more
+  than 60% of its hits left; each healer stands by one attacker, beside it
+  and off the bank's own tiles, and heals it every tick. Two healers that
+  came to share an attacker part as soon as another one has nobody.
+- **Replacements**: every 20 ticks the plan works out when the bank breaks
+  with the creeps alive now (each pair until one of the two dies). Only
+  when they do not get that far is another pair sent, early enough to
+  arrive before the old one dies.
+- **Haulers**: `bankHauler`s (25 CARRY, 25 MOVE: 1250 each, as many as the
+  power needs) are spawned so that they arrive as the bank breaks
+  (`haulerSlack` 50 ticks early) and wait 3 to 5 tiles off. The attackers
+  leave the last hits (about 15 ticks' worth) standing until all the
+  haulers but one are in the room, unless an attacker has under 150 ticks
+  or the bank under 200 left: the ruin of a bank lasts 10 ticks, and power
+  on the floor loses a thousandth every tick. The haulers empty the ruin,
+  then the pile, and go home; power reaches the hub's storage, from
+  another room through its terminal like every other resource.
+- **Giving up**: a bank that decays first is logged (`decayed with N hits
+  left`) and the team recycles at home; so it does when another player's
+  fighters are found at the bank before ours got there.
+
+In the simulator three pairs from W46N29 broke a bank of 5200 three rooms
+away in 1500 ticks and all of it came home, for 43k energy.
+
+### Burning power
+
+The hub builds a power spawn (100k) next to its storage once the storage
+holds `spawnEnergy` (120000) and there is power in stock or a team is out
+for some. A chemist keeps it loaded (before lab work: it burns 50 energy a
+tick) and it processes 1 power and 50 energy every tick while
+
+- the storage holds `processAbove` (60000) energy or more,
+- no hostiles are in the room, no tower is under 70%, no war is mustered,
+- the room's [nuker](#nukers) is built and holds its 300k energy
+  (`afterNuker`; `false`: the power spawn first, the nuker with what is left).
+
+The 100-tick summary shows `gpl=LEVEL+PERCENT%` once there is any.
+
+### The operator
+
+The first Global Power Level creates the power creep `operator1`; every
+further level gives it one power, in the order of `operatorBuild`
+(`Power: GPL 2, operator1 takes GENERATE_OPS 1 (0)`). With its first power
+(GPL 2) it is spawned at the hub's power spawn, walks to the controller
+once to enable powers in the room, and from then on:
+
+- makes ops whenever it can (GENERATE_OPS; ops pay for the other powers);
+  ops beyond 80% of what it carries go into the storage;
+- OPERATE_TOWER on every tower while hostiles are in the room;
+- OPERATE_EXTENSION (the extensions are filled straight from the storage)
+  when they hold less than 60%;
+- OPERATE_SPAWN on a spawning spawn while a war is mustered;
+- REGEN_SOURCE on both sources (from creep level 10);
+- OPERATE_LAB on the labs that are reacting;
+- OPERATE_POWER on the power spawn, OPERATE_STORAGE when the storage has
+  less than 100k room, OPERATE_CONTROLLER at RCL8 with 300k in storage;
+- renews its life at the power spawn when it has `operatorRenew` (500)
+  ticks left (it lives 5000; a death costs eight hours);
+- waits beside the storage and steps aside for creeps it blocks.
+
+A power creep you made by hand under another name is run the same way but
+gets no levels. Enabling powers in a room also lets other players' power
+creeps use theirs there.
+
+### Console
+
+```js
+Memory.empire.banks                                   // banks known: power, hits, decay (the tick it is gone), free tiles, from (the base of its team), n (pairs)
+Memory.empire.banks.W47N30.skip = Game.time + 5000    // leave that bank alone
+delete Memory.empire.banks.W47N30.from                // with the line above: call the team back (its creeps recycle at home)
+Memory.empire.noBanks = true                          // no new teams; one that is out finishes
+delete Memory.empire.noBanks
+Memory.empire.noBurn = true                           // the power spawn is not loaded any more; power waits in the storage
+delete Memory.empire.noBurn
+Game.gpl                                              // { level, progress, progressTotal }
+Game.powerCreeps.operator1.powers                     // power id -> { level, cooldown }
+_.filter(Game.creeps, c => c.memory.bank).map(c => c.name + ' ' + c.pos + ' ' + c.hits + '/' + c.hitsMax)   // a team on its way or at work
+```
+
+### Settings (`config.power`)
+
+| Key | Default | |
+|---|---|---|
+| `enabled` | true | off: no observers, teams, power spawn or operator |
+| `observerEnergy` | 20000 | storage energy before an RCL8 room places its observer |
+| `scanRange`, `scanEvery` | 5, 3 | highway rooms this far from an observer are watched (10 at most); ticks between two looks |
+| `banks` | true | off: banks are recorded, nobody is sent |
+| `bankRange` | 4 | rooms by road from the base to the bank at most |
+| `bankMinPower` | 2000 | smaller banks are left alone |
+| `bankStock` | 6000 | no new team while this much power waits to be burnt |
+| `bankMinEnergy` | 60000 | storage energy a base needs to send a team |
+| `bankMinRcl` | 8 | bases are RCL8 rooms; 7 lets RCL7 rooms in (pairs of 14 ATTACK and 18 HEAL, replacements needed, a healer takes nearly all the extensions hold) |
+| `bankTeams`, `bankRaids` | 3, 1 | pairs at one bank at most; banks worked at the same time |
+| `bankMargin`, `haulerSlack` | 300, 50 | ticks of the bank's life the plan leaves unused; ticks the haulers are sent ahead |
+| `spawnEnergy` | 120000 | storage energy before the hub places its power spawn |
+| `processAbove` | 60000 | storage energy above which power is burnt |
+| `afterNuker` | true | a room builds and loads its nuker before its power spawn |
+| `operator` | true | off: no power creep is created or given powers (yours are still run) |
+| `operatorRenew` | 500 | ticks of life left at which it walks to the power spawn |
+| `operatorBuild` | GENERATE_OPS, OPERATE_EXTENSION, GENERATE_OPS, OPERATE_LAB, OPERATE_SPAWN, ... | the 25 powers in the order they are taken; one the creep's level does not allow yet is passed over until it does |
 
 ## Upgrade focus
 
@@ -1295,12 +1474,14 @@ Email: `Claimed room …`.
 | `empire.js` | Helpers, couriers, scouting, claiming |
 | `remote.js` | Remote mining: picking rooms, spawn requests, danger |
 | `industry.js` | Hub, mineral mining, terminal network, labs, boosts, factory, nukers |
+| `power.js` | Observers and power banks, bank teams, the power spawn, the operator (power creep) |
 | `adopt.js` | Memory migration and legacy creep adoption (a soldier without memory gets its kind from its body) |
 
 ## Console
 
 Every 100 ticks: `rooms=N/GCL creeps=N cpu~X/limit bucket=N` (plus `remotes=N`
-while rooms are mined remotely). Every 500 ticks a
+while rooms are mined remotely, `gpl=2+35%` once power has been burnt and
+`banks=W47N30:1340k` for a bank a team is at, with the hits it has left). Every 500 ticks a
 line per room (RCL, energy, storage, sites, downgrade timer, creeps by role).
 Warnings in orange, errors and safe mode in red.
 
@@ -1309,7 +1490,8 @@ Warnings in orange, errors and safe mode in red.
 War: see [War](#war) above. Claiming rooms: see [Colonizing](#colonizing).
 One room to RCL 8 first: see [Upgrade focus](#upgrade-focus).
 Remote rooms: see [Remote mining](#remote-mining). Hub, labs and boosts: see
-[Minerals, labs and the factory](#minerals-labs-and-the-factory).
+[Minerals, labs and the factory](#minerals-labs-and-the-factory). Power banks,
+the power spawn and the operator: see [Power](#power).
 
 Rooms:
 
@@ -1341,7 +1523,7 @@ Game.rooms.E11N36.controller.safeMode // ticks of safe mode left in the target (
 
 `config.js`: population caps, courier/terminal thresholds, the `focus` block
 (see [Upgrade focus](#settings-configfocus)), expansion gating,
-planner intervals, the `nuker` block (see [Nukers](#settings-confignuker)), `pixels`, `signature` (written on every controller a
+planner intervals, the `nuker` block (see [Nukers](#settings-confignuker)), the `power` block (see [Power](#settings-configpower)), `pixels`, `signature` (written on every controller a
 claimer, reserver, unclaimer or upgrader stands next to, unless it already
 carries ours), path visuals (`pathStyle`,
 `pathStyleWar`) and the `war` block (see [War settings](#settings-configwar)).

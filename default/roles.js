@@ -12,6 +12,7 @@ const remote = require('remote');
 const empire = require('empire');
 const industry = require('industry');
 const logistics = require('logistics');
+const power = require('power');
 
 const heap = util.heap;
 
@@ -2393,9 +2394,14 @@ function chemist(creep, m) {
     if (!startMove(creep, st, m, true)) idle(creep, st);
 }
 
+// Power bank teams: power.js decides and carries out; it borrows two helpers from here.
+const BANK_HELP = { recycle, homeState };
 const ROLES = {
     miner, hauler, upgrader, worker, courier, defender, claimer, scout, soldier, unclaimer,
     remoteMiner, remoteHauler, reserver, guard, mineralMiner, chemist, porter,
+    bankAttacker: (creep, m) => power.roles.bankAttacker(creep, m, BANK_HELP),
+    bankHealer: (creep, m) => power.roles.bankHealer(creep, m, BANK_HELP),
+    bankHauler: (creep, m) => power.roles.bankHauler(creep, m, BANK_HELP),
 };
 
 function run(creep) {

@@ -507,7 +507,8 @@ function travel(creep, target, opts) {
         heap.noPath[key] = (heap.noPath[key] || 0) + 1;
         // Walled in by our own construction at home. Abroad it is a routing dead end:
         // the creep keeps trying instead of being thrown away.
-        if (heap.noPath[key] > 60 && isOwned(creep.pos.roomName)) {
+        // (Not a power creep: it would be gone for eight hours.)
+        if (heap.noPath[key] > 60 && isOwned(creep.pos.roomName) && !creep.className) {
             warn(creep.name + ' is walled in at ' + creep.pos + '; recycling it');
             creep.suicide();
         }
@@ -547,6 +548,13 @@ function shoveIdleNeighbours(creep) {
         if (other === creep || !isIdle(other) || other.fatigue > 0) continue;
         const dir = stepAwayFrom(other, creep.pos);
         if (dir) other.move(dir);
+    }
+    // A power creep is not among FIND_MY_CREEPS, and it blocks a tile all the same.
+    for (const name in Game.powerCreeps) {
+        const pc = Game.powerCreeps[name];
+        if (!pc.pos || pc.pos.roomName !== creep.pos.roomName || !pc.pos.isNearTo(creep.pos) || !isIdle(pc)) continue;
+        const dir = stepAwayFrom(pc, creep.pos);
+        if (dir) pc.move(dir);
     }
 }
 

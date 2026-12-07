@@ -25,6 +25,12 @@ const W = {
     logs: [],
     notifications: [],
     pixels: 0,
+    power: 0,          // power processed so far (Game.gpl)
+    powerCreeps: {},   // name -> PowerCreep, spawned or not
+    observed: {},      // room -> tick an observer looked at it
+    fog: false,        // --fog: only rooms with our creeps, our controller or an observer's eye are in Game.rooms
+    credits: 0, orders: {}, deals: [],
+    pcCooldownMs: 0,   // real time a dead power creep waits before it can be spawned again (the game: 8 hours)
     stats: { spawned: 0, died: 0, built: {}, destroyed: 0 },
 };
 
@@ -149,7 +155,11 @@ class Tombstone extends RoomObject {
     constructor(x, y, r, store, ttl) { super(x, y, r); this.store = makeStore(() => Infinity, store); this.ticksToDecay = ttl; this.creep = null; }
 }
 class Ruin extends RoomObject {
-    constructor(x, y, r, store) { super(x, y, r); this.store = makeStore(() => Infinity, store); this.ticksToDecay = 500; }
+    constructor(x, y, r, store, type) {
+        super(x, y, r); this.store = makeStore(() => Infinity, store);
+        this.ticksToDecay = (type && C.RUIN_DECAY_STRUCTURES[type]) || 500;
+        this.structure = { structureType: type };
+    }
 }
 class ConstructionSite extends RoomObject {
     constructor(x, y, r, type) {
@@ -165,12 +175,14 @@ class ConstructionSite extends RoomObject {
     }
 }
 
-const HITS = { invaderCore: 100000, keeperLair: 1, spawn: 5000, extension: 1000, road: 5000, constructedWall: 300000000, rampart: 300000000, link: 1000, storage: 10000, tower: 3000, terminal: 3000, container: 250000, extractor: 500, lab: 500, observer: 500, nuker: 1000, factory: 1000, powerSpawn: 5000 };
+const HITS = { invaderCore: 100000, keeperLair: 1, spawn: 5000, extension: 1000, road: 5000, constructedWall: 300000000, rampart: 300000000, link: 1000, storage: 10000, tower: 3000, terminal: 3000, container: 250000, extractor: 500, lab: 500, observer: 500, nuker: 1000, factory: 1000, powerSpawn: 5000, powerBank: 2000000 };
 const CAPACITY = {
     spawn: () => 300, extension: s => C.EXTENSION_ENERGY_CAPACITY[s.room.controller ? s.room.controller.level : 0] || 50,
-    tower: () => 1000, link: () => 800, storage: () => 1000000, terminal: () => 300000, container: () => 2000,
+    tower: () => 1000, link: () => 800, storage: s => 1000000 + effectOf(s, C.PWR_OPERATE_STORAGE), terminal: () => 300000, container: () => 2000,
     lab: (s, res) => (res && res !== 'energy' ? C.LAB_MINERAL_CAPACITY : C.LAB_ENERGY_CAPACITY), factory: () => C.FACTORY_CAPACITY,
-    nuker: (s, res) => (!res || res === 'energy' ? C.NUKER_ENERGY_CAPACITY : res === 'G' ? C.NUKER_GHODIUM_CAPACITY : 0), powerSpawn: () => 5000,
+    nuker: (s, res) => (!res || res === 'energy' ? C.NUKER_ENERGY_CAPACITY : res === 'G' ? C.NUKER_GHODIUM_CAPACITY : 0),
+    powerSpawn: (s, res) => (!res || res === 'energy' ? C.POWER_SPAWN_ENERGY_CAPACITY : res === 'power' ? C.POWER_SPAWN_POWER_CAPACITY : 0),
+    powerBank: () => Infinity,
 };
 class Structure extends RoomObject {
     constructor(x, y, r, type, opts) {
@@ -181,12 +193,42 @@ class Structure extends RoomObject {
         // opts.owner: another player's structure (a leftover in our room, an invader core, an enemy base).
         this.owner = opts.neutral ? undefined : { username: opts.owner || MY_NAME };
         this.my = !opts.neutral && !opts.owner;
-        if (CAPACITY[type]) this.store = makeStore(res => CAPACITY[type](this, res), opts.store, type === 'lab' || type === 'nuker');
+        if (CAPACITY[type]) this.store = makeStore(res => CAPACITY[type](this, res), opts.store, type === 'lab' || type === 'nuker' || type === 'powerSpawn');
         if (type === 'link') this.cooldown = 0;
         if (type === 'terminal' || type === 'lab' || type === 'extractor' || type === 'factory') this.cooldown = 0;
         if (type === 'invaderCore') this.level = opts.level || 0;
         if (type === 'spawn') { this.name = opts.name; this.spawning = null; }
         if (type === 'rampart') this.isPublic = false;
+        if (type === 'powerBank') this.ticksToDecay = opts.ticksToDecay || C.POWER_BANK_DECAY;
+        if (type === 'factory') this.level = opts.level || undefined;
+    }
+    /** A power bank's load (StructurePowerBank.power). */
+    get power() { return this.structureType === 'powerBank' ? (this.store.power || 0) : undefined; }
+    // power spawn
+    processPower() {
+        if (this.structureType !== 'powerSpawn' || !this.my) return C.ERR_INVALID_TARGET;
+        if (!this.isActive()) return C.ERR_RCL_NOT_ENOUGH;
+        const n = 1 + effectOf(this, C.PWR_OPERATE_POWER);
+        const have = Math.min(n, this.store.power || 0);
+        if (have < 1 || (this.store.energy || 0) < have * C.POWER_SPAWN_ENERGY_RATIO) return C.ERR_NOT_ENOUGH_RESOURCES;
+        if (this._acted === W.time) return C.ERR_BUSY;
+        this._acted = W.time;
+        this.store.power -= have; if (!this.store.power) delete this.store.power;
+        this.store.energy -= have * C.POWER_SPAWN_ENERGY_RATIO;
+        const before = gplLevel();
+        W.power += have; W.stats.powerProcessed = (W.stats.powerProcessed || 0) + have;
+        if (gplLevel() > before) W.logs.push('GPL ' + gplLevel() + ' at tick ' + W.time);
+        return C.OK;
+    }
+    // observer
+    observeRoom(name) {
+        if (this.structureType !== 'observer' || !this.my) return C.ERR_INVALID_TARGET;
+        if (!this.isActive()) return C.ERR_RCL_NOT_ENOUGH;
+        if (typeof name !== 'string' || !/^[WE]\d+[NS]\d+$/.test(name)) return C.ERR_INVALID_ARGS;
+        const a = worldXY(this.pos.roomName), b = worldXY(name);
+        if (Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) > C.OBSERVER_RANGE && !effectOf(this, C.PWR_OPERATE_OBSERVER, true)) return C.ERR_NOT_IN_RANGE;
+        W.observed[name] = W.time + 1; W.stats.observed = (W.stats.observed || 0) + 1;
+        return C.OK;
     }
     get mineralType() {
         if (this.structureType !== 'lab') return undefined;
@@ -233,7 +275,8 @@ class Structure extends RoomObject {
         const creep = new Creep(this.pos.x, this.pos.y, this.pos.roomName, name, body.map(t => ({ type: t, hits: 100 })));
         creep.spawning = true; creep.ticksToLive = undefined;
         W.creeps[name] = creep; W.objects[creep.id] = creep;
-        this.spawning = { name, needTime: body.length * 3, remainingTime: body.length * 3, directions: opts && opts.directions, creep };
+        const need = Math.ceil(body.length * 3 * (effectOf(this, C.PWR_OPERATE_SPAWN) || 1));
+        this.spawning = { name, needTime: need, remainingTime: need, directions: opts && opts.directions, creep };
         W.stats.spawned++;
         return C.OK;
     }
@@ -243,7 +286,7 @@ class Structure extends RoomObject {
     }
     renewCreep() { return C.ERR_BUSY; }
     // tower
-    attack(t) { return this._towerAct(t, () => { if (t.hits != null) t.hits -= 300; }); }
+    attack(t) { return this._towerAct(t, () => { if (t.hits != null) t.hits -= 300 * (effectOf(this, C.PWR_OPERATE_TOWER) || 1); }); }
     heal(t) { return this._towerAct(t, () => { t.hits = Math.min(t.hitsMax, t.hits + 200); }); }
     repair(t) { return this._towerAct(t, () => { t.hits = Math.min(t.hitsMax, t.hits + 400); W.stats.towerRepairs = (W.stats.towerRepairs || 0) + 1; }); }
     _towerAct(t, fn) {
@@ -272,7 +315,7 @@ class Structure extends RoomObject {
         if (!this.isActive()) return C.ERR_RCL_NOT_ENOUGH;
         if (this.cooldown > 0) return C.ERR_TIRED;
         if (!C.RESOURCES_ALL.includes(res) || !(amount >= C.TERMINAL_MIN_SEND)) return C.ERR_INVALID_ARGS;
-        const fee = Game.market.calcTransactionCost(amount, this.pos.roomName, dest);
+        const fee = Math.ceil(Game.market.calcTransactionCost(amount, this.pos.roomName, dest) * (effectOf(this, C.PWR_OPERATE_TERMINAL) || 1));
         const needEnergy = fee + (res === 'energy' ? amount : 0);
         if ((this.store[res] || 0) < amount || (this.store.energy || 0) < needEnergy) return C.ERR_NOT_ENOUGH_RESOURCES;
         this.store[res] -= amount; this.store.energy = (this.store.energy || 0) - fee;
@@ -290,14 +333,16 @@ class Structure extends RoomObject {
         if (!a || !b || a.structureType !== 'lab' || b.structureType !== 'lab' || a === this || b === this) return C.ERR_INVALID_TARGET;
         if (this.pos.getRangeTo(a) > 2 || this.pos.getRangeTo(b) > 2) return C.ERR_NOT_IN_RANGE;
         const ta = a.mineralType, tb = b.mineralType;
-        if (!ta || !tb || a.store[ta] < C.LAB_REACTION_AMOUNT || b.store[tb] < C.LAB_REACTION_AMOUNT) return C.ERR_NOT_ENOUGH_RESOURCES;
+        // PWR_OPERATE_LAB on the lab that reacts: 2 to 10 units more a run, of each reagent too.
+        const amount = C.LAB_REACTION_AMOUNT + effectOf(this, C.PWR_OPERATE_LAB);
+        if (!ta || !tb || a.store[ta] < amount || b.store[tb] < amount) return C.ERR_NOT_ENOUGH_RESOURCES;
         const product = C.REACTIONS[ta] && C.REACTIONS[ta][tb];
         if (!product || (this.mineralType && this.mineralType !== product)) return C.ERR_INVALID_ARGS;
-        if ((this.store[product] || 0) + C.LAB_REACTION_AMOUNT > C.LAB_MINERAL_CAPACITY) return C.ERR_FULL;
-        a.store[ta] -= C.LAB_REACTION_AMOUNT; b.store[tb] -= C.LAB_REACTION_AMOUNT;
-        this.store[product] = (this.store[product] || 0) + C.LAB_REACTION_AMOUNT;
+        if ((this.store[product] || 0) + amount > C.LAB_MINERAL_CAPACITY) return C.ERR_FULL;
+        a.store[ta] -= amount; b.store[tb] -= amount;
+        this.store[product] = (this.store[product] || 0) + amount;
         this.cooldown = C.REACTION_TIME[product];
-        W.stats.reactions = W.stats.reactions || {}; W.stats.reactions[product] = (W.stats.reactions[product] || 0) + C.LAB_REACTION_AMOUNT;
+        W.stats.reactions = W.stats.reactions || {}; W.stats.reactions[product] = (W.stats.reactions[product] || 0) + amount;
         return C.OK;
     }
     boostCreep(creep, count) {
@@ -341,7 +386,7 @@ class Controller extends RoomObject {
         this.sign = o.sign ? { text: o.sign.text, username: MY_NAME } : undefined;
         this.reservation = o.reservation && o.reservation.endTime > W.time
             ? { username: o.reservation.user === ME ? MY_NAME : (o.reservation.username || 'other'), ticksToEnd: o.reservation.endTime - W.time } : undefined;
-        this.hits = undefined;
+        this.hits = undefined; this.isPowerEnabled = !!o.isPowerEnabled;
         this.upgradeBlocked = o.upgradeBlocked && o.upgradeBlocked > W.time ? o.upgradeBlocked - W.time : undefined;
         if (o.safeMode && o.safeMode > W.time) this.safeMode = o.safeMode - W.time;
     }
@@ -464,7 +509,7 @@ class Creep extends RoomObject {
     }
     withdraw(target, res, amount) {
         if (!target || !target.store) return C.ERR_INVALID_TARGET;
-        if (target.structureType === 'nuker' || target.structureType === 'invaderCore') return C.ERR_INVALID_TARGET;
+        if (target.structureType === 'nuker' || target.structureType === 'invaderCore' || target.structureType === 'powerBank') return C.ERR_INVALID_TARGET;
         if (!this.pos.isNearTo(target)) return C.ERR_NOT_IN_RANGE;
         // Somebody else's rampart on top locks the store.
         if (target.structureType && this.room.structures.some(s => s.structureType === 'rampart' && s.owner && !s.my && !s.isPublic && s.pos.x === target.pos.x && s.pos.y === target.pos.y)) return C.ERR_NOT_OWNER;
@@ -514,7 +559,7 @@ class Creep extends RoomObject {
         const e = this.store.energy || 0; if (!e) return C.ERR_NOT_ENOUGH_RESOURCES;
         const g = this._group('work'); if (g !== C.OK) return g;
         let n = Math.min(work, e);
-        if (ctrl.level === 8) { ctrl._up = ctrl._up || {}; const used = ctrl._up[W.time] || 0; n = Math.min(n, 15 - used); if (n <= 0) return C.ERR_FULL; ctrl._up[W.time] = used + n; }
+        if (ctrl.level === 8) { ctrl._up = ctrl._up || {}; const used = ctrl._up[W.time] || 0; n = Math.min(n, 15 + effectOf(ctrl, C.PWR_OPERATE_CONTROLLER) - used); if (n <= 0) return C.ERR_FULL; ctrl._up[W.time] = used + n; }
         // Boosted WORK parts add more progress for the same energy.
         const points = Math.floor(n * this._power('work', 'upgradeController') / work);
         this.store.energy -= n; ctrl.progress += points; W.stats.upgraded = (W.stats.upgraded || 0) + points; W.stats.upgradeEnergy = (W.stats.upgradeEnergy || 0) + n;
@@ -619,6 +664,173 @@ class Creep extends RoomObject {
     }
 }
 
+/* ---------------- Power ---------------- */
+function gplLevel() { return Math.floor(Math.pow(W.power / C.POWER_LEVEL_MULTIPLY, 1 / C.POWER_LEVEL_POW)); }
+function gplInfo() {
+    const level = gplLevel();
+    const base = Math.pow(level, C.POWER_LEVEL_POW) * C.POWER_LEVEL_MULTIPLY;
+    return { level, progress: W.power - base, progressTotal: Math.pow(level + 1, C.POWER_LEVEL_POW) * C.POWER_LEVEL_MULTIPLY - base };
+}
+/** What an active power effect on this object is worth (its `effect` value at that level), 0 without one; `flag`: just whether it is on. */
+function effectOf(o, power, flag) {
+    const e = o && o.effects && o.effects.find(x => x.power === power && x.ticksRemaining > 0);
+    if (!e) return 0;
+    if (flag) return 1;
+    const info = C.POWER_INFO[power];
+    return info.effect ? info.effect[e.level - 1] : 1;
+}
+function tickEffects(o) {
+    for (const e of o.effects) e.ticksRemaining--;
+    o.effects = o.effects.filter(e => e.ticksRemaining > 0);
+    if (!o.effects.length) o.effects = undefined;
+}
+function ctrl0(room) { return room.controller; }
+function usedPowerLevels() { let n = 0; for (const k in W.powerCreeps) n += W.powerCreeps[k].level + 1; return n; }
+
+/**
+ * A power creep (operator). It belongs to the account (Game.powerCreeps) whether spawned or
+ * not; spawned, it stands in a room like a creep without a body: it moves without fatigue
+ * and carries 100 units per level.
+ * Like the game's, it is not a Creep for the script: while the script runs (W.inScript) it
+ * has no body, fatigue or spawning, no getActiveBodyparts and none of a creep's actions, so
+ * code that treats it as a creep fails here as it would live.
+ */
+const NO_BODY = [];
+const CREEP_ONLY = ['attack', 'attackController', 'build', 'claimController', 'dismantle', 'generateSafeMode', 'getActiveBodyparts',
+    'harvest', 'heal', 'pull', 'rangedAttack', 'rangedHeal', 'rangedMassAttack', 'repair', 'reserveController', 'signController', 'upgradeController'];
+class PowerCreep extends Creep {
+    constructor(name, className) {
+        super(0, 0, 'none', name, []);
+        this._pc = true; this._key = '\u0000pc:' + name; this.className = className; this.level = 0; this.powers = {};
+        this.pos = undefined; this.ticksToLive = undefined; this.spawnCooldownTime = undefined; this.shard = undefined;
+        this.hitsMax = 1000; this._hits = 1000;
+        this.store = makeStore(() => 100 * (this.level + 1), {});
+    }
+    get hits() { return this._hits; }
+    set hits(v) { this._hits = v; }
+    get room() { return this.pos ? W.rooms[this.pos.roomName] : undefined; }
+    get memory() { Memory.powerCreeps = Memory.powerCreeps || {}; return Memory.powerCreeps[this.name] || (Memory.powerCreeps[this.name] = {}); }
+    set memory(v) { Memory.powerCreeps = Memory.powerCreeps || {}; Memory.powerCreeps[this.name] = v; }
+    get body() { return W.inScript ? undefined : NO_BODY; }
+    set body(v) { }
+    get fatigue() { return W.inScript ? undefined : 0; }
+    set fatigue(v) { }
+    get spawning() { return W.inScript ? undefined : false; }
+    set spawning(v) { }
+    _takeDamage(dmg) { this._hits -= dmg; return dmg; }
+    _need() { return this.pos ? C.OK : C.ERR_BUSY; }
+    move(d) { return this._need() || super.move(d); }
+    moveTo(a, b, c) { return this._need() || super.moveTo(a, b, c); }
+    transfer(a, b, c) { return this._need() || super.transfer(a, b, c); }
+    withdraw(a, b, c) { return this._need() || super.withdraw(a, b, c); }
+    pickup(a) { return this._need() || super.pickup(a); }
+    drop(a, b) { return this._need() || super.drop(a, b); }
+    suicide() { if (!this.pos) return C.ERR_BUSY; killCreep(this, false); return C.OK; }
+    static create(name, className) {
+        if (!name || W.powerCreeps[name]) return C.ERR_NAME_EXISTS;
+        if (className !== C.POWER_CLASS.OPERATOR) return C.ERR_INVALID_ARGS;
+        if (gplLevel() - usedPowerLevels() <= 0) return C.ERR_NOT_ENOUGH_RESOURCES;
+        const pc = new PowerCreep(name, className);
+        W.powerCreeps[name] = pc; W.objects[pc.id] = pc;
+        W.logs.push('power creep ' + name + ' created at tick ' + W.time);
+        return C.OK;
+    }
+    upgrade(power) {
+        const info = C.POWER_INFO[power];
+        if (!info || info.className !== this.className) return C.ERR_INVALID_ARGS;
+        if (gplLevel() - usedPowerLevels() <= 0) return C.ERR_NOT_ENOUGH_RESOURCES;
+        if (this.level >= C.POWER_CREEP_MAX_LEVEL) return C.ERR_FULL;
+        const cur = this.powers[power] ? this.powers[power].level : 0;
+        if (cur >= 5 || this.level < info.level[cur]) return C.ERR_FULL;
+        this.level++; this.powers[power] = { level: cur + 1, cooldown: this.powers[power] ? this.powers[power].cooldown : 0 };
+        this.hitsMax = 1000 * (this.level + 1); if (!this.pos) this._hits = this.hitsMax;
+        W.logs.push('power creep ' + this.name + ' level ' + this.level + ': power ' + power + ' -> ' + (cur + 1) + ' at tick ' + W.time);
+        return C.OK;
+    }
+    spawn(ps) {
+        if (!ps || ps.structureType !== 'powerSpawn' || !ps.my) return C.ERR_INVALID_TARGET;
+        if (!ps.isActive()) return C.ERR_RCL_NOT_ENOUGH;
+        if (this.pos) return C.ERR_BUSY;
+        if (this.spawnCooldownTime && this.spawnCooldownTime > Date.now()) return C.ERR_TIRED;
+        this.pos = new RoomPosition(ps.pos.x, ps.pos.y, ps.pos.roomName);
+        this.ticksToLive = C.POWER_CREEP_LIFE_TIME; this._hits = this.hitsMax; this.spawnCooldownTime = undefined; this.shard = 'sim';
+        ps.room.creeps.push(this); W.creeps[this._key] = this;
+        W.logs.push('power creep ' + this.name + ' spawned in ' + ps.pos.roomName + ' at tick ' + W.time);
+        return C.OK;
+    }
+    renew(t) {
+        if (!this.pos) return C.ERR_BUSY;
+        if (!t || (t.structureType !== 'powerSpawn' && t.structureType !== 'powerBank')) return C.ERR_INVALID_TARGET;
+        if (!this.pos.isNearTo(t)) return C.ERR_NOT_IN_RANGE;
+        this.ticksToLive = C.POWER_CREEP_LIFE_TIME; W.stats.pcRenewed = (W.stats.pcRenewed || 0) + 1; return C.OK;
+    }
+    enableRoom(ctrl) {
+        if (!this.pos) return C.ERR_BUSY;
+        if (!(ctrl instanceof Controller)) return C.ERR_INVALID_TARGET;
+        if (!this.pos.isNearTo(ctrl)) return C.ERR_NOT_IN_RANGE;
+        ctrl.isPowerEnabled = true; W.logs.push('power enabled in ' + ctrl.pos.roomName + ' at tick ' + W.time); return C.OK;
+    }
+    usePower(power, target) {
+        if (!this.pos) return C.ERR_BUSY;
+        const info = C.POWER_INFO[power]; const mine = this.powers[power];
+        if (!info) return C.ERR_INVALID_ARGS;
+        if (!mine || !mine.level) return C.ERR_NO_BODYPART;
+        const rc = this.room.controller;
+        if (rc && !rc.isPowerEnabled) return C.ERR_INVALID_ARGS;
+        if (mine.cooldown > 0) return C.ERR_TIRED;
+        if (this._acts.power === W.time) return C.ERR_BUSY;
+        const lvl = mine.level; const eff = info.effect ? info.effect[lvl - 1] : 1;
+        const ops = Array.isArray(info.ops) ? info.ops[lvl - 1] : (info.ops || 0);
+        if (info.range) {
+            if (!target || !target.pos) return C.ERR_INVALID_TARGET;
+            if (!this.pos.inRangeTo(target, info.range)) return C.ERR_NOT_IN_RANGE;
+        }
+        if ((this.store.ops || 0) < ops) return C.ERR_NOT_ENOUGH_RESOURCES;
+        const want = {
+            [C.PWR_OPERATE_SPAWN]: 'spawn', [C.PWR_OPERATE_TOWER]: 'tower', [C.PWR_OPERATE_STORAGE]: 'storage', [C.PWR_OPERATE_LAB]: 'lab',
+            [C.PWR_OPERATE_OBSERVER]: 'observer', [C.PWR_OPERATE_TERMINAL]: 'terminal', [C.PWR_OPERATE_POWER]: 'powerSpawn',
+            [C.PWR_OPERATE_CONTROLLER]: 'controller', [C.PWR_OPERATE_FACTORY]: 'factory',
+        }[power];
+        if (want && (!target || target.structureType !== want)) return C.ERR_INVALID_TARGET;
+        if (power === C.PWR_REGEN_SOURCE && !(target instanceof Source)) return C.ERR_INVALID_TARGET;
+        if (power === C.PWR_OPERATE_EXTENSION && !(target && ['storage', 'terminal', 'container'].includes(target.structureType))) return C.ERR_INVALID_TARGET;
+        // A stronger effect of the same power already on the target.
+        const on = target && target.effects && target.effects.find(e => e.power === power);
+        if (on && on.level > lvl) return C.ERR_FULL;
+        if (power === C.PWR_OPERATE_FACTORY && target.level && target.level !== lvl) return C.ERR_INVALID_TARGET;
+        if (power === C.PWR_GENERATE_OPS) {
+            const n = Math.min(eff, this.store.getFreeCapacity('ops'));
+            if (n > 0) this.store.ops = (this.store.ops || 0) + n;
+            if (eff - n > 0) dropResource(this.pos, 'ops', eff - n);
+            W.stats.ops = (W.stats.ops || 0) + eff;
+        } else if (power === C.PWR_OPERATE_EXTENSION) {
+            const room = this.room;
+            const ext = room.structures.filter(s => s.structureType === 'extension' && s.my && s.isActive());
+            let cap = 0; for (const e of ext) cap += e.store.getCapacity('energy');
+            let left = Math.min(target.store.energy || 0, Math.floor(cap * eff));
+            ext.sort((a, b) => a.pos.getRangeTo(target) - b.pos.getRangeTo(target));
+            let sent = 0;
+            for (const e of ext) { const n = Math.min(left, e.store.getFreeCapacity('energy')); if (n <= 0) continue; e.store.energy = (e.store.energy || 0) + n; left -= n; sent += n; if (left <= 0) break; }
+            target.store.energy -= sent; W.stats.extensionFill = (W.stats.extensionFill || 0) + sent;
+        } else {
+            const dur = Array.isArray(info.duration) ? info.duration[lvl - 1] : info.duration;
+            if (dur) {
+                target.effects = (target.effects || []).filter(e => e.power !== power);
+                target.effects.push({ power, effect: power, level: lvl, ticksRemaining: dur });
+            }
+            if (power === C.PWR_OPERATE_FACTORY) target.level = lvl;
+        }
+        if (ops) { this.store.ops -= ops; if (!this.store.ops) delete this.store.ops; }
+        mine.cooldown = info.cooldown; this._acts.power = W.time;
+        W.stats.powers = W.stats.powers || {}; W.stats.powers[power] = (W.stats.powers[power] || 0) + 1;
+        return C.OK;
+    }
+}
+for (const k of CREEP_ONLY) {
+    const inner = k === 'getActiveBodyparts' ? () => 0 : Creep.prototype[k];
+    Object.defineProperty(PowerCreep.prototype, k, { configurable: true, get() { return W.inScript ? undefined : inner; } });
+}
+
 /* ---------------- Room ---------------- */
 class Room {
     constructor(name, terrain) {
@@ -644,16 +856,18 @@ class Room {
             case C.FIND_MY_STRUCTURES: list = this.structures.filter(s => s.my).concat(this.controller && this.controller.my ? [this.controller] : []); break;
             case C.FIND_HOSTILE_STRUCTURES: list = this.structures.filter(s => s.owner && !s.my); break;
             case C.FIND_MY_SPAWNS: list = this.structures.filter(s => s.structureType === 'spawn' && s.my); break;
-            case C.FIND_CREEPS: list = this.creeps; break;
-            case C.FIND_MY_CREEPS: list = this.creeps.filter(c => c.my); break;
-            case C.FIND_HOSTILE_CREEPS: list = this.creeps.filter(c => !c.my); break;
+            case C.FIND_CREEPS: list = this.creeps.filter(c => !c._pc); break;
+            case C.FIND_MY_CREEPS: list = this.creeps.filter(c => c.my && !c._pc); break;
+            case C.FIND_HOSTILE_CREEPS: list = this.creeps.filter(c => !c.my && !c._pc); break;
+            case C.FIND_POWER_CREEPS: case C.FIND_MY_POWER_CREEPS: list = this.creeps.filter(c => c._pc); break;
+            case C.FIND_HOSTILE_POWER_CREEPS: list = []; break;
             case C.FIND_CONSTRUCTION_SITES: list = this.sites; break;
             case C.FIND_MY_CONSTRUCTION_SITES: list = this.sites.filter(s => s.my); break;
             case C.FIND_HOSTILE_CONSTRUCTION_SITES: list = this.sites.filter(s => !s.my); break;
             case C.FIND_DROPPED_RESOURCES: list = this.resources; break;
             case C.FIND_TOMBSTONES: list = this.tombstones; break;
             case C.FIND_RUINS: list = this.ruins; break;
-            case C.FIND_FLAGS: case C.FIND_NUKES: case C.FIND_POWER_CREEPS: case C.FIND_HOSTILE_SPAWNS: case C.FIND_DEPOSITS: list = []; break;
+            case C.FIND_FLAGS: case C.FIND_NUKES: case C.FIND_HOSTILE_SPAWNS: case C.FIND_DEPOSITS: list = []; break;
             default: throw new Error('find type not supported: ' + type);
         }
         W.stats.finds = (W.stats.finds || 0) + 1;
@@ -666,7 +880,10 @@ class Room {
         switch (look) {
             case C.LOOK_STRUCTURES: return this.structures.filter(at).concat(this.controller && at(this.controller) ? [this.controller] : []);
             case C.LOOK_CONSTRUCTION_SITES: return this.sites.filter(at);
-            case C.LOOK_CREEPS: return this.creeps.filter(at);
+            case C.LOOK_CREEPS: return this.creeps.filter(c => at(c) && !c._pc);
+            case 'powerCreep': return this.creeps.filter(c => at(c) && c._pc);
+            case C.LOOK_RUINS: return this.ruins.filter(at);
+            case C.LOOK_TOMBSTONES: return this.tombstones.filter(at);
             case C.LOOK_RESOURCES: case C.LOOK_ENERGY: return this.resources.filter(at);
             case C.LOOK_TERRAIN: return [this.terrain.get(x, y) === 1 ? 'wall' : this.terrain.get(x, y) === 2 ? 'swamp' : 'plain'];
             default: return [];
@@ -718,6 +935,11 @@ function strike(creep, t, dmg, direct) {
     if (!(dmg > 0)) return;
     const target = direct ? t : (coverOf(t) || t);
     target.hits -= dmg;
+    // A power bank returns half of every hit to the creep that dealt it.
+    if (target.structureType === 'powerBank' && creep instanceof Creep) {
+        creep._takeDamage(dmg * C.POWER_BANK_HIT_BACK);
+        W.stats.hitBack = (W.stats.hitBack || 0) + dmg * C.POWER_BANK_HIT_BACK;
+    }
     if (creep.my) {
         const kind = target.structureType || (target instanceof Creep ? 'creep' : 'other');
         W.stats.hit = W.stats.hit || {}; W.stats.hit[kind] = (W.stats.hit[kind] || 0) + dmg;
@@ -754,11 +976,21 @@ function destroyStructure(s, ruin) {
     if (s.structureType === 'spawn') delete W.spawns[s.name];
     W.stats.destroyed++;
     const left = storeCopy(s.store);
-    if (ruin && Object.keys(left).length) { const r = new Ruin(s.pos.x, s.pos.y, s.pos.roomName, left); room.ruins.push(r); W.objects[r.id] = r; }
+    if (ruin && Object.keys(left).length) { const r = new Ruin(s.pos.x, s.pos.y, s.pos.roomName, left, s.structureType); room.ruins.push(r); W.objects[r.id] = r; }
 }
 function killCreep(creep, recycled) {
     const room = W.rooms[creep.pos.roomName];
     room.creeps = room.creeps.filter(c => c !== creep);
+    if (creep._pc) {
+        // Not dead for good: back in the account, to be spawned again after the cooldown.
+        const left = storeCopy(creep.store);
+        if (Object.keys(left).length) { const t = new Tombstone(creep.pos.x, creep.pos.y, creep.pos.roomName, left, 500); room.tombstones.push(t); W.objects[t.id] = t; }
+        for (const k in left) delete creep.store[k];
+        delete W.creeps[creep._key]; creep.pos = undefined; creep.ticksToLive = undefined; creep.shard = undefined;
+        creep.spawnCooldownTime = Date.now() + W.pcCooldownMs;
+        W.logs.push('power creep ' + creep.name + ' died at tick ' + W.time);
+        return;
+    }
     delete W.creeps[creep.name]; delete W.objects[creep.id];
     if (!creep.spawning) {
         const left = storeCopy(creep.store);
@@ -915,11 +1147,12 @@ function loadRoom(name, dir) {
                 break;
             }
             case 'spawn': case 'extension': case 'tower': case 'storage': case 'terminal': case 'link': case 'lab': case 'extractor': case 'observer': case 'nuker': case 'factory': case 'powerSpawn':
-            case 'container': case 'road': case 'rampart': case 'constructedWall': case 'invaderCore': case 'keeperLair': {
-                const neutral = ['container', 'road', 'constructedWall'].includes(o.type);
+            case 'container': case 'road': case 'rampart': case 'constructedWall': case 'invaderCore': case 'keeperLair': case 'powerBank': {
+                const neutral = ['container', 'road', 'constructedWall', 'powerBank'].includes(o.type);
                 // Another player's structure: a leftover in a room of ours, an invader core, a keeper lair.
                 const foreign = !neutral && o.user !== ME;
-                obj = new Structure(o.x, o.y, name, o.type, { neutral, owner: foreign ? uname(o.user) : null, hits: o.hits, hitsMax: o.hitsMax, name: o.name, store: o.store, level: o.level });
+                obj = new Structure(o.x, o.y, name, o.type, { neutral, owner: foreign ? uname(o.user) : null, hits: o.hits, hitsMax: o.hitsMax, name: o.name, store: o.store, level: o.level,
+                    ticksToDecay: o.type === 'powerBank' && o.decayTime ? Math.max(1, o.decayTime - W.time) : undefined });
                 if (o.off != null) { obj._off = !!o.off; obj._offLevel = null; }
                 if (o.type === 'rampart') obj.isPublic = !!o.isPublic;
                 if (o.type === 'keeperLair') { obj.hits = undefined; obj.hitsMax = undefined; }
@@ -969,7 +1202,7 @@ function endTick() {
     // combat damage: anything shot to zero disappears
     for (const rn in W.rooms) {
         const room = W.rooms[rn];
-        for (const s of room.structures.slice()) if (s.hits != null && s.hits <= 0) { destroyStructure(s, false); W.logs.push(s.structureType + ' destroyed in ' + rn + ' at tick ' + W.time); }
+        for (const s of room.structures.slice()) if (s.hits != null && s.hits <= 0) { destroyStructure(s, s.structureType === 'powerBank'); W.logs.push(s.structureType + ' destroyed in ' + rn + ' at tick ' + W.time); }
         for (const c of room.creeps.slice()) if (c.my && c.hits <= 0) { killCreep(c, false); W.logs.push(c.name + ' killed in ' + rn + ' at tick ' + W.time); }
     }
     // moves: resolved simultaneously so creeps can follow and swap like the real engine
@@ -1057,6 +1290,7 @@ function endTick() {
         const c = W.creeps[name];
         if (c.spawning) continue;
         c.fatigue = Math.max(0, c.fatigue - 2 * c.getActiveBodyparts('move'));
+        if (c._pc) for (const k in c.powers) if (c.powers[k].cooldown > 0) c.powers[k].cooldown--;
         c.ticksToLive--;
         if (c.ticksToLive <= 0) killCreep(c, false);
     }
@@ -1086,6 +1320,8 @@ function endTick() {
             }
             if (s.structureType === 'spawn' && s.my && s.isActive() && !s.spawning && (s.store.energy || 0) < 300 && room.energyAvailable < 300) s.store.energy = (s.store.energy || 0) + 1;
             if (s.structureType === 'link' && s.cooldown > 0) s.cooldown--;
+            if (s.effects) tickEffects(s);
+            if (s.structureType === 'powerBank' && --s.ticksToDecay <= 0) { W.logs.push('power bank decayed in ' + rn + ' at tick ' + W.time); s.hits = 0; s._gone = true; }
             if ((s.structureType === 'terminal' || s.structureType === 'lab' || s.structureType === 'extractor' || s.structureType === 'factory') && s.cooldown > 0) s.cooldown--;
             // A lesser invader core keeps the controller reserved and wears down anyone else's reservation.
             if (s.structureType === 'invaderCore' && room.controller && !room.controller.owner) {
@@ -1097,7 +1333,18 @@ function endTick() {
             if (s.structureType === 'container' && W.time % 100 === 0) { s.hits -= 5000; if (s.hits <= 0) destroyStructure(s, false); }
             if (s.structureType === 'road' && W.time % 1000 === 0) { s.hits -= 100; if (s.hits <= 0) destroyStructure(s, false); }
         }
+        room.structures.filter(s => s._gone).forEach(s => destroyStructure(s, false));
+        if (ctrl0(room) && ctrl0(room).effects) tickEffects(ctrl0(room));
         for (const src of room.sources) {
+            // PWR_REGEN_SOURCE: 50 to 250 energy every 15 ticks while it lasts.
+            if (src.effects) {
+                const e = src.effects.find(x => x.power === C.PWR_REGEN_SOURCE);
+                if (e && (e.ticksRemaining % C.POWER_INFO[C.PWR_REGEN_SOURCE].period) === 0 && src.energy < src.energyCapacity) {
+                    const n = Math.min(src.energyCapacity - src.energy, C.POWER_INFO[C.PWR_REGEN_SOURCE].effect[e.level - 1]);
+                    src.energy += n; W.stats.regenerated = (W.stats.regenerated || 0) + n;
+                }
+                tickEffects(src);
+            }
             if (src.energy < src.energyCapacity) {
                 if (src.ticksToRegeneration == null) src.ticksToRegeneration = 300;
                 src.ticksToRegeneration--;
@@ -1115,7 +1362,7 @@ function endTick() {
         }
         for (const r of room.resources.slice()) { r.amount -= Math.ceil(r.amount / 1000); if (r.amount <= 0) removeResource(r); }
         for (const t of room.tombstones.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { room.tombstones = room.tombstones.filter(x => x !== t); delete W.objects[t.id]; } }
-        for (const t of room.ruins.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { room.ruins = room.ruins.filter(x => x !== t); delete W.objects[t.id]; } }
+        for (const t of room.ruins.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { for (const k in t.store) if (t.store[k] > 0) dropResource(t.pos, k, t.store[k]); room.ruins = room.ruins.filter(x => x !== t); delete W.objects[t.id]; } }
         const ctrl = room.controller;
         if (ctrl && ctrl.reservation) { ctrl.reservation.ticksToEnd--; if (ctrl.reservation.ticksToEnd <= 0) ctrl.reservation = undefined; }
         if (ctrl && ctrl.upgradeBlocked) { ctrl.upgradeBlocked--; if (ctrl.upgradeBlocked <= 0) ctrl.upgradeBlocked = undefined; }
@@ -1326,12 +1573,22 @@ function makeLost(roomName) {
     room.controller.my = false; room.controller.owner = undefined; room.controller.level = 0; room.controller.progress = 0; room.controller.sign = undefined;
     for (const c of room.creeps.slice()) killCreep(c, true);
 }
+/** --fog: is this room in Game.rooms this tick (one of our creeps or structures in it, or an observer looking)? */
+function visible(room) {
+    if (!W.fog) return true;
+    if (room.controller && room.controller.my) return true;
+    if (W.observed[room.name] === W.time) return true;
+    return room.creeps.some(c => c.my) || room.structures.some(s => s.my);
+}
 function makeGame() {
-    const rooms = {}; for (const n in W.rooms) rooms[n] = W.rooms[n];
+    const rooms = {}; for (const n in W.rooms) if (visible(W.rooms[n])) rooms[n] = W.rooms[n];
+    const creeps = {}; for (const n in W.creeps) if (!W.creeps[n]._pc) creeps[n] = W.creeps[n];
     return {
         time: W.time,
         rooms,
-        creeps: Object.assign({}, W.creeps),
+        creeps,
+        powerCreeps: Object.assign({}, W.powerCreeps),
+        gpl: gplInfo(),
         spawns: Object.assign({}, W.spawns),
         constructionSites: Object.assign({}, W.sites),
         structures: {},
@@ -1341,7 +1598,7 @@ function makeGame() {
             getUsed() { return Number(process.hrtime.bigint() - W.tickStart) / 1e6; },
             generatePixel() { if (W.bucket < 10000) return C.ERR_NOT_ENOUGH_RESOURCES; W.bucket -= 10000; W.pixels++; return C.OK; },
         },
-        getObjectById(id) { return W.objects[id] || null; },
+        getObjectById(id) { const o = W.objects[id]; if (!o) return null; if (W.fog && o.pos && W.rooms[o.pos.roomName] && !visible(W.rooms[o.pos.roomName])) return null; return o; },
         map: {
             describeExits(name) {
                 const room = W.rooms[name]; const out = {}; const w = worldXY(name);
@@ -1393,6 +1650,7 @@ function installGlobals() {
     global.PathFinder = PathFinder;
     global.Creep = Creep; global.Structure = Structure; global.Room = Room; global.Source = Source; global.Mineral = Mineral;
     global.StructureSpawn = Structure; global.ConstructionSite = ConstructionSite; global.Resource = Resource;
+    global.PowerCreep = PowerCreep; global.Ruin = Ruin; global.Tombstone = Tombstone;
     global._ = undefined;
 }
 
@@ -1410,4 +1668,15 @@ function addCore(roomName) {
     return s;
 }
 
-module.exports = { addCore, W, C, loadRoom, endTick, makeGame, installGlobals, RoomPosition, Room, Structure, Creep, Resource, PathFinder, blockingAt, spawnInvader, runInvaders, makeUnowned, makeLost, makeHostile };
+/** A power bank in a (highway) room: `power` units behind 2M hits, gone after `decay` ticks. */
+function addBank(roomName, x, y, power, decay) {
+    const room = W.rooms[roomName];
+    if (!room) throw new Error('--bank: room ' + roomName + ' is not loaded');
+    if (blockingAt(room, x, y)) throw new Error('--bank: ' + roomName + ' ' + x + ',' + y + ' is not free');
+    const s = new Structure(x, y, roomName, 'powerBank', { neutral: true, store: { power }, ticksToDecay: decay || C.POWER_BANK_DECAY });
+    room.structures.push(s); W.objects[s.id] = s;
+    W.logs.push('power bank (' + power + ') in ' + roomName + ' at ' + x + ',' + y + ' tick ' + W.time);
+    return s;
+}
+
+module.exports = { addBank, PowerCreep, gplInfo, addCore, W, C, loadRoom, endTick, makeGame, installGlobals, RoomPosition, Room, Structure, Creep, Resource, PathFinder, blockingAt, spawnInvader, runInvaders, makeUnowned, makeLost, makeHostile };

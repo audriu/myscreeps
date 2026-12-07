@@ -97,4 +97,46 @@ const C = {
     TOMBSTONE_DECAY_PER_PART: 5, RUIN_DECAY: 500, MAX_CONSTRUCTION_SITES: 100,
 };
 C.CONSTRUCTION_COST.extension = 3000;
+
+// Power: banks, the power spawn, power creeps (operators) and their powers.
+Object.assign(C, {
+    RESOURCE_OPS: 'ops',
+    MAX_CREEP_SIZE: 50,
+    POWER_BANK_HITS: 2000000, POWER_BANK_CAPACITY_MAX: 5000, POWER_BANK_CAPACITY_MIN: 500, POWER_BANK_DECAY: 5000, POWER_BANK_HIT_BACK: 0.5,
+    POWER_SPAWN_HITS: 5000, POWER_SPAWN_ENERGY_CAPACITY: 5000, POWER_SPAWN_POWER_CAPACITY: 100, POWER_SPAWN_ENERGY_RATIO: 50,
+    OBSERVER_RANGE: 10, RUIN_DECAY_STRUCTURES: { powerBank: 10 },
+    POWER_LEVEL_MULTIPLY: 1000, POWER_LEVEL_POW: 2, POWER_CREEP_SPAWN_COOLDOWN: 8 * 3600 * 1000, POWER_CREEP_MAX_LEVEL: 25, POWER_CREEP_LIFE_TIME: 5000,
+    POWER_CLASS: { OPERATOR: 'operator' },
+    PWR_GENERATE_OPS: 1, PWR_OPERATE_SPAWN: 2, PWR_OPERATE_TOWER: 3, PWR_OPERATE_STORAGE: 4, PWR_OPERATE_LAB: 5, PWR_OPERATE_EXTENSION: 6,
+    PWR_OPERATE_OBSERVER: 7, PWR_OPERATE_TERMINAL: 8, PWR_DISRUPT_SPAWN: 9, PWR_DISRUPT_TOWER: 10, PWR_DISRUPT_SOURCE: 11, PWR_SHIELD: 12,
+    PWR_REGEN_SOURCE: 13, PWR_REGEN_MINERAL: 14, PWR_DISRUPT_TERMINAL: 15, PWR_OPERATE_POWER: 16, PWR_FORTIFY: 17, PWR_OPERATE_CONTROLLER: 18,
+    PWR_OPERATE_FACTORY: 19,
+    ERR_NOT_ENOUGH_POWER: -6, ERR_INVALID_LEVEL: -14,
+    // Market.
+    ORDER_SELL: 'sell', ORDER_BUY: 'buy', MARKET_FEE: 0.05,
+});
+const L = [0, 2, 7, 14, 22];
+C.POWER_INFO = {
+    1: { className: 'operator', level: L, cooldown: 50, effect: [1, 2, 4, 6, 8] },
+    2: { className: 'operator', level: L, cooldown: 300, duration: 1000, range: 3, ops: 100, effect: [0.9, 0.7, 0.5, 0.35, 0.2] },
+    3: { className: 'operator', level: L, cooldown: 10, duration: 100, range: 3, ops: 10, effect: [1.1, 1.2, 1.3, 1.4, 1.5] },
+    4: { className: 'operator', level: L, cooldown: 800, duration: 1000, range: 3, ops: 100, effect: [500000, 1000000, 2000000, 4000000, 7000000] },
+    5: { className: 'operator', level: L, cooldown: 50, duration: 1000, range: 3, ops: 10, effect: [2, 4, 6, 8, 10] },
+    6: { className: 'operator', level: L, cooldown: 50, range: 3, ops: 2, effect: [0.2, 0.4, 0.6, 0.8, 1.0] },
+    7: { className: 'operator', level: L, cooldown: 400, duration: [200, 400, 600, 800, 1000], range: 3, ops: 10 },
+    8: { className: 'operator', level: L, cooldown: 500, duration: 1000, range: 3, ops: 100, effect: [0.9, 0.8, 0.7, 0.6, 0.5] },
+    9: { className: 'operator', level: L, cooldown: 5, range: 20, ops: 10, duration: [1, 2, 3, 4, 5] },
+    10: { className: 'operator', level: L, cooldown: 0, duration: 5, range: 50, ops: 10, effect: [0.9, 0.8, 0.7, 0.6, 0.5] },
+    11: { className: 'operator', level: L, cooldown: 100, range: 3, ops: 100, duration: [100, 200, 300, 400, 500] },
+    12: { className: 'operator', level: L, effect: [5000, 10000, 15000, 20000, 25000], duration: 50, cooldown: 20, energy: 100 },
+    13: { className: 'operator', level: [10, 11, 12, 14, 22], cooldown: 100, duration: 300, range: 3, effect: [50, 100, 150, 200, 250], period: 15 },
+    14: { className: 'operator', level: [10, 11, 12, 14, 22], cooldown: 100, duration: 100, range: 3, effect: [2, 4, 6, 8, 10], period: 10 },
+    15: { className: 'operator', level: [20, 21, 22, 23, 24], cooldown: 8, duration: 10, range: 50, ops: [50, 40, 30, 20, 10] },
+    16: { className: 'operator', level: [10, 11, 12, 14, 22], cooldown: 800, range: 3, duration: 1000, ops: 200, effect: [1, 2, 3, 4, 5] },
+    17: { className: 'operator', level: L, cooldown: 5, range: 3, ops: 5, duration: [1, 2, 3, 4, 5] },
+    18: { className: 'operator', level: [20, 21, 22, 23, 24], cooldown: 800, range: 3, duration: 1000, ops: 200, effect: [10, 20, 30, 40, 50] },
+    19: { className: 'operator', level: L, cooldown: 800, range: 3, duration: 1000, ops: 100 },
+};
+C.CONSTRUCTION_COST.observer = C.CONSTRUCTION_COST.observer || 8000;
+C.CONSTRUCTION_COST.powerSpawn = C.CONSTRUCTION_COST.powerSpawn || 100000;
 module.exports = C;

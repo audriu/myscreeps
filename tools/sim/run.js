@@ -1,4 +1,4 @@
-/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--data=DIR]
+/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--dump=path] [--bank=ROOM:X,Y:POWER[:TICK[:DECAY]]] [--fog] [--power=N] [--cfg=path=JSON] [--data=DIR]
  * Room data comes from tools/sim/data (see fetch.js). */
 const fs = require('fs');
 const path = require('path');
@@ -47,6 +47,13 @@ for (const a of args.filter(a => a.startsWith('--give='))) {
     if (!dest) throw new Error('--give: no storage or terminal of ours in ' + room.name);
     for (const kv of spec.slice(spec.indexOf(':') + 1).split(',')) { const [k, v] = kv.split('='); dest.store[k] = (dest.store[k] || 0) + +v; }
 }
+// --fog: Game.rooms holds only rooms with our creeps or structures in them, or an observer looking (the game's fog of war).
+if (args.includes('--fog')) W.fog = true;
+// --power=N: power the account has processed already (N = 4000 is Global Power Level 2).
+const powerArg = args.find(a => a.startsWith('--power='));
+if (powerArg) W.power = +powerArg.split('=')[1];
+// --bank=ROOM:X,Y:POWER[:TICK[:DECAY]]: a power bank appears in that room at TICK (1), DECAY ticks to live (5000).
+const bankArgs = args.filter(a => a.startsWith('--bank=')).map(a => { const [room, xy, power, tick, decay] = a.slice(7).split(':'); const [x, y] = xy.split(',').map(Number); return { room, x, y, power: +power, tick: +tick || 1, decay: +decay || 0 }; });
 const hubArg = args.find(a => a.startsWith('--hub='));         // --hub=ROOM (Memory.empire.hub from tick 1)
 const focusArg = args.find(a => a.startsWith('--focus='));     // --focus=ROOM (Memory.empire.focus from tick 1)
 const armoryArg = args.find(a => a.startsWith('--armory='));   // --armory=ROOM:X,Y[:TICK] (Memory.rooms[ROOM].armory from tick 1, deleted at TICK)
@@ -69,6 +76,13 @@ const consoleProxy = { log: (...a) => { const s = a.join(' ').replace(/<[^>]+>/g
 
 global.Memory = {};
 let memoryJson = '{}';
+// --cfg=power.afterNuker=false: a setting of the script's config.js for this run (repeat the flag for several).
+for (const a of args.filter(a => a.startsWith('--cfg='))) {
+    const spec = a.slice(6); const keys = spec.slice(0, spec.indexOf('=')).split('.'); const last = keys.pop();
+    let o = req('config'); for (const k of keys) o = o[k];
+    if (!o || !(last in o)) throw new Error('--cfg: config.js has no ' + spec.slice(0, spec.indexOf('=')));
+    o[last] = JSON.parse(spec.slice(spec.indexOf('=') + 1));
+}
 const main = req('main');
 const cpuSamples = [];
 let errors = 0;
@@ -90,6 +104,9 @@ function industry(room) {
     if (labs.length) parts.push('labs=[' + labs.map(l => (l.mineralType ? l.mineralType + ':' + l.store[l.mineralType] : '-') + '/' + (l.store.energy || 0)).join(' ') + ']');
     const fac = room.structures.find(s => s.structureType === 'factory' && s.my);
     if (fac) parts.push('factory=' + JSON.stringify(Object.assign({}, fac.store)));
+    const ps = room.structures.find(s => s.structureType === 'powerSpawn' && s.my);
+    if (ps) parts.push('powerSpawn=' + (ps.store.power || 0) + 'p/' + (ps.store.energy || 0) + 'e');
+    if (room.structures.some(s => s.structureType === 'observer' && s.my)) parts.push('observer');
     const nk = room.structures.find(s => s.structureType === 'nuker' && s.my);
     if (nk) parts.push('nuker=' + (nk.store.energy || 0) + 'e/' + (nk.store.G || 0) + 'G');
     const left = room.structures.filter(s => s.owner && !s.my && s.store && Object.keys(other(s.store)).length + (s.store.energy > 0 ? 1 : 0) > 0);
@@ -104,10 +121,13 @@ function snapshot(tag) {
         const room = W.rooms[rn];
         const ctrl = room.controller;
         const byRole = {};
-        for (const c of room.creeps) { if (c.spawning) continue; const r = ((Memory.creeps || {})[c.name] || {}).role || '?'; byRole[r] = (byRole[r] || 0) + 1; }
+        for (const c of room.creeps) { if (c.spawning) continue; const r = c._pc ? 'powerCreep' : ((Memory.creeps || {})[c.name] || {}).role || '?'; byRole[r] = (byRole[r] || 0) + 1; }
         // Transit rooms (highways, unclaimed rooms): who is standing in them, and what a remote mine looks like.
         if (!ctrl || (!ctrl.my && !ctrl.owner)) {
             const core = room.structures.some(s => s.structureType === 'invaderCore');
+            const pb = room.structures.find(s => s.structureType === 'powerBank');
+            const lying = room.resources.filter(r => r.resourceType === 'power').reduce((a, r) => a + r.amount, 0) + room.ruins.reduce((a, r) => a + (r.store.power || 0), 0);
+            if (pb || lying) console.log(`[${tag}] ${rn} bank=${pb ? pb.store.power + 'p hits=' + pb.hits + ' decay=' + pb.ticksToDecay : 'broken'} lying=${lying} inRoom=${JSON.stringify(byRole)}`);
             if (Object.keys(byRole).length || (ctrl && ctrl.reservation) || core) console.log(`[${tag}] ${rn} transit inRoom=${JSON.stringify(byRole)}` + (ctrl ? ` reserved=${ctrl.reservation ? ctrl.reservation.username + ':' + ctrl.reservation.ticksToEnd : '-'}` : '') + (core ? ' CORE' : '') + (ctrl ? ` sign=${ctrl.sign ? ctrl.sign.text : '-'}` : '') + ` sources=${room.sources.map(s => s.energy + '/' + s.energyCapacity).join(',')} containers=${room.structures.filter(s => s.structureType === 'container').map(c => c.store.energy || 0).join(',')} sites=${room.sites.length} dropped=${room.resources.reduce((a, r) => a + r.amount, 0)} mined=${(W.stats.remote || {})[rn] || 0}`);
             continue;
         }
@@ -129,6 +149,7 @@ for (let i = 0; i < ticks; i++) {
     global.Game = E.makeGame();
     global.Memory = JSON.parse(memoryJson);
     W.tickStart = process.hrtime.bigint();
+    for (const b of bankArgs) if (i + 1 === b.tick) E.addBank(b.room, b.x, b.y, b.power, b.decay);
     if (invadeArg) { const [, spec] = invadeArg.split('='); const [room, tick, big] = spec.split(':'); if (i + 1 === +tick) { const dis = big === 'dis'; E.spawnInvader(room, dis ? Array(25).fill('work').concat(Array(25).fill('move')) : big ? ['tough','tough','tough','tough','attack','attack','attack','attack','attack','attack','heal','heal','move','move','move','move','move','move','move','move'] : null); if (big && !dis) E.spawnInvader(room, null); if (dis) for (let n = 0; n < 2; n++) E.spawnInvader(room, Array(25).fill('work').concat(Array(25).fill('move'))); } }
     if (gclRaiseArg && i + 1 === +gclRaiseArg.split('=')[1]) W.gcl++;
     if (warArg) { const [room, tick] = warArg.split('=')[1].split(':'); if (i === 0) Memory.war = { muster: !args.includes('--nomuster') }; if (i + 1 === +tick) { Memory.war = Memory.war || {}; Memory.war.target = room; if (args.includes('--go')) Memory.war.go = W.time; } }
@@ -159,7 +180,9 @@ for (let i = 0; i < ticks; i++) {
             const exits = (Memory.rooms[room.name] && Memory.rooms[room.name].plan && Memory.rooms[room.name].plan.exits || {})[sp.id];
             console.log(`   DIAG ${W.time} ${sn} blocked; exits=${JSON.stringify(exits)} near=${near.join(' ')}`); } }
     }
+    W.inScript = true;
     try { main.loop(); } catch (e) { errors++; console.log('!! loop exception at ' + W.time + ': ' + (e.stack || e)); if (errors > 20) break; }
+    W.inScript = false;
     const used = Number(process.hrtime.bigint() - W.tickStart) / 1e6;
     cpuSamples.push(used);
     W.bucket = Math.min(10000, W.bucket + Math.max(-W.bucket, W.cpuLimit - used));
@@ -168,13 +191,19 @@ for (let i = 0; i < ticks; i++) {
     if (traceEvery && (i + 1) % traceEvery === 0) {
         for (const n in W.creeps) {
             const c = W.creeps[n]; const m = (Memory.creeps || {})[n] || {};
-            console.log(`   T${W.time} ${n.padEnd(30)} ${m.role || '?'} @${c.pos.roomName}:${c.pos.x},${c.pos.y} e=${c.store.energy || 0}/${c.store.getCapacity()} fat=${c.fatigue} ttl=${c.ticksToLive} work=${m.working} task=${m.task || ''} tk=${m.tk || ''} t=${m.t ? (W.objects[m.t] ? (W.objects[m.t].structureType || W.objects[m.t].constructor.name) + '@' + W.objects[m.t].pos.x + ',' + W.objects[m.t].pos.y : 'gone') : ''} spawning=${c.spawning} mv=${c._moveIntent ? c._moveIntent.x + ',' + c._moveIntent.y : '-'}`);
+            console.log(`   T${W.time} ${(c._pc ? 'power:' + c.name : n).padEnd(30)} ${c._pc ? c.className : m.role || '?'} @${c.pos.roomName}:${c.pos.x},${c.pos.y} e=${c.store.energy || 0}/${c.store.getCapacity()} fat=${c.fatigue} ttl=${c.ticksToLive} work=${m.working} task=${m.task || ''} tk=${m.tk || ''} t=${m.t ? (W.objects[m.t] ? (W.objects[m.t].structureType || W.objects[m.t].constructor.name) + '@' + W.objects[m.t].pos.x + ',' + W.objects[m.t].pos.y : 'gone') : ''} spawning=${c.spawning} mv=${c._moveIntent ? c._moveIntent.x + ',' + c._moveIntent.y : '-'}`);
         }
     }
     E.endTick();
     if (!quiet && (i + 1) % Math.max(100, Math.floor(ticks / 10)) === 0) snapshot('t+' + (i + 1));
 }
 snapshot('end');
+if (W.power || Object.keys(W.powerCreeps).length) console.log('power: gpl=' + JSON.stringify(E.gplInfo()) + ' creeps=' + Object.values(W.powerCreeps).map(p => `${p.name} L${p.level} ${JSON.stringify(Object.fromEntries(Object.entries(p.powers).map(([k, v]) => [k, v.level])))} ${p.pos ? '@' + p.pos.roomName + ':' + p.pos.x + ',' + p.pos.y + ' ttl=' + p.ticksToLive + ' ops=' + (p.store.ops || 0) : 'unspawned'}`).join('; '));
+// --dump=path.to.key: print that part of Memory at the end (repeat the flag for several).
+for (const a of args.filter(a => a.startsWith('--dump='))) {
+    let o = JSON.parse(memoryJson); for (const k of a.slice(7).split('.')) o = o == null ? o : o[k];
+    console.log('Memory.' + a.slice(7) + ' = ' + JSON.stringify(o));
+}
 const avg = cpuSamples.reduce((a, b) => a + b, 0) / cpuSamples.length;
 const max = Math.max(...cpuSamples);
 console.log(`\nsim: ticks=${ticks} errors=${errors} avgMs=${avg.toFixed(2)} maxMs=${max.toFixed(1)} memoryBytes=${memoryJson.length} stats=${JSON.stringify(W.stats)}`);

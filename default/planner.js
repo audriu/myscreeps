@@ -13,6 +13,7 @@ const util = require('util');
 const defense = require('defense');
 const mincut = require('mincut');
 const industry = require('industry');
+const power = require('power');
 
 const PLAN = config.planner;
 
@@ -971,6 +972,17 @@ function placeAll(room, st, ctx) {
         if (placeNear(ctx, STRUCTURE_SPAWN, ctx.anchor, 2, 6, { minLanes: 4 }) ||
             placeNear(ctx, STRUCTURE_SPAWN, ctx.anchor, 2, 10, { minLanes: 3 })) spend(1);
         else break;
+    }
+    if (used()) return;
+
+    // Observer and power spawn at RCL8 (power.js): the observer as soon as the storage can pay
+    // for it, the power spawn in the hub once there is power to burn; both near the storage.
+    if (st.storage && allowed(STRUCTURE_OBSERVER, rcl) > have(ctx, STRUCTURE_OBSERVER) && power.wantsObserver(st)) {
+        if (placeNear(ctx, STRUCTURE_OBSERVER, st.storage.pos, 3, 10)) spend(1);
+    }
+    if (used()) return;
+    if (st.storage && allowed(STRUCTURE_POWER_SPAWN, rcl) > have(ctx, STRUCTURE_POWER_SPAWN) && power.wantsSpawn(st)) {
+        if (placeNear(ctx, STRUCTURE_POWER_SPAWN, st.storage.pos, 1, 6)) spend(1);
     }
     if (used()) return;
 

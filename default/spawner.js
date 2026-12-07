@@ -293,7 +293,7 @@ function wants(room, st) {
             have: alive(st.creeps.chemist || [], warLabs ? 100 : 30),
             priority: warLabs ? config.war.priority + 10 : 420,
             shrink: false,
-            body: e => bodies.chemist(Math.min(e, chem > 1 ? 1200 : 600)),
+            body: e => bodies.chemist(Math.min(e, chem > 2 ? 2400 : chem > 1 ? 1200 : 600)),
         });
     }
 
@@ -434,27 +434,29 @@ function run(room, st) {
     const list = wants(room, st);
     list.sort((a, b) => b.priority - a.priority);
     const rh = util.roomHeap(room.name);
+    // What the room holds, less what a spawn took earlier in this tick.
+    let energy = st.energy;
 
     for (let i = 0; i < list.length; i++) {
         const w = list[i];
         if (w.have >= w.count) continue;
-        if (w.minEnergy && st.energy < w.minEnergy) {
+        if (w.minEnergy && energy < w.minEnergy) {
             if (!rh.needEnergy) rh.needEnergy = w.minEnergy;
             return;
         }
 
-        let budget = w.shrink ? st.energy : st.cap;
+        let budget = w.shrink ? energy : st.cap;
         if (w.energyCap) budget = Math.min(budget, w.energyCap);
         let body = w.body(budget);
         if (!body || !body.length) continue;
         let cost = util.bodyCost(body);
         if (!rh.needEnergy) rh.needEnergy = w.shrink ? Math.min(cost, st.cap) : cost;
 
-        if (cost > st.energy) {
+        if (cost > energy) {
             if (w.shrink) {
-                body = w.body(st.energy);
+                body = w.body(energy);
                 cost = util.bodyCost(body);
-                if (cost > st.energy) {
+                if (cost > energy) {
                     markStarved(rh, w);
                     return;
                 }
@@ -464,10 +466,10 @@ function run(room, st) {
                     rh.waitSince = Game.time;
                 }
                 // Starved for too long: take what we can get (but never a useless stub).
-                if (Game.time - rh.waitSince > 250 && st.energy >= Math.max(300, Math.min(cost, st.cap) * 0.4)) {
-                    body = w.body(st.energy);
+                if (Game.time - rh.waitSince > 250 && energy >= Math.max(300, Math.min(cost, st.cap) * 0.4)) {
+                    body = w.body(energy);
                     cost = util.bodyCost(body);
-                    if (cost > st.energy) {
+                    if (cost > energy) {
                         markStarved(rh, w);
                         return;
                     }
@@ -489,6 +491,7 @@ function run(room, st) {
             util.log(room.name + ': spawning ' + name + ' (' + body.length + ' parts, ' + cost + 'e)' +
                 (w.home && w.home !== room.name ? ' for ' + w.home : ''));
             w.have++;
+            energy -= cost;
             if (!usable.length) return;
         } else {
             if (!rh.spawnErrAt || Game.time - rh.spawnErrAt > 100) {

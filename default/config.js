@@ -191,6 +191,10 @@ module.exports = {
         minerEnergy: 1500,      // energy for the miner's body (2 WORK : 1 MOVE)
         // Terminal network.
         hubCap: 60000,          // the hub takes each resource up to this much (storage + terminal)
+        // ... and its storage holds this much at most of everything that is not energy, so energy
+        // keeps its room. Near that mark nothing more is sent to the hub; above it the largest piles
+        // of base minerals and first-tier compounds go back out to the emptiest storage.
+        hubMax: 800000,
         batteryCap: 300000,     // ... and this many batteries
         terminalMax: 100000,    // non-energy a terminal away from the hub holds at most
         batch: 5000,            // largest single shipment
@@ -254,6 +258,51 @@ module.exports = {
         buildEnergy: 150000,    // storage energy before the planner places the nuker (it costs 100k)
         fillAbove: 100000,      // storage energy kept back from the nuker
         beforeFocus: true,      // a donor of the upgrade focus fills its nuker before it gives (false: gives first)
+    },
+
+    // Power (power.js). Observers watch the highways for power banks, teams of an attacker
+    // and a healer break them (a bank returns half of every hit) and haulers carry the power
+    // home; the hub's power spawn turns power and energy into Global Power Level; each level
+    // goes into an operator (power creep) that works in the hub. Everything waits for RCL8:
+    // the observer and the power spawn are RCL8 structures.
+    //   Memory.empire.banks                what is known of banks (room -> power, hits, team)
+    //   Memory.empire.banks.W10N5.skip = Game.time + 5000     leave that bank alone
+    //   Memory.empire.noBanks = true       no new teams (one that is out finishes)
+    //   Memory.empire.noBurn = true        the power spawn is not loaded; the power waits in the storage
+    power: {
+        enabled: true,
+        observerEnergy: 20000,  // storage energy before an RCL8 room places its observer (it costs 8k)
+        spawnEnergy: 120000,    // ... and before the hub places its power spawn (100k), once there is power to burn
+        scanRange: 5,           // an observer watches the highway rooms this many rooms around it (10 at most)
+        scanEvery: 3,           // ticks between two looks
+        banks: true,            // false: banks are recorded, nobody is sent
+        bankRange: 4,           // rooms by road from the base to the bank at most
+        bankMinPower: 2000,     // smaller banks are left alone
+        bankStock: 6000,        // no new team while this much power waits to be burnt (each one costs 50 energy)
+        bankMinEnergy: 60000,   // storage energy a base needs to send a team (three pairs and their haulers cost 40k)
+        // Only RCL8 rooms send teams: there a pair deals 600 a tick and three pairs break a bank
+        // in one lifetime. An RCL7 room (420 a tick, 5400 energy for one healer) may be let in
+        // with 7; it needs replacements and takes much longer to fill its extensions for them.
+        bankMinRcl: 8,
+        bankTeams: 3,           // pairs at one bank at most (also limited by the free tiles around it)
+        bankRaids: 1,           // banks worked at the same time
+        bankMargin: 300,        // ticks of the bank's life the plan leaves unused
+        haulerSlack: 50,        // ticks the haulers are sent ahead of the last hit
+        processAbove: 60000,    // storage energy above which the power spawn burns power (50 energy each)
+        // A room first builds and loads its nuker (config.nuker), then its power spawn: that job
+        // ends, this one never does. false: the power spawn first, the nuker with what is left.
+        afterNuker: true,
+        operator: true,         // false: no power creep is created or given powers (yours are still run)
+        operatorRenew: 500,     // ticks of life left at which it walks to the power spawn (a renewal is free)
+        // Powers in the order they are taken, one per level. An entry the creep's level does not
+        // allow yet is passed over until it does (REGEN_SOURCE opens at level 10).
+        operatorBuild: [
+            PWR_GENERATE_OPS, PWR_OPERATE_EXTENSION, PWR_GENERATE_OPS, PWR_OPERATE_LAB, PWR_OPERATE_SPAWN,
+            PWR_OPERATE_LAB, PWR_OPERATE_TOWER, PWR_GENERATE_OPS, PWR_OPERATE_EXTENSION, PWR_OPERATE_STORAGE,
+            PWR_REGEN_SOURCE, PWR_REGEN_SOURCE, PWR_REGEN_SOURCE, PWR_OPERATE_POWER, PWR_REGEN_SOURCE,
+            PWR_GENERATE_OPS, PWR_OPERATE_LAB, PWR_OPERATE_LAB, PWR_OPERATE_EXTENSION, PWR_OPERATE_SPAWN,
+            PWR_OPERATE_CONTROLLER, PWR_OPERATE_CONTROLLER, PWR_OPERATE_CONTROLLER, PWR_OPERATE_CONTROLLER, PWR_OPERATE_CONTROLLER,
+        ],
     },
 
     terminal: {

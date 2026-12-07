@@ -91,6 +91,20 @@ Memory.rooms.W46N29.armory = { x: 25, y: 10 }
 delete Memory.rooms.W46N29.armory
 ```
 
+## Power
+
+Automatic at RCL 8: observers watch the highways, teams of an attacker and a
+healer break power banks and haulers bring the power home, the hub's power
+spawn burns it with spare energy (after the room's nuker is loaded), and each
+Global Power Level goes into the operator `operator1`, which works in the hub.
+What it costs, the console switches and the settings are in
+[default/README.md#power](default/README.md#power).
+
+```js
+Memory.empire.noBanks = true    // no new bank teams
+Memory.empire.noBurn = true     // keep the energy: the power waits in the storage
+```
+
 ## Deploy
 
 Pushing to `main` deploys: the Screeps GitHub integration

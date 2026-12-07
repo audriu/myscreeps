@@ -176,13 +176,31 @@ function mineralMiner(energy) {
     return assemble({ work: units * 2, move: units });
 }
 
-/** Chemist: carries between storage, terminal, labs and factory, a few tiles at a time. */
+/** Chemist: carries between storage, terminal, labs, factory and power spawn, a few tiles at a time. */
 function chemist(energy) {
-    const units = util.clamp(Math.floor(Math.max(150, energy) / 150), 1, 8);
+    const units = util.clamp(Math.floor(Math.max(150, energy) / 150), 1, 16);
     return assemble({ carry: units * 2, move: units });
 }
 
+/**
+ * Power bank team (power.js). The healer: HEAL/MOVE pairs, as many as the energy buys (25).
+ * The attacker: ATTACK/MOVE pairs, as many as that healer can keep alive (the bank returns
+ * 15 damage for every ATTACK part, a HEAL part mends 12), sized from the same energy.
+ */
+function bankHealer(energy) {
+    const units = util.clamp(Math.floor(energy / 300), 1, 25);
+    return assemble({ heal: units, move: units });
+}
+
+function bankAttacker(energy) {
+    const heal = util.clamp(Math.floor(energy / 300), 1, 25);
+    const units = util.clamp(Math.floor(heal * HEAL_POWER / (ATTACK_POWER * POWER_BANK_HIT_BACK)), 1, 25);
+    return assemble({ attack: units, move: units });
+}
+
 module.exports = {
+    bankHealer,
+    bankAttacker,
     mineralMiner,
     chemist,
     remoteMiner,

@@ -111,7 +111,40 @@ function shippable(st, r) {
     if (!hub || hub.name === st.name || !hub.terminal) return false;
     // Ghodium for the room's own nuker stays.
     if (stock(st, r) <= nukerNeed(st, r)) return false;
+    if (!hubOpen(hub)) return false;
     return stock(hub, r) < (r === RESOURCE_BATTERY ? CFG.batteryCap : CFG.hubCap);
+}
+
+// Leeway around config.industry.hubMax, so that shipments in and out do not chase each other.
+const HUB_SLACK = 20000;
+
+/** Does the hub's storage still take things that are not energy (it holds less than hubMax of them)? */
+function hubOpen(hub) {
+    return !!hub && !!hub.storage && nonEnergy(hub.storage.store) < CFG.hubMax - HUB_SLACK;
+}
+
+/**
+ * The hub's storage holds more than hubMax of things that are not energy: the resource
+ * that goes back out next, or null. The largest pile of a base mineral or a first-tier
+ * compound; boosts of the higher tiers, the upgrade boost, ghodium, power and ops stay.
+ */
+function spillResource(hub) {
+    if (!hub || !hub.storage || !hub.terminal || nonEnergy(hub.storage.store) <= CFG.hubMax + HUB_SLACK) return null;
+    const rh = util.roomHeap(hub.name);
+    if (rh.spill && Game.time - rh.spill.t < 50 && (hub.storage.store[rh.spill.r] || 0) + (hub.terminal.store[rh.spill.r] || 0) >= TERMINAL_MIN_SEND) return rh.spill.r;
+    let best = null;
+    let bestN = 0;
+    for (const r in hub.storage.store) {
+        if (r === RESOURCE_ENERGY || r.length > 2 || r === RESOURCE_GHODIUM || RECIPE[r] && BOOSTS[WORK][r] && BOOSTS[WORK][r].upgradeController) continue;
+        if (r === RESOURCE_POWER || r === RESOURCE_OPS) continue;
+        const n = hub.storage.store[r] - reserved(hub, r);
+        if (n > bestN) {
+            bestN = n;
+            best = r;
+        }
+    }
+    rh.spill = best ? { t: Game.time, r: best } : null;
+    return best;
 }
 
 /** The biggest storage another player left in this room: where leftovers are gathered while we have no store of our own. */
@@ -819,6 +852,17 @@ function build(st, list) {
         const pile = st.droppedOther[i];
         add(pile, destination(st, pile.resourceType, null), pile.resourceType, pile.amount);
     }
+    // The power spawn (chemists): energy from the storage, power from the stock. It burns 50
+    // energy a tick, so it comes before the labs: one load when it is half empty, and the
+    // chemist is back at its other work.
+    const ps = st.powerSpawn;
+    if (ps && powerProcessing(st)) {
+        const p = ps.store[RESOURCE_POWER] || 0;
+        const e = ps.store[RESOURCE_ENERGY] || 0;
+        if (e < POWER_SPAWN_ENERGY_CAPACITY / 2 && p + stock(st, RESOURCE_POWER) > 0) add(st.storage, ps, RESOURCE_ENERGY, POWER_SPAWN_ENERGY_CAPACITY - e, 1);
+        const s = p < POWER_SPAWN_POWER_CAPACITY / 4 ? source(st, RESOURCE_POWER) : null;
+        if (s) add(s, ps, RESOURCE_POWER, Math.min(POWER_SPAWN_POWER_CAPACITY - p, s.store[RESOURCE_POWER]), 1);
+    }
     if (hub && st.labs.length) labMoves(st, add);
 
     // Factory: batteries in, energy out.
@@ -891,9 +935,16 @@ function build(st, list) {
             if (send > gTerm && amount(stor, RESOURCE_GHODIUM) > 0) {
                 add(stor, term, RESOURCE_GHODIUM, Math.min(send - gTerm, amount(stor, RESOURCE_GHODIUM)));
             }
+            // What the storage holds beyond hubMax goes back out (spill): a batch waits in the terminal.
+            const out = spillResource(st);
+            if (out && (term.store[out] || 0) < CFG.batch && amount(stor, out) > 0 && term.store.getFreeCapacity() >= CFG.batch) {
+                add(stor, term, out, Math.min(CFG.batch - (term.store[out] || 0), amount(stor, out)));
+            }
+            // Into the storage only while it holds less than hubMax of such things: the rest waits in the terminal.
+            const open = hubOpen(st);
             for (const r in term.store) {
                 const n = term.store[r] - (r === RESOURCE_GHODIUM ? send : 0);
-                if (r !== RESOURCE_ENERGY && n > 0 && free >= ROOM_FOR_LOAD) add(term, stor, r, Math.min(n, free));
+                if (r !== RESOURCE_ENERGY && r !== out && n > 0 && open && free >= ROOM_FOR_LOAD) add(term, stor, r, Math.min(n, free));
             }
         } else {
             let room = CFG.terminalMax - nonEnergy(term.store);
@@ -915,19 +966,54 @@ function build(st, list) {
     }
 }
 
+/**
+ * May this room's power spawn be loaded now (power.js burns what is in it): the storage
+ * holds energy to spare (config.power.processAbove), nobody is attacking, no war is being
+ * mustered, and the room's nuker is built and loaded (config.power.afterNuker).
+ */
+function powerProcessing(st) {
+    const P = config.power;
+    if (!P.enabled || !st.powerSpawn || !st.storage || st.danger || st.towersNeedy.length) return false;
+    // A war being mustered needs the energy for soldiers; Memory.empire.noBurn keeps it for anything else.
+    if ((Memory.war && Memory.war.muster) || (Memory.empire && Memory.empire.noBurn)) return false;
+    if (P.afterNuker && nukerPending(st)) return false;
+    return (st.storage.store[RESOURCE_ENERGY] || 0) >= P.processAbove;
+}
+
+/**
+ * Has this room a nuker still to build or to load with energy? With config.power.afterNuker
+ * that comes before its power spawn. (The ghodium is another matter: it costs no energy.)
+ */
+function nukerPending(st) {
+    if (!NUKE.enabled || st.rcl < 8 || !st.storage) return false;
+    if (st.nuker) return nukerNeed(st, RESOURCE_ENERGY) > 0;
+    // Not built: the room is saving up for it or building it. With the energy there and no
+    // site for 500 ticks, the planner found no place for one, and nothing waits for that.
+    const rh = util.roomHeap(st.name);
+    let waiting = (st.storage.store[RESOURCE_ENERGY] || 0) < NUKE.buildEnergy;
+    for (let i = 0; i < st.sites.length && !waiting; i++) if (st.sites[i].structureType === STRUCTURE_NUKER) waiting = true;
+    if (waiting) {
+        rh.nukerSince = 0;
+        return true;
+    }
+    if (!rh.nukerSince) rh.nukerSince = Game.time;
+    return Game.time - rh.nukerSince < 500;
+}
+
 /** What has to be carried inside this room right now: [{ f, t, r, n, k }] (k = 1: lab or factory work, chemists only). */
 function moves(st) {
     const rh = util.roomHeap(st.name);
     if (rh.moves && Game.time - rh.moves.t < 5) return rh.moves.list;
     const list = [];
-    if (CFG.enabled && (st.terminal || st.lootOther.length || st.droppedOther.length || st.mineralContainer || st.factory || st.labs.length || st.nuker)) build(st, list);
+    if (CFG.enabled && (st.terminal || st.lootOther.length || st.droppedOther.length || st.mineralContainer || st.factory || st.labs.length || st.nuker || st.powerSpawn)) build(st, list);
     rh.moves = { t: Game.time, list };
     return list;
 }
 
 /**
  * Does this room need a chemist: lab or factory work, or a pile too big for
- * idle haulers. 0: no; 1: yes; 2: a big one (tens of thousands to move).
+ * idle haulers. 0: no; 1: yes; 2: a big one (tens of thousands to move); 3: the
+ * biggest (a power spawn at work).
  */
 function chemistWanted(st) {
     const rh = util.roomHeap(st.name);
@@ -941,6 +1027,11 @@ function chemistWanted(st) {
     }
     if (n >= CFG.chemistAt) v = 1;
     if (n >= CFG.chemistAt * 10) v = 2;
+    // A power spawn at work burns 50 energy a tick, a nuker takes 300k: a chemist of twice
+    // the size carries that and still has most of its time for the labs.
+    if (st.powerSpawn && powerProcessing(st) && (st.powerSpawn.store[RESOURCE_POWER] || 0) + stock(st, RESOURCE_POWER) > 0) v = 3;
+    if (NUKE.enabled && st.nuker && st.storage && nukerNeed(st, RESOURCE_ENERGY) >= 20000 &&
+        (st.storage.store[RESOURCE_ENERGY] || 0) - NUKE.fillAbove >= 20000) v = 3;
     rh.chem = { t: Game.time, v };
     return v;
 }
@@ -1057,7 +1148,7 @@ function ship(states, hub) {
             if (have < TERMINAL_MIN_SEND) continue;
             let dest = null;
             let room = 0;
-            if (hub && hub.terminal && hub.terminal.store.getFreeCapacity() > 30000) {
+            if (hub && hub.terminal && hub.terminal.store.getFreeCapacity() > 30000 && hubOpen(hub)) {
                 room = (r === RESOURCE_BATTERY ? CFG.batteryCap : CFG.hubCap) - stock(hub, r) - (sent[r] || 0);
                 if (room > 0) dest = hub;
             }
@@ -1112,6 +1203,46 @@ function plan(states) {
     for (let i = 0; i < states.length; i++) if (states[i].name === name) hub = states[i];
     ship(states, hub);
     armNukers(states, hub);
+    spill(states, hub);
+}
+
+/**
+ * The hub's storage is over its mark (config.industry.hubMax): a batch of its largest pile
+ * goes to the owned room with the most room in its storage (the nearest among those with
+ * plenty), which keeps it until the hub takes shipments again.
+ */
+function spill(states, hub) {
+    const r = spillResource(hub);
+    const term = hub && hub.terminal;
+    if (!r || !term || term.cooldown || logistics.terminalUsed(term)) return;
+    const have = term.store[r] || 0;
+    if (have < TERMINAL_MIN_SEND) return;
+    let dest = null;
+    let best = -Infinity;
+    for (let i = 0; i < states.length; i++) {
+        const o = states[i];
+        if (o === hub || !o.terminal || !o.storageActive || o.terminal.store.getFreeCapacity() < 30000) continue;
+        const free = o.storage.store.getFreeCapacity();
+        if (free < 200000) continue;
+        // Plenty of room counts the same everywhere; then the cheapest to reach.
+        const score = Math.min(free, 500000) / 100000 - util.roomDistance(hub.name, o.name);
+        if (score > best) {
+            best = score;
+            dest = o;
+        }
+    }
+    if (!dest) return;
+    let n = Math.min(have, CFG.batch);
+    const energy = term.store[RESOURCE_ENERGY] || 0;
+    const cost = Game.market.calcTransactionCost(n, hub.name, dest.name);
+    if (cost > energy) n = Math.floor(n * energy / cost);
+    if (n < TERMINAL_MIN_SEND) return;
+    if (term.send(r, n, dest.name) === OK) {
+        logistics.useTerminal(term);
+        const log = util.heap.shipLog || (util.heap.shipLog = {});
+        const key = hub.name + '>' + dest.name + ' ' + r + ' (hub storage full)';
+        log[key] = (log[key] || 0) + n;
+    }
 }
 
 /**
@@ -1167,5 +1298,5 @@ function wantsFactory() {
 module.exports = {
     run, plan, moves, destination, energySink, chemistWanted, terminalFee, wantsMineral, wantsFactory,
     hubName, isHub, hubState, boostLab, nukerNeed, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
-    armory, leaving,
+    armory, leaving, powerProcessing, nukerPending,
 };

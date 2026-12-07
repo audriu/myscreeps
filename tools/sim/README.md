@@ -45,6 +45,23 @@ loaded with their stores (inactive unless their owner holds the controller):
 they can be emptied, not used. A hostile rampart blocks walking and locks
 the store under it.
 
+Power is modelled as far as `power.js` uses it: a power bank (`--bank`) has
+2,000,000 hits, returns half of every hit to the creep that dealt it, lives
+its `ticksToDecay` and leaves a ruin for 10 ticks, after which the power
+lies on the floor (ruins drop what they hold when they go); a power spawn
+turns 1 power and 50 energy a tick into `Game.gpl` (`--power=N` starts the
+account with N power burnt: 4000 is level 2); `PowerCreep.create`, `upgrade`
+(level requirements as in the game), `spawn`, `renew`, `enableRoom` and
+`usePower` work, with ops, cooldowns, ranges and the effects of
+GENERATE_OPS, OPERATE_EXTENSION, OPERATE_SPAWN, OPERATE_TOWER,
+OPERATE_STORAGE, OPERATE_LAB, OPERATE_TERMINAL, OPERATE_CONTROLLER and
+REGEN_SOURCE. A power creep is not a creep for the script, as in the game:
+it has no body, fatigue or `getActiveBodyparts`, it is not in `Game.creeps`,
+`FIND_MY_CREEPS` or `LOOK_CREEPS`, and it blocks its tile. With `--fog`
+`Game.rooms` holds only rooms we own or have creeps or structures in, and the
+room an observer looked at on the tick before, so observers are needed to
+see a bank; without it every loaded room is visible, which the game is not.
+
 ```
 node tools/sim/fetch.js <username> [shard] [--neighbours]   # snapshots into tools/sim/data (ignored by git), shard1 by default; --neighbours adds every room next to one of yours
 node tools/sim/run.js default W49N25 2000          # one room, 2000 ticks
@@ -58,6 +75,10 @@ node tools/sim/run.js default W46N29 20000 --hub=W46N29 --armory=W46N29:25,10 --
 node tools/sim/run.js default W46N29 12000 --hub=W46N29 --rcl=W46N29:7 --give=W46N29:energy=600000,battery=8000   # RCL7: second spawn, third tower, factory opens batteries
 node tools/sim/run.js default W46N29,W46N28,W46N31,W47N27 6000 --hub=W46N29 --focus=W46N29   # upgrade focus: the others ship energy, W46N29 burns it (load every owned room for real numbers)
 node tools/sim/run.js default W46N27 8000                                      # leftovers of another player gathered, the empty ones removed
+node tools/sim/run.js default W46N29,W46N30,W47N30,W48N30 3400 --fog --hub=W46N29 --give=W46N29:energy=200000 --bank=W48N30:20,24:5200:40   # power bank three rooms from the hub: observer finds it, three pairs break it, five haulers bring 5200 home
+node tools/sim/run.js default W46N29 22000 --hub=W46N29 --give=W46N29:energy=900000,power=6000 --power=3900   # nuker built and loaded, then the power spawn, 6000 power burnt, operator created at GPL 1, given powers and spawned from GPL 2
+node tools/sim/run.js default W46N29 6000 --hub=W46N29 --give=W46N29:energy=300000,power=3000 --power=16000 --cfg=power.afterNuker=false   # power spawn before the nuker; GPL 4 from the start: the operator takes three powers
+node tools/sim/run.js default W46N29,W46N28,W46N31,W46N30 4000 --hub=W46N29   # the hub's storage is full of minerals: the largest piles go back out to W46N28
 node tools/sim/run.js default E15N38,E14N38 3000 --quiet
 node tools/sim/run.js default E15N38 800 --invade=E15N38:300:big
 node tools/sim/run.js default W48N25 800 --invade=W48N25:300:dis   # 3 dismantlers (25 WORK) one-shotting extensions
@@ -94,10 +115,20 @@ controller level, `--hub=ROOM` sets `Memory.empire.hub`, `--focus=ROOM` sets
 (and deletes it at TICK), `--boost` sets `Memory.war.boost`,
 `--mem=TICK:path=JSON` sets any `Memory` field at that tick as the console
 would (`--mem=2:war.gather=true '--mem=2:war.rally="W46N30"'`; `null`
-deletes it; repeat the flag for several). With a focus, read the `Focus ROOM: ...` console lines
+deletes it; repeat the flag for several), `--cfg=path=JSON` a setting of the
+script's `config.js` for the run (`--cfg=power.afterNuker=false`), and
+`--dump=path` prints that part of `Memory` at the end
+(`--dump=empire.banks`). `--bank=ROOM:X,Y:POWER[:TICK[:DECAY]]` puts a power
+bank on that tile at TICK (1) with DECAY ticks to live (5000); the room is
+then listed with `bank=POWERp hits=N decay=N lying=N` (`lying`: power in
+the ruin or on the floor). `--fog` and `--power=N` are described above; a
+`power:` line at the end shows `Game.gpl` and every power creep with its
+level, powers, place, life and ops, and the summary counts `powerProcessed`,
+`hitBack` (damage banks returned), `ops` and `powers` (uses per power id).
+With a focus, read the `Focus ROOM: ...` console lines
 (every 500 ticks) and the focus room's `prog=`; `sent.energy` and `sendFees`
 in the summary are what the terminals moved. Owned rooms list what they hold besides energy
-(`stock=`, `terminal=`, `labs=[mineral:amount/energy ...]`, `factory=`, `nuker=ENERGYe/GHODIUMG`,
+(`stock=`, `terminal=`, `labs=[mineral:amount/energy ...]`, `factory=`, `powerSpawn=POWERp/ENERGYe`, `observer`, `nuker=ENERGYe/GHODIUMG`,
 `leftovers=[...]` for stores of other players, `mineral=` once an extractor
 stands); `sites=N(type:progress/total,...)` lists the construction sites. Construction sites of other players in a snapshot are loaded
 too: they take their tile, count against the RCL allowance and can be

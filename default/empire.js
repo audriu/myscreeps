@@ -7,6 +7,7 @@ const util = require('util');
 const roomState = require('roomState');
 const remote = require('remote');
 const industry = require('industry');
+const power = require('power');
 const logistics = require('logistics');
 
 function ensure() {
@@ -520,6 +521,7 @@ function run() {
     remote.plan(wants, states, record);
     planExpansion(wants, states);
     industry.planPorters(wants, states);
+    power.plan(wants, states);
     planSalvageScouting(wants, states);
     e.wants = wants;
     industry.plan(states);
