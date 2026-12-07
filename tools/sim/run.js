@@ -47,6 +47,17 @@ for (const a of args.filter(a => a.startsWith('--give='))) {
     if (!dest) throw new Error('--give: no storage or terminal of ours in ' + room.name);
     for (const kv of spec.slice(spec.indexOf(':') + 1).split(',')) { const [k, v] = kv.split('='); dest.store[k] = (dest.store[k] || 0) + +v; }
 }
+// --market[=CREDITS]: a market with other players' orders around made-up reference prices (see the README);
+// --price=RES:PRICE changes one of them (0: nobody trades it); --order=buy|sell:RES:PRICE:AMOUNT:ROOM adds an order.
+const marketArg = args.find(a => a === '--market' || a.startsWith('--market='));
+if (marketArg) {
+    const m = /^([WE])(\d+)([NS])(\d+)$/.exec(rooms[0]);
+    const near = m[1] + Math.round(+m[2] / 10) * 10 + m[3] + Math.round(+m[4] / 10) * 10;
+    const far = (m[1] === 'W' ? 'E' : 'W') + '0' + m[3] + Math.round(+m[4] / 10) * 10;
+    E.enableMarket(marketArg.includes('=') ? +marketArg.split('=')[1] : 0, near, far);
+    for (const a of args.filter(a => a.startsWith('--price='))) { const [res, price] = a.slice(8).split(':'); W.market.ref[res] = +price; }
+}
+const orderArgs = args.filter(a => a.startsWith('--order=')).map(a => { const [type, res, price, amount, room] = a.slice(8).split(':'); return { type, res, price: +price, amount: +amount, room }; });
 // --fog: Game.rooms holds only rooms with our creeps or structures in them, or an observer looking (the game's fog of war).
 if (args.includes('--fog')) W.fog = true;
 // --power=N: power the account has processed already (N = 4000 is Global Power Level 2).
@@ -150,6 +161,7 @@ for (let i = 0; i < ticks; i++) {
     global.Memory = JSON.parse(memoryJson);
     W.tickStart = process.hrtime.bigint();
     for (const b of bankArgs) if (i + 1 === b.tick) E.addBank(b.room, b.x, b.y, b.power, b.decay);
+    if (i === 0 && W.market) for (const o of orderArgs) E.addOrder(o.type, o.res, o.price, o.amount, o.room);
     if (invadeArg) { const [, spec] = invadeArg.split('='); const [room, tick, big] = spec.split(':'); if (i + 1 === +tick) { const dis = big === 'dis'; E.spawnInvader(room, dis ? Array(25).fill('work').concat(Array(25).fill('move')) : big ? ['tough','tough','tough','tough','attack','attack','attack','attack','attack','attack','heal','heal','move','move','move','move','move','move','move','move'] : null); if (big && !dis) E.spawnInvader(room, null); if (dis) for (let n = 0; n < 2; n++) E.spawnInvader(room, Array(25).fill('work').concat(Array(25).fill('move'))); } }
     if (gclRaiseArg && i + 1 === +gclRaiseArg.split('=')[1]) W.gcl++;
     if (warArg) { const [room, tick] = warArg.split('=')[1].split(':'); if (i === 0) Memory.war = { muster: !args.includes('--nomuster') }; if (i + 1 === +tick) { Memory.war = Memory.war || {}; Memory.war.target = room; if (args.includes('--go')) Memory.war.go = W.time; } }
@@ -199,6 +211,7 @@ for (let i = 0; i < ticks; i++) {
 }
 snapshot('end');
 if (W.power || Object.keys(W.powerCreeps).length) console.log('power: gpl=' + JSON.stringify(E.gplInfo()) + ' creeps=' + Object.values(W.powerCreeps).map(p => `${p.name} L${p.level} ${JSON.stringify(Object.fromEntries(Object.entries(p.powers).map(([k, v]) => [k, v.level])))} ${p.pos ? '@' + p.pos.roomName + ':' + p.pos.x + ',' + p.pos.y + ' ttl=' + p.ticksToLive + ' ops=' + (p.store.ops || 0) : 'unspawned'}`).join('; '));
+if (W.market) console.log('market: credits=' + Math.round(W.credits) + ' orders=' + (Object.values(W.orders).map(o => `${o.type} ${o.resourceType} ${o.remainingAmount}/${o.totalAmount}@${o.price} ${o.roomName}`).join(', ') || 'none'));
 // --dump=path.to.key: print that part of Memory at the end (repeat the flag for several).
 for (const a of args.filter(a => a.startsWith('--dump='))) {
     let o = JSON.parse(memoryJson); for (const k of a.slice(7).split('.')) o = o == null ? o : o[k];

@@ -113,7 +113,7 @@ Object.assign(C, {
     PWR_OPERATE_FACTORY: 19,
     ERR_NOT_ENOUGH_POWER: -6, ERR_INVALID_LEVEL: -14,
     // Market.
-    ORDER_SELL: 'sell', ORDER_BUY: 'buy', MARKET_FEE: 0.05,
+    ORDER_SELL: 'sell', ORDER_BUY: 'buy', MARKET_FEE: 0.05, MARKET_MAX_ORDERS: 300,
 });
 const L = [0, 2, 7, 14, 22];
 C.POWER_INFO = {

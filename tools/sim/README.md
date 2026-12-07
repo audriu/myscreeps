@@ -62,6 +62,22 @@ it has no body, fatigue or `getActiveBodyparts`, it is not in `Game.creeps`,
 room an observer looked at on the tick before, so observers are needed to
 see a bank; without it every loaded room is visible, which the game is not.
 
+The market exists only with `--market[=CREDITS]`: `Game.market` then has
+credits, orders, deals (10 a tick, terminal cooldown, energy for the way),
+`createOrder`, `extendOrder`, `changeOrderPrice`, `cancelOrder` with their
+5% fees, transactions and a 14-day history. The prices are made up
+(energy 10, H 30, O 20, U/L/K/Z 15, X 60, G 150, first-tier compounds 40,
+second 120, third 300, power 150; `--price=RES:PRICE` changes one, 0 takes
+it off the market). Other players are four orders per resource: a buy
+order at 92% and a sell order at 110% of that price at the nearest
+crossroads, and a better pair (104% and 97%) on the far side of the map,
+too far to be worth the energy. An order of ours is filled 1500 units
+every fifth tick while it asks no more than 3% above the price (or bids no
+less than 3% below it). `--order=buy|sell:RES:PRICE:AMOUNT:ROOM` adds an
+order of another player. It tests the script's rules, not what the real
+market would pay. Without the flag `Game.market` only calculates transfer
+costs and `market.js` does nothing.
+
 ```
 node tools/sim/fetch.js <username> [shard] [--neighbours]   # snapshots into tools/sim/data (ignored by git), shard1 by default; --neighbours adds every room next to one of yours
 node tools/sim/run.js default W49N25 2000          # one room, 2000 ticks
@@ -79,6 +95,8 @@ node tools/sim/run.js default W46N29,W46N30,W47N30,W48N30 3400 --fog --hub=W46N2
 node tools/sim/run.js default W46N29 22000 --hub=W46N29 --give=W46N29:energy=900000,power=6000 --power=3900   # nuker built and loaded, then the power spawn, 6000 power burnt, operator created at GPL 1, given powers and spawned from GPL 2
 node tools/sim/run.js default W46N29 6000 --hub=W46N29 --give=W46N29:energy=300000,power=3000 --power=16000 --cfg=power.afterNuker=false   # power spawn before the nuker; GPL 4 from the start: the operator takes three powers
 node tools/sim/run.js default W46N29,W46N28,W46N31,W46N30 4000 --hub=W46N29   # the hub's storage is full of minerals: the largest piles go back out to W46N28
+node tools/sim/run.js default W46N29,W46N28,W46N31,W47N31 1500 --hub=W46N29 --market=0 --dump=empire.market   # no credits: the first sale is a deal, then sell orders; 91k U sold
+node tools/sim/run.js default W46N29,W46N28,W46N31,W47N31 3000 --hub=W46N29 --focus=W46N28 --market=500000 --mem=2:empire.market.buy='{"energy":{"price":12}}'   # 450k credits kept; the sales buy energy for the focus room
 node tools/sim/run.js default E15N38,E14N38 3000 --quiet
 node tools/sim/run.js default E15N38 800 --invade=E15N38:300:big
 node tools/sim/run.js default W48N25 800 --invade=W48N25:300:dis   # 3 dismantlers (25 WORK) one-shotting extensions
@@ -125,6 +143,9 @@ the ruin or on the floor). `--fog` and `--power=N` are described above; a
 `power:` line at the end shows `Game.gpl` and every power creep with its
 level, powers, place, life and ops, and the summary counts `powerProcessed`,
 `hitBack` (damage banks returned), `ops` and `powers` (uses per power id).
+With `--market` a `market:` line shows the credits and our open orders, and
+the summary counts `sold` and `bought` by resource, `dealEnergy`,
+`marketFees` and orders created, extended, repriced and cancelled.
 With a focus, read the `Focus ROOM: ...` console lines
 (every 500 ticks) and the focus room's `prog=`; `sent.energy` and `sendFees`
 in the summary are what the terminals moved. Owned rooms list what they hold besides energy

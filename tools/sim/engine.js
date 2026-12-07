@@ -1197,6 +1197,7 @@ function loadRoom(name, dir) {
 function endTick() {
     // Events of this tick: the script reads them next tick through Room.getEventLog().
     W.events = {};
+    runMarket();
     runInvaders();
     runEnemies();
     // combat damage: anything shot to zero disappears
@@ -1637,11 +1638,190 @@ function makeGame() {
             getRoomStatus() { return { status: 'normal', timestamp: null }; },
             getRoomTerrain(name) { return W.rooms[name] ? W.rooms[name].terrain : new Terrain('0'.repeat(2500)); },
         },
-        market: { calcTransactionCost(amount, a, b) { const d = this_dist(a, b); return Math.ceil(amount * (1 - Math.exp(-d / 30))); } },
+        market: makeMarket(),
         notify(msg) { W.notifications.push(msg); },
         shard: { name: 'sim' },
     };
-    function this_dist(a, b) { const p = worldXY(a), q = worldXY(b); return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
+}
+
+/* ------------------------------------------------------------------ */
+/* Market                                                               */
+/* ------------------------------------------------------------------ */
+
+// Made-up reference prices (credits a unit) for the scenario market: what things "usually" trade at.
+const MARKET_PRICES = { energy: 10, power: 150, ops: 5, battery: 60, H: 30, O: 20, U: 15, L: 15, K: 15, Z: 15, X: 60, G: 150, OH: 60, ZK: 40, UL: 40 };
+function refPrice(res) {
+    const m = W.market;
+    if (m.ref[res] != null) return m.ref[res];
+    if (!C.RESOURCES_ALL.includes(res) || !/^[A-Z0-9]+$/.test(res)) return null;
+    // Compounds: first tier 40, second 120, third 300.
+    return res.length <= 2 ? 40 : res[0] === 'X' ? 300 : 120;
+}
+function marketDist(a, b) { const p = worldXY(a), q = worldXY(b); return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
+function myTerminal(roomName) {
+    const room = W.rooms[roomName];
+    return room && room.controller && room.controller.my ? room.structures.find(x => x.structureType === 'terminal' && x.my) || null : null;
+}
+/**
+ * --market: credits, and other players' orders for every resource with a reference price: a
+ * buy order a little below it and a sell order a little above it at the nearest crossroads
+ * (the NPC terminal), and a better-priced pair too far away to be worth the energy.
+ */
+function enableMarket(credits, near, far) {
+    W.credits = credits;
+    W.market = { ref: Object.assign({}, MARKET_PRICES), book: [], txIn: [], txOut: [], seq: 0, dealTick: -1, dealCount: 0, near, far, seeded: false };
+}
+function addOrder(type, res, price, amount, roomName) {
+    const o = { id: 'ord' + (++W.market.seq), created: W.time, type, resourceType: res, roomName, amount, remainingAmount: amount, price };
+    W.market.book.push(o);
+    return o;
+}
+function seedMarket() {
+    const m = W.market;
+    m.seeded = true;
+    for (const res of C.RESOURCES_ALL) {
+        const p = refPrice(res);
+        if (p == null || m.ref[res] === 0) continue;
+        addOrder('buy', res, +(p * 0.92).toFixed(3), 30000, m.near);
+        addOrder('sell', res, +(p * 1.1).toFixed(3), 30000, m.near);
+        addOrder('buy', res, +(p * 1.04).toFixed(3), 30000, m.far);
+        addOrder('sell', res, +(p * 0.97).toFixed(3), 30000, m.far);
+    }
+}
+function ourOrderView(o) {
+    const term = myTerminal(o.roomName);
+    let amount = 0;
+    if (term) amount = o.type === 'sell' ? Math.min(o.remainingAmount, term.store[o.resourceType] || 0) : Math.min(o.remainingAmount, Math.floor(W.credits / o.price));
+    return { id: o.id, created: o.created, active: amount > 0, type: o.type, resourceType: o.resourceType, roomName: o.roomName, amount, remainingAmount: o.remainingAmount, totalAmount: o.totalAmount, price: o.price };
+}
+function makeMarket() {
+    const cost = (amount, a, b) => Math.ceil(amount * (1 - Math.exp(-marketDist(a, b) / 30)));
+    if (!W.market) return { calcTransactionCost: cost };
+    const m = W.market;
+    if (!m.seeded) seedMarket();
+    const mine = {};
+    for (const id in W.orders) if (W.orders[id].created < W.time) mine[id] = ourOrderView(W.orders[id]);
+    const fee = n => { if (W.credits < n) return false; W.credits -= n; W.stats.marketFees = (W.stats.marketFees || 0) + n; return true; };
+    const tx = (list, res, amount, from, to, order) => { list.unshift({ transactionId: 'tx' + (++m.seq), time: W.time, sender: { username: 'x' }, recipient: { username: 'y' }, resourceType: res, amount, from, to, order }); if (list.length > 100) list.length = 100; };
+    return {
+        credits: W.credits,
+        orders: mine,
+        incomingTransactions: m.txIn.filter(t => t.time < W.time),
+        outgoingTransactions: m.txOut.filter(t => t.time < W.time),
+        calcTransactionCost: cost,
+        getAllOrders(filter) {
+            // Like the game's: everybody's orders, our own active ones among them.
+            let all = m.book.filter(o => o.amount > 0).map(o => Object.assign({}, o));
+            for (const id in mine) if (mine[id].active) { const o = Object.assign({}, mine[id]); delete o.active; delete o.totalAmount; all.push(o); }
+            if (typeof filter === 'function') all = all.filter(filter);
+            else if (filter) all = all.filter(o => Object.keys(filter).every(k => o[k] === filter[k]));
+            return all;
+        },
+        getOrderById(id) { const o = m.book.find(x => x.id === id); return o ? Object.assign({}, o) : mine[id] || null; },
+        getHistory(res) {
+            const out = [];
+            const list = res ? [res] : C.RESOURCES_ALL;
+            for (const r of list) {
+                const p = refPrice(r);
+                if (p == null || m.ref[r] === 0) continue;
+                // 14 days around the reference price, the same for every run.
+                for (let d = 14; d >= 1; d--) out.push({ resourceType: r, date: '2026-11-' + String(30 - d).padStart(2, '0'), transactions: 20, volume: 50000, avgPrice: +(p * (1 + ((d % 5) - 2) * 0.01)).toFixed(3), stddevPrice: +(p * 0.1).toFixed(3) });
+            }
+            return out;
+        },
+        deal(id, amount, roomName) {
+            const o = m.book.find(x => x.id === id);
+            if (!o || !(amount > 0) || amount > o.amount) return C.ERR_INVALID_ARGS;
+            const term = myTerminal(roomName);
+            if (!term) return C.ERR_NOT_OWNER;
+            if (m.dealTick !== W.time) { m.dealTick = W.time; m.dealCount = 0; }
+            if (m.dealCount >= 10) return C.ERR_FULL;
+            if (term.cooldown > 0) return C.ERR_TIRED;
+            const res = o.resourceType;
+            const energy = cost(amount, roomName, o.roomName);
+            if (o.type === 'buy') {
+                // We sell: the goods and the energy for the way come out of our terminal.
+                if ((term.store[res] || 0) < amount + (res === 'energy' ? energy : 0) || (term.store.energy || 0) < energy) return C.ERR_NOT_ENOUGH_RESOURCES;
+                term.store[res] -= amount; if (!term.store[res]) delete term.store[res];
+                term.store.energy = (term.store.energy || 0) - energy;
+                W.credits += amount * o.price;
+                tx(m.txOut, res, amount, roomName, o.roomName, { id: o.id, type: 'buy', price: o.price });
+                W.stats.sold = W.stats.sold || {}; W.stats.sold[res] = (W.stats.sold[res] || 0) + amount;
+            } else {
+                if (W.credits < amount * o.price || (term.store.energy || 0) < energy) return C.ERR_NOT_ENOUGH_RESOURCES;
+                W.credits -= amount * o.price;
+                term.store.energy = (term.store.energy || 0) - energy;
+                term.store[res] = (term.store[res] || 0) + amount;
+                tx(m.txIn, res, amount, o.roomName, roomName, { id: o.id, type: 'sell', price: o.price });
+                W.stats.bought = W.stats.bought || {}; W.stats.bought[res] = (W.stats.bought[res] || 0) + amount;
+            }
+            o.amount -= amount; o.remainingAmount -= amount;
+            m.dealCount++; term.cooldown = C.TERMINAL_COOLDOWN;
+            W.stats.dealEnergy = (W.stats.dealEnergy || 0) + energy;
+            return C.OK;
+        },
+        createOrder(params) {
+            const { type, resourceType, price, totalAmount, roomName } = params || {};
+            if ((type !== 'sell' && type !== 'buy') || !C.RESOURCES_ALL.includes(resourceType) || !(price > 0) || !(totalAmount > 0)) return C.ERR_INVALID_ARGS;
+            if (!myTerminal(roomName)) return C.ERR_NOT_OWNER;
+            if (Object.keys(W.orders).length >= C.MARKET_MAX_ORDERS) return C.ERR_FULL;
+            if (!fee(price * totalAmount * C.MARKET_FEE)) return C.ERR_NOT_ENOUGH_RESOURCES;
+            const id = 'my' + (++m.seq);
+            W.orders[id] = { id, created: W.time, type, resourceType, roomName, remainingAmount: totalAmount, totalAmount, price };
+            W.stats.ordersCreated = (W.stats.ordersCreated || 0) + 1;
+            return C.OK;
+        },
+        cancelOrder(id) { if (!W.orders[id]) return C.ERR_INVALID_ARGS; delete W.orders[id]; W.stats.ordersCancelled = (W.stats.ordersCancelled || 0) + 1; return C.OK; },
+        changeOrderPrice(id, price) {
+            const o = W.orders[id];
+            if (!o || !(price > 0)) return C.ERR_INVALID_ARGS;
+            if (price > o.price && !fee((price - o.price) * o.remainingAmount * C.MARKET_FEE)) return C.ERR_NOT_ENOUGH_RESOURCES;
+            o.price = price; W.stats.ordersRepriced = (W.stats.ordersRepriced || 0) + 1;
+            return C.OK;
+        },
+        extendOrder(id, add) {
+            const o = W.orders[id];
+            if (!o || !(add > 0)) return C.ERR_INVALID_ARGS;
+            if (!fee(o.price * add * C.MARKET_FEE)) return C.ERR_NOT_ENOUGH_RESOURCES;
+            o.remainingAmount += add; o.totalAmount += add; W.stats.ordersExtended = (W.stats.ordersExtended || 0) + 1;
+            return C.OK;
+        },
+    };
+}
+/**
+ * Other players at our orders: every fifth tick somebody takes 1500 units from a sell order of
+ * ours that asks no more than 3% above the reference price, and delivers as much to a buy
+ * order that bids no less than 3% below it. They pay the energy for the way.
+ */
+function runMarket() {
+    const m = W.market;
+    if (!m || W.time % 5) return;
+    for (const id in W.orders) {
+        const o = W.orders[id];
+        const ref = refPrice(o.resourceType);
+        const term = myTerminal(o.roomName);
+        if (!term || ref == null || o.created >= W.time) continue;
+        if (o.type === 'sell' && o.price <= ref * 1.03) {
+            const n = Math.min(1500, o.remainingAmount, term.store[o.resourceType] || 0);
+            if (n > 0) {
+                term.store[o.resourceType] -= n; if (!term.store[o.resourceType]) delete term.store[o.resourceType];
+                W.credits += n * o.price; o.remainingAmount -= n;
+                m.txOut.unshift({ transactionId: 'tx' + (++m.seq), time: W.time, sender: { username: 'x' }, recipient: { username: 'y' }, resourceType: o.resourceType, amount: n, from: o.roomName, to: m.near, order: { id, type: 'sell', price: o.price } });
+                W.stats.sold = W.stats.sold || {}; W.stats.sold[o.resourceType] = (W.stats.sold[o.resourceType] || 0) + n;
+            }
+        } else if (o.type === 'buy' && o.price >= ref * 0.97) {
+            const n = Math.min(1500, o.remainingAmount, Math.floor(W.credits / o.price));
+            if (n > 0) {
+                term.store[o.resourceType] = (term.store[o.resourceType] || 0) + n;
+                W.credits -= n * o.price; o.remainingAmount -= n;
+                m.txIn.unshift({ transactionId: 'tx' + (++m.seq), time: W.time, sender: { username: 'x' }, recipient: { username: 'y' }, resourceType: o.resourceType, amount: n, from: m.near, to: o.roomName, order: { id, type: 'buy', price: o.price } });
+                W.stats.bought = W.stats.bought || {}; W.stats.bought[o.resourceType] = (W.stats.bought[o.resourceType] || 0) + n;
+            }
+        }
+        if (o.remainingAmount <= 0) delete W.orders[id];
+    }
+    if (m.txIn.length > 100) m.txIn.length = 100;
+    if (m.txOut.length > 100) m.txOut.length = 100;
 }
 
 function installGlobals() {
@@ -1679,4 +1859,4 @@ function addBank(roomName, x, y, power, decay) {
     return s;
 }
 
-module.exports = { addBank, PowerCreep, gplInfo, addCore, W, C, loadRoom, endTick, makeGame, installGlobals, RoomPosition, Room, Structure, Creep, Resource, PathFinder, blockingAt, spawnInvader, runInvaders, makeUnowned, makeLost, makeHostile };
+module.exports = { addBank, enableMarket, addOrder, refPrice, PowerCreep, gplInfo, addCore, W, C, loadRoom, endTick, makeGame, installGlobals, RoomPosition, Room, Structure, Creep, Resource, PathFinder, blockingAt, spawnInvader, runInvaders, makeUnowned, makeLost, makeHostile };

@@ -927,6 +927,7 @@ function build(st, list) {
     const term = st.terminal;
     const stor = st.storageActive ? st.storage : null;
     const free = stor ? stor.store.getFreeCapacity() : 0;
+    const sale = (util.heap.marketOut && util.heap.marketOut[st.name]) || {};
     if (term && stor) {
         if (hub) {
             // Ghodium for the other rooms' nukers waits in the terminal.
@@ -943,13 +944,13 @@ function build(st, list) {
             // Into the storage only while it holds less than hubMax of such things: the rest waits in the terminal.
             const open = hubOpen(st);
             for (const r in term.store) {
-                const n = term.store[r] - (r === RESOURCE_GHODIUM ? send : 0);
+                const n = term.store[r] - (r === RESOURCE_GHODIUM ? send : 0) - (sale[r] || 0);
                 if (r !== RESOURCE_ENERGY && r !== out && n > 0 && open && free >= ROOM_FOR_LOAD) add(term, stor, r, Math.min(n, free));
             }
         } else {
             let room = CFG.terminalMax - nonEnergy(term.store);
             for (const r in stor.store) {
-                if (r === RESOURCE_ENERGY || !(stor.store[r] > 0) || room <= 0 || !shippable(st, r)) continue;
+                if (r === RESOURCE_ENERGY || !(stor.store[r] > 0) || room <= 0 || sale[r] || !shippable(st, r)) continue;
                 // Too little to ever be sent: leave it where it is.
                 if (stor.store[r] + (term.store[r] || 0) < TERMINAL_MIN_SEND) continue;
                 const n = Math.min(stor.store[r], room, CFG.batch * 2);
@@ -958,10 +959,15 @@ function build(st, list) {
             }
             for (const r in term.store) {
                 if (r === RESOURCE_ENERGY || !(term.store[r] > 0) || free < ROOM_FOR_LOAD || shippable(st, r)) continue;
-                // The nuker's ghodium goes straight from the terminal (its own move above).
-                const n = term.store[r] - (r === RESOURCE_GHODIUM ? nukerNeed(st, r) : 0);
+                // The nuker's ghodium goes straight from the terminal (its own move above); what is for sale stays.
+                const n = term.store[r] - (r === RESOURCE_GHODIUM ? nukerNeed(st, r) : 0) - (sale[r] || 0);
                 if (n > 0) add(term, stor, r, Math.min(n, free));
             }
+        }
+        // For sale (market.js): that much of it waits in the terminal.
+        for (const r in sale) {
+            const n = sale[r] - (term.store[r] || 0);
+            if (n >= TERMINAL_MIN_SEND && amount(stor, r) > 0 && term.store.getFreeCapacity() >= n + 10000) add(stor, term, r, Math.min(n, amount(stor, r)));
         }
     }
 }
@@ -1060,7 +1066,9 @@ function wantsMineral(st) {
     const totals = util.heap.stockTotals;
     if (!totals) return false;
     const r = st.mineral.mineralType;
-    return (totals[r] || 0) < CFG.mineralCap && stock(st, r) < CFG.roomStock;
+    // A mineral the market pays well for is mined beyond the cap, for sale (market.js).
+    const cap = Math.max(CFG.mineralCap, (util.heap.marketPays && util.heap.marketPays[r]) || 0);
+    return (totals[r] || 0) < cap && stock(st, r) < CFG.roomStock;
 }
 
 /* ------------------------------------------------------------------ */

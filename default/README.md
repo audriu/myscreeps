@@ -141,6 +141,12 @@ modules from the branch first; `main.js` only requires the modules listed below.
   and haulers bring the power home; the hub's power spawn burns it with
   spare energy into Global Power Level; every level goes into an operator
   (power creep) that works in the hub. See [Power](#power).
+- **Market** (`market.js`): base minerals and first-tier compounds the
+  empire holds beyond 60,000 of each are sold, to the best buy order within
+  about 8 rooms or through sell orders of its own, never below 85% of what
+  the resource traded at over the last week. Minerals that sell well are
+  mined for sale. Nothing is bought unless you list it with a price cap.
+  See [Market](#market).
 - **Traffic**: parked miners are routed around, jammed creeps push idle
   neighbours aside, spawns push creeps off their exits, unreachable targets are
   dropped (for 300 ticks, for every creep of the room). Our own storage and
@@ -1147,6 +1153,144 @@ _.filter(Game.creeps, c => c.memory.bank).map(c => c.name + ' ' + c.pos + ' ' + 
 | `operatorRenew` | 500 | ticks of life left at which it walks to the power spawn |
 | `operatorBuild` | GENERATE_OPS, OPERATE_EXTENSION, GENERATE_OPS, OPERATE_LAB, OPERATE_SPAWN, ... | the 25 powers in the order they are taken; one the creep's level does not allow yet is passed over until it does |
 
+## Market
+
+`market.js`. Selling starts by itself; buying happens only for what you
+list in `Memory.empire.market.buy`, each with a price cap
+(`config.market.enabled = false` turns all of it off; the console switches
+are at the end of this section). A few resources are looked at every 20
+ticks, so a change shows within a few hundred ticks, not at once.
+
+### What is sold
+
+The seven base minerals and the first-tier boosts (`UH`, `UO`, `KH`, `KO`,
+`LH`, `LO`, `ZH`, `ZO`), and of each only what the whole empire holds
+beyond `config.market.stock` (60,000, the amount the hub takes). Energy,
+power, ops, batteries, ghodium, `GH`, `GO`, `OH`, `ZK`, `UL` and every
+second- and third-tier boost are never sold unless you name a stock for
+them (`Memory.empire.market.stock = { XUH2O: 30000 }` sells XUH2O above
+30,000).
+
+The surplus is sold where it lies: the rooms that hold the most first, the
+hub last. A room offers three resources at a time; haulers and the chemist
+keep up to 10,000 of each waiting in its terminal.
+
+### At what price
+
+The script reads the 14-day history of the resource
+(`Game.market.getHistory`) and takes the volume-weighted average of the
+last 7 days as its usual price. A resource of which fewer than 5,000 units
+changed hands in those days has no usual price and is not sold, unless you
+give one (`Memory.empire.market.min = { ZO: 40 }`).
+
+- **A buy order of another player** is taken when it pays at least 85% of
+  the usual price after the energy for the way (valued at the usual price
+  of energy) and the way costs no more than a quarter of the amount in
+  energy, about 8 rooms. 5,000 units a deal at most.
+  `Market: sold 435 X at 55.2 from W46N29 to W50N30 (55 energy for the way, usual price 59.914)`.
+- **Otherwise a sell order of ours**: 10,000 units at most, in the room
+  that holds the most, priced just under the cheapest offer of other
+  players (offers under 1,000 units do not count), never so low that less
+  than 85% of the usual price is left after the 5% fee, never above 1.5
+  times the usual price. The price follows the others down at no cost; it
+  is raised (which costs a fee) only when the market moved up by 5%. An
+  order nearly sold is extended while the room has more to sell, and one
+  whose room has nothing left to spare is withdrawn. With an order open, a
+  buy order is only taken when it pays more than the order would.
+  `Market: offering 10000 U at 14.549 in W46N28 (fee 7275 Cr)`,
+  `Market: orders filled: 2000 U at 14.549 in W46N28 sold; 70640 Cr`.
+
+Orders you placed by hand are never touched: the script only manages the
+ones it created (`Memory.empire.market.mine`).
+
+### Credits
+
+The script never takes your balance below `Memory.empire.market.keep`. On
+its first tick that is set to what you had, less 50,000
+(`config.market.seed`), which it may use for the fees of its first sell
+orders; the log says `Market: trading starts; credits kept untouched: N`.
+With no credits at all it can only take buy orders until the first sale
+has paid (`Market: no credits yet for the fee of a sell order`).
+
+### Mining for sale
+
+A base mineral that trades at twice the price of energy or more
+(`mineAt`) is mined up to 20,000 beyond the kept stock (`mineAhead`)
+instead of stopping at `config.industry.mineralCap`, and the surplus is
+sold. The other conditions of mining stay: 5,000 energy in the room's
+storage, less than 30,000 of the mineral in the room. In the whole-empire
+simulation selling and mining for sale together cost 0.9% of the upgrading
+(miners, chemists, the carrying) while 629,000 units were sold in 6000
+ticks.
+
+### Buying
+
+Nothing is bought until you list it:
+
+```js
+Memory.empire.market.buy = { energy: { price: 12 } }                    // energy at 12 Cr a unit at most
+Memory.empire.market.buy = { energy: { price: 12, stock: 300000 } }     // ... until the room holds 300,000 (default 100,000)
+Memory.empire.market.buy = { energy: { price: 12 }, XGH2O: { price: 300, stock: 20000 } }   // and XGH2O until the empire holds 20,000
+delete Memory.empire.market.buy                                          // stop; open buy orders are withdrawn
+```
+
+`price` is the cap for one unit, the energy for the way included; without
+it nothing happens. A sell order of another player is taken when it costs
+no more than the cap and no more than 1.05 times the usual price;
+otherwise the script places a buy order just over the best bid of the
+others (never over the cap) and waits for sellers, who then pay for the
+way. Bought energy goes to the [focus room](#upgrade-focus) when there is
+one, else to the room with the least energy; other things go to the hub.
+The first 40,000 energy a poor room gets only fills its terminal reserve
+(`config.terminal.keep`), and a room without the focus burns 5 to 8 energy
+a tick more with a full storage, so bought energy pays best with
+`Memory.empire.focus` set.
+
+Buying uses only what is above `keep` and above the 50,000 held back for
+order fees, so it cannot stop the selling that pays for it. Look at the
+market page for the going prices before you set a cap; the script cannot
+show them to you.
+
+### Console
+
+```js
+Memory.empire.market                                  // keep, sold and bought by resource, earned, spent, the script's order ids
+Memory.empire.market.keep = 100000                    // credits the script never goes below (lower it to free credits, raise it to protect them)
+Memory.empire.market.stock = { U: 100000 }            // keep 100,000 U instead of 60,000
+Memory.empire.market.stock = { U: 100000, XUH2O: 30000 }   // ... and sell XUH2O above 30,000 (not sold otherwise)
+Memory.empire.market.min = { H: 30 }                  // never sell H below 30 Cr (also sells a resource that has no price history)
+Memory.empire.market.sell = false                     // stop selling: the script's sell orders are withdrawn as their turn comes
+delete Memory.empire.market.sell
+Memory.empire.market.off = true                       // no trading at all; open orders stay as they are
+delete Memory.empire.market.off
+Game.market.credits
+Game.market.orders                                    // every order of yours, the script's and your own
+_.map(Game.market.orders, o => o.type + ' ' + o.resourceType + ' ' + o.remainingAmount + '@' + o.price + ' ' + o.roomName)
+Game.market.getHistory('U').slice(-7).map(d => d.date + ' ' + d.avgPrice + ' x' + d.volume)   // what the script reads
+```
+
+### Settings (`config.market`)
+
+| Key | Default | |
+|---|---|---|
+| `enabled`, `sell` | true, true | all trading; selling |
+| `perPass` | 2 | resources looked at per empire pass (20 ticks) |
+| `stock` | 60000 | of each base mineral and first-tier boost the empire keeps this much |
+| `never` | `GH`, `GO` | kept whatever the amount |
+| `perRoom` | 3 | resources a room offers at once |
+| `batch` | 5000 | units per deal at most; twice that waits in a terminal |
+| `orderSize`, `orderMin` | 10000, 1000 | units in one order of ours at most and at least |
+| `bookMin` | 1000 | smaller orders of other players do not move our prices |
+| `historyDays`, `minVolume`, `historyTtl` | 7, 5000, 500 | days of history used; units traded in them before a price counts; ticks a price is kept |
+| `sellAt` | 0.85 | the least we take, as a share of the usual price, after the fee or the energy for the way |
+| `askAt`, `askMax` | 1.1, 1.5 | our price when nobody else offers any, and the most we ask (shares of the usual price) |
+| `maxFee` | 0.25 | a deal may cost this share of the amount in energy for the way |
+| `energyFloor` | 2000 | energy a terminal keeps when it pays for a deal |
+| `seed` | 50000 | credits of your balance at the first run that may go into order fees; later held back from buying |
+| `mineAt`, `mineAhead` | 2, 20000 | a mineral at this many times the price of energy is mined for sale, this far beyond `stock` |
+| `bidAt`, `takeAt` | 0.95, 1.05 | our bid when nobody else bids; a sell order is taken up to this share of the usual price |
+| `energyStock`, `energyOrder` | 100000, 50000 | bought energy goes to a room holding less than this; units per energy order |
+
 ## Upgrade focus
 
 One room can be pushed to RCL 8 with the energy of the whole empire:
@@ -1475,13 +1619,15 @@ Email: `Claimed room …`.
 | `remote.js` | Remote mining: picking rooms, spawn requests, danger |
 | `industry.js` | Hub, mineral mining, terminal network, labs, boosts, factory, nukers |
 | `power.js` | Observers and power banks, bank teams, the power spawn, the operator (power creep) |
+| `market.js` | Selling the surplus of minerals and first-tier boosts, buying what the console lists |
 | `adopt.js` | Memory migration and legacy creep adoption (a soldier without memory gets its kind from its body) |
 
 ## Console
 
 Every 100 ticks: `rooms=N/GCL creeps=N cpu~X/limit bucket=N` (plus `remotes=N`
-while rooms are mined remotely, `gpl=2+35%` once power has been burnt and
-`banks=W47N30:1340k` for a bank a team is at, with the hits it has left). Every 500 ticks a
+while rooms are mined remotely, `gpl=2+35%` once power has been burnt,
+`banks=W47N30:1340k` for a bank a team is at, with the hits it has left, and
+`credits=1.25M` once the script trades). Every 500 ticks a
 line per room (RCL, energy, storage, sites, downgrade timer, creeps by role).
 Warnings in orange, errors and safe mode in red.
 
@@ -1491,7 +1637,8 @@ War: see [War](#war) above. Claiming rooms: see [Colonizing](#colonizing).
 One room to RCL 8 first: see [Upgrade focus](#upgrade-focus).
 Remote rooms: see [Remote mining](#remote-mining). Hub, labs and boosts: see
 [Minerals, labs and the factory](#minerals-labs-and-the-factory). Power banks,
-the power spawn and the operator: see [Power](#power).
+the power spawn and the operator: see [Power](#power). Selling and buying:
+see [Market](#market).
 
 Rooms:
 
@@ -1523,7 +1670,7 @@ Game.rooms.E11N36.controller.safeMode // ticks of safe mode left in the target (
 
 `config.js`: population caps, courier/terminal thresholds, the `focus` block
 (see [Upgrade focus](#settings-configfocus)), expansion gating,
-planner intervals, the `nuker` block (see [Nukers](#settings-confignuker)), the `power` block (see [Power](#settings-configpower)), `pixels`, `signature` (written on every controller a
+planner intervals, the `nuker` block (see [Nukers](#settings-confignuker)), the `power` block (see [Power](#settings-configpower)), the `market` block (see [Market](#settings-configmarket)), `pixels`, `signature` (written on every controller a
 claimer, reserver, unclaimer or upgrader stands next to, unless it already
 carries ours), path visuals (`pathStyle`,
 `pathStyleWar`) and the `war` block (see [War settings](#settings-configwar)).

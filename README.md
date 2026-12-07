@@ -105,6 +105,20 @@ Memory.empire.noBanks = true    // no new bank teams
 Memory.empire.noBurn = true     // keep the energy: the power waits in the storage
 ```
 
+## Market
+
+Automatic: base minerals and first-tier boosts beyond 60,000 of each are
+sold, never below 85% of the week's usual price, and minerals that sell well
+are mined for sale. Your credit balance at the first run (less 50,000 for
+order fees) is never touched. Buying needs a list with price caps. Details:
+[default/README.md#market](default/README.md#market).
+
+```js
+Memory.empire.market.buy = { energy: { price: 12 } }   // buy energy at 12 Cr a unit at most
+Memory.empire.market.keep = 100000                     // credits the script never goes below
+Memory.empire.market.sell = false                      // stop selling
+```
+
 ## Deploy
 
 Pushing to `main` deploys: the Screeps GitHub integration

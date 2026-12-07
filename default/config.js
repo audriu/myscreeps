@@ -247,6 +247,44 @@ module.exports = {
         factoryMin: 5000,       // batteries in the empire before the hub builds a factory (RCL7)
     },
 
+    // Market (market.js). Selling is automatic: base minerals and first-tier compounds the empire
+    // holds beyond `stock` go to the best buy order within reach or into a sell order of ours,
+    // never below a floor from the 14-day price history. Buying: only what the console lists.
+    //   Memory.empire.market.buy = { energy: { price: 12 } }          energy at 12 Cr at most, the way included
+    //   Memory.empire.market.buy = { XGH2O: { price: 300, stock: 20000 } }   until the empire holds 20000
+    //   Memory.empire.market.keep = 100000        credits the script never goes below
+    //   Memory.empire.market.stock = { U: 100000, XUH2O: 30000 }      keep this much (also sells what is not sold otherwise)
+    //   Memory.empire.market.min = { H: 30 }      never sell H below 30 Cr
+    //   Memory.empire.market.sell = false         stop selling;   Memory.empire.market.off = true   no trading at all
+    market: {
+        enabled: true,
+        sell: true,
+        perPass: 2,             // resources looked at per empire pass (20 ticks)
+        stock: 60000,           // of each base mineral and first-tier compound the empire keeps this much ...
+        never: ['GH', 'GO'],    // ... and of these everything (the upgrade boost, ghodium oxide)
+        perRoom: 3,             // different resources a room offers at once (two batches of each wait in its terminal)
+        batch: 5000,            // most units per deal
+        orderSize: 10000,       // most units in one order of ours
+        orderMin: 1000,         // ... and no order for less
+        bookMin: 1000,          // other players' orders smaller than this do not move our prices
+        historyDays: 7,         // price history used (days, weighted by volume)
+        historyTtl: 500,        // ticks a price from the history is kept
+        minVolume: 5000,        // units traded in those days before the price counts as known
+        sellAt: 0.85,           // the least we take, as a share of the usual price (after the fee or the energy for the way)
+        askAt: 1.1,             // our asking price when nobody else offers any, as a share of the usual price
+        askMax: 1.5,            // ... and the most we ever ask
+        maxFee: 0.25,           // a deal may cost this share of the amount in energy for the way (0.25: about 8 rooms)
+        energyFloor: 2000,      // energy a terminal keeps when it pays for a deal
+        seed: 50000,            // credits of the present balance the script may use for order fees (the rest is `keep`)
+        mineAt: 2,              // a mineral trading at this many times the price of energy is mined for sale ...
+        mineAhead: 20000,       // ... up to this much beyond `stock`
+        // Buying (only what Memory.empire.market.buy lists).
+        bidAt: 0.95,            // our bid when nobody else bids, as a share of the usual price
+        takeAt: 1.05,           // a sell order is taken when it costs no more than this share of the usual price (and the cap)
+        energyStock: 100000,    // bought energy goes to the room with the least, while that holds less than this
+        energyOrder: 50000,     // units per energy order
+    },
+
     // Nukers (industry.js): every RCL8 room builds one and keeps it loaded (300k energy, 5000 G),
     // ready to launch. Ghodium comes from the hub (its labs make G first while a nuker lacks it;
     // other rooms keep G for their own nuker instead of shipping it). Energy is loaded only from

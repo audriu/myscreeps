@@ -26,6 +26,7 @@ Instructions for coding agents working in this repository.
   - `empire.js` — cross-room helpers, couriers, scouting (also of rooms around salvage bases), automatic and manual claiming (`Memory.empire.claim`), reclaiming lost rooms, room release (`Memory.empire.release`).
   - `remote.js` — remote mining of unowned neighbour rooms (`Memory.empire.remotes`): room choice, spawn requests for `remoteMiner`, `remoteHauler`, `reserver` and `guard`, retreat from invaders.
   - `power.js` — power: observers and the banks they find (`Memory.empire.banks`), bank teams (`bankAttacker`, `bankHealer`, `bankHauler`: the forecast of when a bank breaks decides replacements and haulers), the hub's power spawn, the operator (power creep `operator1`: created, given powers, spawned, renewed, put to work).
+  - `market.js` — the market: selling what the empire holds beyond a kept stock (base minerals and first-tier boosts; floor from the 14-day price history, deals within reach or sell orders of its own), mining minerals for sale, buying only what `Memory.empire.market.buy` lists; never below `Memory.empire.market.keep` credits, never touching orders it did not create.
   - `industry.js` — the hub (`Memory.empire.hub`), mineral mining, the terminal network (the hub's storage keeps room for energy: `industry.hubMax`), labs (reactions, upgrade and war boosts; the armory, `Memory.rooms[hub].armory`: all labs at one spot making war boosts, the planner moving them there one at a time), the factory, nukers (built at RCL 8, loaded with energy and the hub's ghodium; launching stays manual), the carry jobs for `chemist` and idle haulers (`moves`), and `porter`s that carry other players' leftovers out of a room with no store of ours or out of rooms nobody holds (salvage).
   - `adopt.js` — one-time `Memory` migration and legacy creep adoption.
 - `tools/sim/` — offline simulator (`fetch.js`, `run.js`, `engine.js`, `constants.js`) that runs `default/` against real room snapshots in `tools/sim/data/` (gitignored). See [tools/sim/README.md](tools/sim/README.md).
@@ -52,7 +53,7 @@ node tools/sim/fetch.js Dzioba shard1
 node tools/sim/run.js default W49N25 2000
 ```
 
-Additional scenario flags (`--quiet`, `--invade`, `--core`, `--unowned`, `--lost`, `--gcl`, `--release`, `--war`, `--go`, `--hostile`, `--cheap`, `--unclaim`, `--nomuster`, `--give`, `--rcl`, `--hub`, `--focus`, `--boost`, `--bank`, `--fog`, `--power`, `--cfg`, `--mem`, `--dump`, `--trace`, `--map`, `--data`) are documented in [tools/sim/README.md](tools/sim/README.md).
+Additional scenario flags (`--quiet`, `--invade`, `--core`, `--unowned`, `--lost`, `--gcl`, `--release`, `--war`, `--go`, `--hostile`, `--cheap`, `--unclaim`, `--nomuster`, `--give`, `--rcl`, `--hub`, `--focus`, `--boost`, `--bank`, `--fog`, `--power`, `--market`, `--price`, `--order`, `--cfg`, `--mem`, `--dump`, `--trace`, `--map`, `--data`) are documented in [tools/sim/README.md](tools/sim/README.md).
 
 After a change to soldiers, also run them against a real enemy room: a snapshot of another player's room loads with its creeps, and its towers, defenders and wall menders act (see "Enemy rooms" in the simulator README).
 

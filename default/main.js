@@ -19,6 +19,7 @@ const war = require('war');
 const remote = require('remote');
 const industry = require('industry');
 const power = require('power');
+const market = require('market');
 
 // Console commands (globals survive until the next code reload, so set them on every load).
 global.warStatus = () => war.report();
@@ -77,7 +78,7 @@ function summary(owned) {
             (Memory.empire.claim.next && Memory.empire.claim.next.length ? '+' + Memory.empire.claim.next.length : '') : '') +
         (Memory.empire && Memory.empire.wants ? ' empireWants=' + Memory.empire.wants.length : '') +
         (remote.count() ? ' remotes=' + remote.count() : '') +
-        (industry.hubName() ? ' hub=' + industry.hubName() : '') + power.status() +
+        (industry.hubName() ? ' hub=' + industry.hubName() : '') + power.status() + market.status() +
         (Memory.war && (Memory.war.muster || Memory.war.target) ? ' war=' + (Memory.war.target || 'muster') + '/' + war.soldiers().length : ''));
     if (Game.time % (config.logEvery * 5) === 0) {
         for (let i = 0; i < owned.length; i++) {

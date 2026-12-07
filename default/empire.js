@@ -9,6 +9,7 @@ const remote = require('remote');
 const industry = require('industry');
 const power = require('power');
 const logistics = require('logistics');
+const market = require('market');
 
 function ensure() {
     if (!Memory.empire) Memory.empire = {};
@@ -506,6 +507,15 @@ function planSalvageScouting(wants, states) {
     }
 }
 
+/** Trading must never take the rest of the empire pass down with it. */
+function guardMarket(states) {
+    try {
+        market.run(states);
+    } catch (err) {
+        util.error('market: ' + (err && err.stack ? err.stack : err));
+    }
+}
+
 function run() {
     const e = ensure();
     watchGcl(e);
@@ -526,6 +536,7 @@ function run() {
     e.wants = wants;
     industry.plan(states);
     logistics.feedFocus(states);
+    guardMarket(states);
 
     if (Game.time % config.terminal.interval === 0) {
         logistics.balanceTerminals(states);
