@@ -464,6 +464,32 @@ function bestBoost(st, type, taken, key) {
     return best;
 }
 
+/**
+ * Labs of the hub that keep war boosts loaded in peacetime (lab id -> compound), so
+ * soldiers can be boosted the moment Memory.war.boost comes on: one lab per part in
+ * config.industry.readyBoosts, the strongest tier in stock, in the labs easiest to reach
+ * (the ones war mode puts the same boosts in). Five labs are kept for the reactions
+ * (two reagent labs, the upgrade-boost lab and two to react into), so it starts at six.
+ */
+function readyLabs(st, labs, lm) {
+    const out = {};
+    const list = CFG.readyBoosts;
+    if (!Array.isArray(list) || !list.length || !isHub(st.name)) return out;
+    const room = labs.length - 5;
+    if (room <= 0) return out;
+    const taken = {};
+    const picked = [];
+    for (let t = 0; t < list.length && picked.length < room; t++) {
+        const r = bestBoost(st, list[t], taken);
+        if (!r) continue;
+        taken[r] = true;
+        picked.push(r);
+    }
+    const order = boostOrder(st, labs).filter(o => o.lab.id !== lm.a && o.lab.id !== lm.b);
+    for (let i = 0; i < picked.length && i < order.length; i++) out[order[i].lab.id] = picked[i];
+    return out;
+}
+
 /** The two labs every other lab can react from (range 2 of both). */
 function pickInputs(labs, lm) {
     let best = null;
@@ -516,7 +542,8 @@ function pickJob(st) {
  * What each lab should hold (kept in the room heap as labWant):
  *  - Memory.war.boost on: one war boost per lab, the strongest tier in stock;
  *  - otherwise the current reaction: two reagent labs, the rest collect the
- *    product; a lab that is not needed keeps the upgrade boost ready.
+ *    product; a lab that is not needed keeps the upgrade boost ready. In the hub
+ *    some labs keep war boosts loaded all the time (readyLabs).
  * A lab that leaves for the armory (leaving) gets nothing, so it is emptied.
  */
 function planLabs(st) {
@@ -566,20 +593,24 @@ function planLabs(st) {
             if (job) util.log(st.name + ': labs make ' + job.left + ' ' + job.p + ' from ' + job.a + ' + ' + job.b);
         }
         lm.job = job;
+        const ready = readyLabs(st, labs, lm);
         const up = bestBoost(st, WORK, null);
         const makesBoost = !!(job && BOOSTS[WORK][job.p] && BOOSTS[WORK][job.p].upgradeController);
         // A lab to keep the upgrade boost in: one that is not reacting (with four or more labs one is set aside).
         let spare = null;
         for (let i = labs.length - 1; i >= 0 && !spare; i--) {
             const lab = labs[i];
-            if (lab.id === lm.a || lab.id === lm.b) continue;
+            if (lab.id === lm.a || lab.id === lm.b || ready[lab.id]) continue;
             const reacts = job && A && B && lab.pos.inRangeTo(A, 2) && lab.pos.inRangeTo(B, 2);
             if (!reacts || (labs.length >= 4 && !makesBoost)) spare = lab.id;
         }
-        const held = roleLabs(st, labs, lm, job, spare, A, B);
+        const held = roleLabs(st, labs.filter(l => !ready[l.id]), lm, job, spare, A, B);
         for (let i = 0; i < labs.length; i++) {
             const lab = labs[i];
-            if (job && (lab.id === lm.a || lab.id === lm.b)) {
+            if (ready[lab.id]) {
+                // Same load as in war (planLabs above), so nothing is moved when the war starts.
+                want[lab.id] = { r: ready[lab.id], fill: LAB_MINERAL_CAPACITY, low: LAB_MINERAL_CAPACITY * 2 / 3, energy: LAB_ENERGY_CAPACITY, eLow: LAB_ENERGY_CAPACITY * 2 / 3 };
+            } else if (job && (lab.id === lm.a || lab.id === lm.b)) {
                 want[lab.id] = { r: lab.id === lm.a ? job.a : job.b, fill: Math.min(job.left, 1500), low: Math.min(job.left, 300) };
             } else if (lab.id === spare) {
                 // The focus room boosts 29 WORK at a time (870 units, 580 energy): a fuller lab.

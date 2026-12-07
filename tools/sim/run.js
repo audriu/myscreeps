@@ -1,4 +1,4 @@
-/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--data=DIR]
+/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--data=DIR]
  * Room data comes from tools/sim/data (see fetch.js). */
 const fs = require('fs');
 const path = require('path');
@@ -133,6 +133,14 @@ for (let i = 0; i < ticks; i++) {
     // The first tick migrates Memory (Memory.empire is dropped): what the console would set goes in on the second.
     if (hubArg && i === 1) { Memory.empire = Memory.empire || {}; Memory.empire.hub = hubArg.split('=')[1]; }
     if (focusArg && i === 1) { Memory.empire = Memory.empire || {}; Memory.empire.focus = focusArg.split('=')[1]; }
+    // --mem=TICK:path.to.key=JSON (as typed in the console, e.g. --mem=2:war.rally='"W45N29"'); JSON null deletes it.
+    for (const a of args.filter(a => a.startsWith('--mem='))) {
+        const spec = a.slice(6); const at = spec.indexOf(':'); const eq = spec.indexOf('=', at);
+        if (i + 1 !== +spec.slice(0, at)) continue;
+        const keys = spec.slice(at + 1, eq).split('.'); const val = JSON.parse(spec.slice(eq + 1));
+        let o = Memory; for (const k of keys.slice(0, -1)) o = o[k] = (o[k] && typeof o[k] === 'object') ? o[k] : {};
+        if (val === null) delete o[keys[keys.length - 1]]; else o[keys[keys.length - 1]] = val;
+    }
     if (armoryArg) {
         const [room, xy, until] = armoryArg.split('=')[1].split(':'); const [x, y] = xy.split(',').map(Number);
         if (i === 1) { Memory.rooms = Memory.rooms || {}; (Memory.rooms[room] = Memory.rooms[room] || {}).armory = { x, y }; }

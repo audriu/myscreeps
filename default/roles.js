@@ -809,9 +809,10 @@ function boostWaitSpot(creep, m, st, a) {
  * Take the boosts the labs of this room hold for the creep's unboosted parts.
  * patient: wait (150 ticks at most) while a lab is still being loaded.
  * effects: only boosts that do one of these (see industry.boostLab).
+ * avoid: a room not to cross on the way (a soldier's target).
  * Returns true while busy; sets m.boosted once there is nothing more to get.
  */
-function takeBoost(creep, m, st, patient, effects) {
+function takeBoost(creep, m, st, patient, effects, avoid) {
     const lab = industry.boostLab(creep, st, effects);
     if (!lab || (lab === 'wait' && !patient)) {
         m.boosted = Game.time;
@@ -835,11 +836,11 @@ function takeBoost(creep, m, st, patient, effects) {
         }
         const spot = a ? new RoomPosition(a.x, a.y, st.name) : st.idle;
         const range = a ? 5 : 3;
-        if (creep.room.name !== st.name || !creep.pos.inRangeTo(spot, range)) util.travel(creep, spot, { range, reusePath: 40 });
+        if (creep.room.name !== st.name || !creep.pos.inRangeTo(spot, range)) util.travel(creep, spot, { range, reusePath: 40, avoidRoom: avoid });
         return true;
     }
     if (!creep.pos.isNearTo(lab)) {
-        util.travel(creep, lab, { range: 1, reusePath: 40 });
+        util.travel(creep, lab, { range: 1, reusePath: 40, avoidRoom: avoid });
         return true;
     }
     if (lab.boostCreep(creep) !== OK) m.boosted = Game.time;
@@ -1858,12 +1859,15 @@ function soldier(creep, m) {
         return;
     }
 
-    // Memory.war.boost: a fresh soldier walks by the hub's labs first.
-    if (w.boost && !m.boosted) {
+    // Memory.war.boost: a fresh soldier walks by the hub's labs first. With gather it goes to
+    // the rally point unboosted instead, and to the labs only when war.run calls it (m.bq),
+    // once the wave stands there; then it comes back to the rally point.
+    const called = !!m.bq;
+    if (w.boost && !m.boosted && (called || !war.stagedBoost(w))) {
         const hub = industry.hubState();
-        if (!hub || !hub.labs.length || creep.ticksToLive < 900 ||
-            util.roomDistance(m.home, hub.name) > config.industry.boostRange) m.boosted = Game.time;
-        else if (takeBoost(creep, m, hub, true)) {
+        if (!hub || !hub.labs.length || creep.ticksToLive < (called ? 300 : 900) ||
+            (!called && util.roomDistance(m.home, hub.name) > config.industry.boostRange)) m.boosted = Game.time;
+        else if (takeBoost(creep, m, hub, true, null, w.target)) {
             creep.say('⚗️', true);
             return;
         }

@@ -25,15 +25,19 @@ Attacking another room is driven from the in-game console through
 enemy controller. Commands, the stop table and settings are in
 [default/README.md#war](default/README.md#war).
 
-Boosted soldiers: load the hub's labs first, then go to war with `boost`
-kept in; soldiers within 4 rooms of the hub take their boosts there before
-they march. While `boost` is on the hub keeps three chemists to refill the
+Boosted soldiers: the hub's labs keep ATTACK, HEAL, TOUGH and RANGED_ATTACK
+boosts loaded at all times. With `boost` and `gather` the squad meets at the
+rally point (any room, any tile), goes to the hub's labs once the wave is
+there (all at once or `boostBatch` at a time), comes back and only then
+marches; without `gather` soldiers within 4 rooms of the hub take their
+boosts on the way out. While `boost` is on the hub keeps three chemists to refill the
 labs, and soldiers waiting for a refill stand clear of the labs. Step by step in
 [default/README.md#boosted-soldiers-memorywarboost](default/README.md#boosted-soldiers-memorywarboost).
 
 ```js
-Memory.war = Memory.war || {}; Memory.war.boost = true                   // ~300 ticks ahead
-Memory.war = { boost: true, muster: true, gather: true, target: 'E11N36' }
+// Rally on the highway outside the hub's only exit, boost there, then attack together
+Memory.war = { boost: true, muster: true, gather: true, rally: 'W46N30', target: 'E11N36' }
+Memory.war.boostBatch = 3                                                // optional: three at a time
 delete Memory.war.boost                                                  // after the war
 ```
 
