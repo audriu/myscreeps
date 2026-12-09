@@ -38,7 +38,8 @@ labs, and soldiers waiting for a refill stand clear of the labs. Step by step in
 // Rally on the highway outside the hub's only exit, boost there, then attack together
 Memory.war = { boost: true, muster: true, gather: true, rally: 'W46N30', target: 'E11N36' }
 Memory.war.boostBatch = 3                                                // optional: three at a time
-delete Memory.war.boost                                                  // after the war
+delete Memory.war.boost                                                  // no more boosting (mid-war: the squad still gathers, then marches unboosted), and after the war
+Memory.war.go = true                                                     // march now without waiting for the wave (remove boost first)
 ```
 
 ## Colonizing

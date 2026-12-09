@@ -255,6 +255,27 @@ Memory.war.muster = false       // no more soldiers; the living keep fighting
 Memory.war = { muster: false }  // end: soldiers walk home and recycle, labs back to reactions
 ```
 
+No boosts after all, and off they go: two lines, in this order.
+
+```js
+delete Memory.war.boost         // 1. nobody goes to the labs any more (soldiers on their way there turn back)
+Memory.war.go = true            // 2. march now, whoever is there
+```
+
+- The first line alone does not make them march: with `gather` on, the squad
+  still waits at the rally point for the wave (80% of `wave`, or `maxGather`
+  600 ticks after the target was set) and then marches unboosted
+  (`WAR: 13 soldier(s) gathered, marching on W42N29`). The labs go back to
+  their reactions.
+- The second line alone, with `boost` still on, sends every soldier with 900
+  ticks or more to live (home within `boostRange` of the hub) to the labs on
+  its own; they then follow one by one. Remove `boost` first.
+- Why the squad stands at the rally point and does not go to the labs: it is
+  waiting for the wave. Every 50 ticks the console says `WAR: gathering at
+  W46N30 13/32 (200 ticks)`: 13 are there, 32 are needed. `Memory.war.wave =
+  12` (anything whose 80% is already standing there) sends them to the labs
+  at once.
+
 The labs need nothing beforehand: the hub keeps ATTACK, HEAL, TOUGH and
 RANGED_ATTACK boosts loaded at all times, and `boost: true` adds MOVE and
 second loads within a few hundred ticks. Check the stock first (see
@@ -280,6 +301,8 @@ with `Memory.war.x = ...` instead.
 | No new soldiers, the living ones keep fighting | `Memory.war.muster = false` |
 | Call everyone home, keep building soldiers | `delete Memory.war.target` |
 | Stop the controller attack only | `delete Memory.war.unclaim` |
+| No more boosting, the war goes on (a gathering squad still waits for its wave) | `delete Memory.war.boost` |
+| March now, without waiting for the wave (remove `boost` first, or fresh soldiers go to the labs one by one) | `Memory.war.go = true` |
 | End the war: soldiers and unclaimers walk home and recycle | `Memory.war = { muster: false }` |
 
 A soldier with no target and muster off recycles itself; an unclaimer whose
