@@ -782,7 +782,13 @@ The 100-tick summary shows `hub=ROOM`.
   hub holds `hubCap` (60000) of that resource (`batteryCap` 300000
   batteries), the most valuable compounds first. A terminal with something
   to ship is kept at `feeEnergy` (3000): before upgrading and storage, and
-  before the extensions once the spawn can pay for its next creep. Away
+  before the extensions once the spawn can pay for its next creep. The
+  hub's terminal is kept at it at all times: it supplies the lab rooms and
+  the nukers, and haulers fill a terminal's reserve only from a storage
+  above 100,000, which the hub's is not while its power spawn burns what
+  it holds above 60,000 (from 2026-12-08 the hub's terminal stood at 0
+  energy for 30,000 ticks with the lab rooms' GH, H and O in it, and 3 of
+  434 upgrader WORK parts were boosted). Away
   from the hub a terminal holds `terminalMax` (100000) at most. Shipments
   are logged every 100 ticks (`Shipped: W46N27>W46N29 UH2O 5795, ...`).
 - **The hub's storage keeps room for energy**: it holds `hubMax` (800000) at
@@ -951,6 +957,8 @@ most make it themselves. Nothing has to be typed.
    that does not have it in its terminal has it carried there first
    (`Shipped: W46N29>W46N28 GH 1500`). A lab room keeps twice `supply` of
    each of those resources: its terminal does not send them to the hub.
+   Sending costs energy, so the hub's terminal is kept at `feeEnergy`
+   (3000); with none in it nothing is sent and no upgrader gets a boost.
 5. **Chemist**: a lab room gets one while its labs need loading or
    emptying, like the hub.
 6. **With the upgrade focus on**, the lab rooms that give to the focus

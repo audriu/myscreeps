@@ -1171,7 +1171,13 @@ function chemistWanted(st) {
 
 /** Energy the terminal should hold to pay for shipping what sits in it. */
 function terminalFee(st) {
-    if (!CFG.enabled || !st.terminal || isHub(st.name)) return 0;
+    if (!CFG.enabled || !st.terminal) return 0;
+    // The hub sends too: reagents and boosts to the lab rooms, ghodium to the nukers, what its
+    // storage has no room for, what it sells. Haulers only fill a terminal from a storage above
+    // 100k, and the hub's nuker and power spawn keep its storage well below that: from
+    // 2026-12-08 on its terminal stood at 0 energy with 8764 GH, 16568 H and 8929 O waiting
+    // in it, and the six lab rooms boosted nobody.
+    if (isHub(st.name)) return CFG.feeEnergy;
     const store = st.terminal.store;
     // Only for something that can actually go out (a terminal sends 100 at least).
     for (const r in store) if (r !== RESOURCE_ENERGY && store[r] >= TERMINAL_MIN_SEND) return CFG.feeEnergy;
