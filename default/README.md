@@ -1004,6 +1004,68 @@ Memory.rooms.W46N28.labs                             // { a, b, job: { p, a, b, 
 _.filter(Game.creeps, c => c.memory.role === 'upgrader').map(c => c.name + ' ' + c.body.filter(p => p.boost).length + '/' + c.getActiveBodyparts(WORK))   // boosted WORK parts per upgrader
 ```
 
+### Upgrading faster, step by step
+
+Every room burns all the energy it gets, so more progress comes from the
+boost, and what limits the boost is zynthium: every unit of GH2O takes one
+Z and is worth about 40 progress (30 units keep one WORK part at +80% for
+1500 ticks). The six lab rooms use about as much Z as is mined, so more of
+it has to be bought. On 2026-12-10 the empire upgraded about 340 a tick,
+138 of it in the lab rooms, and the 20 rooms of level 7 had 170M to go.
+
+1. **See that the boosts arrive.** Only an upgrader fresh from the spawn
+   takes one, so a change shows over the next 1500 ticks. The hub's
+   terminal has to hold energy to send anything (see Supply under
+   [Lab rooms](#lab-rooms)).
+
+   ```js
+   _.filter(Game.creeps, c => c.memory.role === 'upgrader').map(c => c.name + ' ' + c.body.filter(p => p.boost).length + '/' + c.getActiveBodyparts(WORK))   // boosted WORK parts per upgrader
+   Game.rooms.W46N29.terminal.store.energy                    // the hub's terminal: about 3000
+   ```
+
+2. **Buy zynthium.** Look at the price and at what the script may spend,
+   then put Z on the list (written this way the rest of the list stays).
+   The cap is a ceiling: a sell order is taken at 1.05 times the usual
+   price at most. `stock` stays at 60,000, above which Z is sold again.
+
+   ```js
+   Game.market.getHistory('Z').slice(-7).map(d => d.date + ' ' + d.avgPrice + ' x' + d.volume)   // the going price
+   Game.market.credits - Memory.empire.market.keep - 50000    // credits the script may spend on buying
+   Memory.empire.market.buy = Memory.empire.market.buy || {}
+   Memory.empire.market.buy.Z = { price: 30, stock: 60000 }   // your own cap instead of 30
+   ```
+
+   Ghodium (`G`) or the finished boost (`GH2O`, `XGH2O`) can be listed the
+   same way and save the labs' time: from base minerals six labs make the
+   boost for about half of a room's 24 WORK. The hub passes on what it
+   holds beyond 10,000 (`supplyFloor`), so their `stock` has to be more
+   than that.
+
+3. **Free credits** if the second line of step 2 shows too little (the log
+   then says `Market: Z is not bought: N Cr to spend above
+   Memory.empire.market.keep`):
+
+   ```js
+   Memory.empire.market.keep = Math.max(0, Game.market.credits - 1000000)   // up to 950,000 of the present balance may be spent
+   ```
+
+4. **More lab rooms**, once the log shows `Market: bought ... Z`: rooms of
+   level 7, the ones that upgrade most, two or three at a time. Each takes
+   300,000 energy and upgrades little while it builds (about 4,500 ticks a
+   lab). Without bought Z they only share what the six have now.
+
+   ```js
+   _.sortBy(Object.keys(Memory.rooms).filter(n => Memory.rooms[n].upg && !_.includes(Memory.empire.labRooms, n)), n => -Memory.rooms[n].upg.rate).map(n => n + ' ' + Memory.rooms[n].upg.rate)   // candidates, the best first
+   Memory.empire.labRooms.push('W48N27')
+   ```
+
+What does not make the empire faster: `Memory.empire.focus` gets one room
+to level 8 sooner, not more progress in all (the energy pays for its way
+there); `Memory.empire.noBurn` keeps energy in the hub, which upgrades 15
+a tick at most; `roomGoals` of `XGH2O` gives +100% instead of +80%, but
+its reaction takes 80 ticks, and six labs make a quarter of what a room's
+upgraders take.
+
 ### Armory
 
 A room setting of the hub, meant to be temporary: all its labs stand
@@ -1425,6 +1487,9 @@ Nothing is bought until you list it:
 Memory.empire.market.buy = { energy: { price: 12 } }                    // energy at 12 Cr a unit at most
 Memory.empire.market.buy = { energy: { price: 12, stock: 300000 } }     // ... until the room holds 300,000 (default 100,000)
 Memory.empire.market.buy = { energy: { price: 12 }, XGH2O: { price: 300, stock: 20000 } }   // and XGH2O until the empire holds 20,000
+Memory.empire.market.buy = Memory.empire.market.buy || {}                // one more on the list, the others stay:
+Memory.empire.market.buy.Z = { price: 30, stock: 60000 }                 // ... Z until the empire holds 60,000 (see Upgrading faster)
+delete Memory.empire.market.buy.Z                                        // off the list again
 delete Memory.empire.market.buy                                          // stop; open buy orders are withdrawn
 ```
 
@@ -1450,6 +1515,7 @@ show them to you.
 ```js
 Memory.empire.market                                  // keep, sold and bought by resource, earned, spent, the script's order ids
 Memory.empire.market.keep = 100000                    // credits the script never goes below (lower it to free credits, raise it to protect them)
+Game.market.credits - Memory.empire.market.keep - 50000   // credits the script may spend on buying now
 Memory.empire.market.stock = { U: 100000 }            // keep 100,000 U instead of 60,000
 Memory.empire.market.stock = { U: 100000, XUH2O: 30000 }   // ... and sell XUH2O above 30,000 (not sold otherwise)
 Memory.empire.market.min = { H: 30 }                  // never sell H below 30 Cr (also sells a resource that has no price history)
@@ -1837,7 +1903,8 @@ One room to RCL 8 first: see [Upgrade focus](#upgrade-focus).
 Remote rooms: see [Remote mining](#remote-mining). Hub, labs and boosts: see
 [Minerals, labs and the factory](#minerals-labs-and-the-factory). Power banks,
 the power spawn and the operator: see [Power](#power). Selling and buying:
-see [Market](#market).
+see [Market](#market). Faster controllers:
+see [Upgrading faster, step by step](#upgrading-faster-step-by-step).
 
 Rooms:
 

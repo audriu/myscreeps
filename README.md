@@ -123,6 +123,24 @@ Memory.empire.market.keep = 100000                     // credits the script nev
 Memory.empire.market.sell = false                      // stop selling
 ```
 
+## Upgrading faster
+
+Every room burns all the energy it gets, so the boost is what speeds the
+controllers up (GH2O: +80%), and zynthium is what limits the boost: one Z a
+unit, worth about 40 progress. Check that the upgraders are boosted, let the
+market buy Z, then add lab rooms. Step by step, and what does not help, in
+[default/README.md#upgrading-faster-step-by-step](default/README.md#upgrading-faster-step-by-step).
+
+```js
+_.filter(Game.creeps, c => c.memory.role === 'upgrader').map(c => c.name + ' ' + c.body.filter(p => p.boost).length + '/' + c.getActiveBodyparts(WORK))   // boosted WORK parts per upgrader
+Game.market.getHistory('Z').slice(-7).map(d => d.date + ' ' + d.avgPrice + ' x' + d.volume)   // the price of Z
+Game.market.credits - Memory.empire.market.keep - 50000                  // credits the script may spend on buying
+Memory.empire.market.buy = Memory.empire.market.buy || {}
+Memory.empire.market.buy.Z = { price: 30, stock: 60000 }                 // buy Z up to 60,000 at 30 Cr at most (your own cap)
+Memory.empire.market.keep = Math.max(0, Game.market.credits - 1000000)   // free up to 950,000 of the balance for it
+Memory.empire.labRooms.push('W48N27')                                    // one more lab room (300,000 energy), once Z is being bought
+```
+
 ## Deploy
 
 Pushing to `main` deploys: the Screeps GitHub integration
