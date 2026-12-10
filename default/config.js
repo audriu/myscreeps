@@ -88,12 +88,13 @@ module.exports = {
     //   Memory.war.target = 'W1N1'           march in and kill everything (soldiers go as they spawn)
     //   Memory.war.go = true                 end a gathering wait and march now
     //   delete Memory.war.target             soldiers return home (still kept while muster is on)
+    //   delete Memory.war.hold               attack again after the target's safe mode (the squad
+    //                                        holds at the rally room until then; set by the script)
     //   Memory.war.muster = false            stop spawning; idle soldiers recycle themselves
     // Optional: Memory.war.rally = 'W1N1' (staging room, any room; else the owned one nearest the
     // target), Memory.war.rallyAt = { x, y } (the tile in it), Memory.war.gather = true (gather at
     // the rally room first), Memory.war.wave = N (soldiers that must gather before marching;
-    // default: all alive), Memory.war.boostBatch = N (with boost and gather: soldiers sent to the
-    // labs at a time).
+    // default: all alive).
     war: {
         maxPerRoom: 10,         // soldiers each room keeps while mustering
         minRcl: 4,
@@ -138,12 +139,6 @@ module.exports = {
         gather: false,          // true: the squad gathers at the rally room before marching (or Memory.war.gather = true)
         maxGather: 600,         // ticks after the target is set before a partial squad marches anyway
         gatherShare: 0.8,       // fraction of the wave that must stand at the rally point
-        // Memory.war.boost with gather: the wave gathers unboosted, then goes to the hub's labs,
-        // comes back and marches. boostBatch soldiers go at a time (0 = all at once;
-        // Memory.war.boostBatch overrides); the squad marches maxBoost ticks after the first
-        // left even if some are not back yet.
-        boostBatch: 0,
-        maxBoost: 800,
     },
 
     // Long-distance haulers moving energy from rich storages into weak neighbours.
@@ -238,13 +233,13 @@ module.exports = {
             { res: 'XKHO2', keep: 20000 }, { res: 'XZHO2', keep: 20000 },
         ],
         // Memory.war.boost = true: one lab per body part in this order, loaded with the
-        // strongest boost in stock; soldiers from within boostRange rooms come by before they march.
+        // strongest boost in stock. A soldier takes boosts only from the labs of the room it was
+        // spawned in (so only the hub's soldiers are boosted), then goes on.
         warBoosts: [ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE],
         // Labs left over once each of those has one (the middle of the armory excepted) take a
         // second load of these, the most used first: every soldier has as many MOVE as other parts.
         warBoostsTwice: [MOVE, ATTACK, TOUGH, HEAL, RANGED_ATTACK],
         warChemists: 3,         // chemists the hub keeps while Memory.war.boost is on (spawned before soldiers)
-        boostRange: 4,
         // Without a war the hub's labs keep one load of each of these ready (from six labs on;
         // five stay on the reactions), so Memory.war.boost needs no time to load them. [] turns it off.
         readyBoosts: [ATTACK, HEAL, TOUGH, RANGED_ATTACK],

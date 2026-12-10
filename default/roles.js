@@ -1886,15 +1886,13 @@ function soldier(creep, m) {
         return;
     }
 
-    // Memory.war.boost: a fresh soldier walks by the hub's labs first. With gather it goes to
-    // the rally point unboosted instead, and to the labs only when war.run calls it (m.bq),
-    // once the wave stands there; then it comes back to the rally point.
-    const called = !!m.bq;
-    if (w.boost && !m.boosted && (called || !war.stagedBoost(w))) {
-        const hub = industry.hubState();
-        if (!hub || !hub.labs.length || creep.ticksToLive < (called ? 300 : 900) ||
-            (!called && util.roomDistance(m.home, hub.name) > config.industry.boostRange)) m.boosted = Game.time;
-        else if (takeBoost(creep, m, hub, true, null, w.target)) {
+    // Memory.war.boost: a fresh soldier takes what the labs of the room it was spawned in hold
+    // for its parts, then goes on. No labs there, or nothing for it: it goes on unboosted.
+    if (w.boost && !m.boosted) {
+        const home = Game.rooms[m.home];
+        const hs = home && home.controller && home.controller.my ? roomState.get(home) : null;
+        if (!hs || !hs.labs.length || creep.ticksToLive < 900 || creep.room.name !== m.home) m.boosted = Game.time;
+        else if (takeBoost(creep, m, hs, true, null, w.target)) {
             creep.say('⚗️', true);
             return;
         }
@@ -1905,8 +1903,9 @@ function soldier(creep, m) {
         const inTarget = creep.room.name === w.target;
         // Armed enemies met on the way are fought, not walked past.
         if (!inTarget && fightOnTheWay(creep, healer)) return;
-        if (war.safeModeActive(w)) {
-            // Nothing can be hit while the target is in safe mode: pull back and wait.
+        if (war.holding(w)) {
+            // The target went into safe mode: pull back and wait at the rally point until
+            // Memory.war.hold is deleted or the target changes, safe mode over or not.
             creep.say('⏳', true);
             const rally = war.rallyPos(w);
             if (rally) {
@@ -1921,7 +1920,7 @@ function soldier(creep, m) {
                 return;
             }
         }
-        if (inTarget && !war.safeModeActive(w)) {
+        if (inTarget && !war.holding(w)) {
             const hostiles = util.find(creep.room, FIND_HOSTILE_CREEPS);
             standing(creep);
             if (healer) {

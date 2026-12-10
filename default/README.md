@@ -202,13 +202,13 @@ Memory.war = { muster: true, cheap: true, unclaim: 5, target: 'E11N36', go: Game
 
 ### Full example: boosted wave from a rally point
 
-Every field you can set, in one war: all rooms build soldiers, they gather on
-the highway outside the hub (W46N29's only exit is north into W46N30), go to
-the hub's labs three at a time, come back, and march together; CLAIM teams
-follow. Paste the one line into the console (it **replaces** `Memory.war`):
+Every field you can set, in one war: all rooms build soldiers, the hub's take
+their boosts at its labs on the way out, they gather on the highway outside
+the hub (W46N29's only exit is north into W46N30) and march together; CLAIM
+teams follow. Paste the one line into the console (it **replaces** `Memory.war`):
 
 ```js
-Memory.war = { muster: true, cheap: true, boost: true, gather: true, rally: 'W46N30', rallyAt: { x: 25, y: 25 }, wave: 12, boostBatch: 3, unclaim: 3, target: 'W42N29' }
+Memory.war = { muster: true, cheap: true, boost: true, gather: true, rally: 'W46N30', rallyAt: { x: 25, y: 25 }, wave: 12, unclaim: 3, target: 'W42N29' }
 ```
 
 The same, field by field:
@@ -217,12 +217,11 @@ The same, field by field:
 Memory.war = {
     muster: true,               // every room at RCL4+ builds and replaces soldiers (config.war.maxPerRoom each)
     cheap: true,                // optional: no 20k storage gate, haulers spend the terminal reserve
-    boost: true,                // soldiers take boosts at the hub's labs (the hub: Memory.empire.hub)
-    gather: true,               // gather at the rally point first; with boost: gather, boost, come back, march
+    boost: true,                // soldiers take boosts at the labs of the room they were spawned in (only the hub's hold war boosts)
+    gather: true,               // gather at the rally point first
     rally: 'W46N30',            // optional: rally room, any room (default: our room nearest the target)
     rallyAt: { x: 25, y: 25 },  // optional: the tile in it (default: anchor of our room, else open tile nearest the centre)
     wave: 12,                   // optional: soldiers the wave needs (gatherShare 80% of it; default: all alive when target set)
-    boostBatch: 3,              // optional: soldiers at the labs at a time (default 0 = all at once)
     unclaim: 3,                 // optional: CLAIM creeps per controller strike (true = 1, up to 8)
     target: 'W42N29',           // the room to attack (setting fields one by one: set this last, it starts the war)
     // everything: true,        // optional: no sparing walls or covered structures from the start
@@ -233,48 +232,39 @@ Memory.war = {
 What follows, and what the console says:
 
 1. `WAR: target W42N29 set with N soldier(s) alive`, `WAR: rally room ...`
-   (only when the script picks it). Soldiers walk to W46N30 unboosted;
-   every 50 ticks `WAR: gathering at W46N30 7/10 (150 ticks)`.
+   (only when the script picks it). The hub's soldiers take their boosts
+   (⚗️) before they leave; the other rooms' go unboosted. All walk to
+   W46N30; every 50 ticks `WAR: gathering at W46N30 7/10 (150 ticks)`.
 2. Once 80% of `wave` stands there (or after `maxGather` 600 ticks with at
-   least one): `WAR: 10 soldier(s) gathered at W46N30; boosting in W46N29, 3
-   at a time`. They go three at a time (⚗️), the next as one comes back.
-3. All back and boosted, or `maxBoost` (800) ticks gone: `WAR: 10 soldier(s)
-   at W46N30, all boosted; marching on W42N29`. Soldiers spawned from now
-   on boost on their way out (homes within 4 rooms of the hub) and follow.
-4. `warStatus()` at any time; the phase line reads `gathering at W46N30 ...`,
-   `boosting for W42N29 since ...: wave of 10, 6 boosted, 3 at the labs`,
+   least one): `WAR: 10 soldier(s) gathered, marching on W42N29`. Soldiers
+   spawned from now on boost the same way and follow.
+3. `warStatus()` at any time; the phase line reads `gathering at W46N30 ...`,
    then `attacking W42N29`.
+4. If W42N29 goes into safe mode: `WAR: W42N29 is in safe mode for N ticks;
+   squad holds at W46N30 until you delete Memory.war.hold or change the
+   target`. The squad pulls back and stays there (⏳), also once safe mode is
+   over (`WAR: safe mode in W42N29 is over; squad still holds`). Nothing
+   resumes by itself: `delete Memory.war.hold` attacks W42N29 again, a new
+   `Memory.war.target` attacks somewhere else.
 
 Change one thing on the way, not the whole object:
 
 ```js
 Memory.war.go = true            // march now, whoever is there
-Memory.war.boostBatch = 0       // all remaining to the labs at once
+delete Memory.war.hold          // attack again after the target's safe mode
 Memory.war.rally = 'W46N31'     // another rally room (delete Memory.war.rallyAt if the tile does not fit it)
 Memory.war.muster = false       // no more soldiers; the living keep fighting
 Memory.war = { muster: false }  // end: soldiers walk home and recycle, labs back to reactions
 ```
 
-No boosts after all, and off they go: two lines, in this order.
-
-```js
-delete Memory.war.boost         // 1. nobody goes to the labs any more (soldiers on their way there turn back)
-Memory.war.go = true            // 2. march now, whoever is there
-```
-
-- The first line alone does not make them march: with `gather` on, the squad
-  still waits at the rally point for the wave (80% of `wave`, or `maxGather`
-  600 ticks after the target was set) and then marches unboosted
-  (`WAR: 13 soldier(s) gathered, marching on W42N29`). The labs go back to
-  their reactions.
-- The second line alone, with `boost` still on, sends every soldier with 900
-  ticks or more to live (home within `boostRange` of the hub) to the labs on
-  its own; they then follow one by one. Remove `boost` first.
-- Why the squad stands at the rally point and does not go to the labs: it is
-  waiting for the wave. Every 50 ticks the console says `WAR: gathering at
-  W46N30 13/32 (200 ticks)`: 13 are there, 32 are needed. `Memory.war.wave =
-  12` (anything whose 80% is already standing there) sends them to the labs
-  at once.
+No boosts after all: `delete Memory.war.boost`. Soldiers still at their
+labs go on unboosted and the labs go back to their reactions; a gathering
+squad still waits for its wave (80% of `wave`, or `maxGather` 600 ticks after
+the target was set). `Memory.war.go = true` marches at once. Why the squad
+stands at the rally point: it is waiting for the wave. Every 50 ticks the
+console says `WAR: gathering at W46N30 13/32 (200 ticks)`: 13 are there, 32
+are needed; `Memory.war.wave = 12` (anything whose 80% is already standing
+there) marches them.
 
 The labs need nothing beforehand: the hub keeps ATTACK, HEAL, TOUGH and
 RANGED_ATTACK boosts loaded at all times, and `boost: true` adds MOVE and
@@ -282,7 +272,7 @@ second loads within a few hundred ticks. Check the stock first (see
 [Boosted soldiers](#boosted-soldiers-memorywarboost)).
 
 `warStatus()` in the console prints the war at a glance: the switches, the
-phase (mustering, gathering, attacking, safe mode, cleared), the target (owner,
+phase (mustering, gathering, attacking, holding after safe mode, cleared), the target (owner,
 towers' energy, targets left), soldiers by kind (count, body size, time to
 live) and where they are, and per room what it wants and has of each kind,
 why it sits the war out, what its spawns are making and the body the next
@@ -302,7 +292,8 @@ with `Memory.war.x = ...` instead.
 | Call everyone home, keep building soldiers | `delete Memory.war.target` |
 | Stop the controller attack only | `delete Memory.war.unclaim` |
 | No more boosting, the war goes on (a gathering squad still waits for its wave) | `delete Memory.war.boost` |
-| March now, without waiting for the wave (remove `boost` first, or fresh soldiers go to the labs one by one) | `Memory.war.go = true` |
+| March now, without waiting for the wave | `Memory.war.go = true` |
+| Attack again after the target's safe mode (the squad holds until then) | `delete Memory.war.hold` |
 | End the war: soldiers and unclaimers walk home and recycle | `Memory.war = { muster: false }` |
 
 A soldier with no target and muster off recycles itself; an unclaimer whose
@@ -397,8 +388,9 @@ towers are kept full.
 With `breach: false` the old rule applies: nearest in a straight line, and a
 wall is only hit by a soldier whose path search came back empty.
 
-Safe mode in the target: the squad waits at the rally room (⏳) and marches
-again when it ends. Rooms in `unrestrictedRooms` (or `Memory.war.everything =
+Safe mode in the target: the squad pulls back to the rally room (⏳) and
+holds there (`Memory.war.hold` = the target), also after safe mode ends,
+until you delete `Memory.war.hold` or set another target. Rooms in `unrestrictedRooms` (or `Memory.war.everything =
 true`) skip the waiting order: walls and covered structures are hit from the
 start. With `closestFirst: false` armed creeps and loaded towers go first;
 with `finalSweep: false` the old ending applies (ownerless containers, then
@@ -408,7 +400,7 @@ path). Roads are never hit.
 ### Boosted soldiers (`Memory.war.boost`)
 
 The hub's labs (all ten at the [armory](#armory) in W46N29 when it is set)
-boost soldiers before they march. A boosted part does far more: ATTACK and
+boost the hub's soldiers before they leave it. A boosted part does far more: ATTACK and
 RANGED_ATTACK hit up to 4 times as hard, HEAL heals up to 4 times as much,
 TOUGH takes as little as 30% of the damage, MOVE takes off up to 4 times
 the fatigue. Each part costs 30 units of the compound and 20 energy, so a
@@ -458,61 +450,33 @@ Game.rooms.W46N29.find(FIND_MY_STRUCTURES, { filter: s => s.structureType === ST
 replaces everything, so write it out):
 
 ```js
-// gather at the rally point, boost there once the wave stands there, come back, march together
+// boost in the hub, gather at the rally point, march together
 Memory.war = { boost: true, muster: true, gather: true, rally: 'W46N30', target: 'E11N36' }
-Memory.war.boostBatch = 3   // optional: three at a time go to the labs (default: all at once)
 ```
 
-**With `gather`** (the way to use it) boosts are spent only on a squad that
-is ready to go, not on soldiers that grow old waiting:
+Every soldier fresh from the spawn (900 ticks or more to live) takes a boost
+for every kind of part it has from the nearest lab **of the room it was
+spawned in** that holds one (⚗️), then goes to the rally point (with
+`gather`) or the target. Only the hub's labs hold war boosts, so in practice
+the hub's soldiers are boosted and the rest go unboosted; a room with no labs,
+or labs holding nothing for its soldier (the lab rooms make the upgrade
+boost), sends it on at once. Nobody walks to another room for a boost. A lab
+being loaded is waited for up to 150 ticks, then the soldier goes with what
+it has. With an armory it waits on a free tile within 5 of the spot and 2 or
+more from every lab (off roads where it can), never beside a lab, where it
+would stand on the tile a chemist needs to refill it. Unclaimers, upgraders
+and workers take no boost while it is on.
 
-1. Soldiers go to the rally point unboosted and wait there (as without boosts).
-2. Once the wave is there (`gatherShare` of it, or `maxGather` ticks, see
-   *Rally* above) the console says `WAR: 9 soldier(s) gathered at W46N30;
-   boosting in W46N29, all at once` and every soldier at the rally point goes
-   to the hub's labs (⚗️), or `boostBatch` (`Memory.war.boostBatch`, config
-   `war.boostBatch`, 0 = all) at a time: the next one goes as one comes back.
-   Soldiers who arrive at the rally point meanwhile are sent as well.
-3. Each takes its boosts (waiting clear of the labs while one is refilled, as
-   below) and walks back to the rally point, never through the target.
-4. When every soldier of the wave is boosted and back, the squad marches
-   (`WAR: 9 soldier(s) at W46N30, all boosted; marching on E11N36`). After
-   `maxBoost` (800) ticks it marches with whoever is there; the rest follow
-   once boosted. `Memory.war.go = true` marches at once.
-
-Put the rally point close to the hub: the walk there and back comes out of
-each soldier's 1500 ticks. W46N29's only exit is north into the W46N30
-highway, so `rally: 'W46N30'` is one room away; in the simulator ten soldiers
-went one at a time and were all back boosted after 610 ticks, four at once
-after 205. A rally point more than `boostRange` (4) rooms from the hub turns
-this off: soldiers then boost the old way below. A soldier called to the labs
-with under 300 ticks to live stays unboosted.
-
-**Without `gather`** every soldier fresh from the spawn (900 ticks or more to live) whose room is
-within `industry.boostRange` (4) rooms of the hub walks to the hub first
-(⚗️), takes a boost for every kind of part it has from the nearest lab
-holding one, then marches (so do soldiers spawned after a gathered squad
-has marched, and those of a rally point too far from the hub). A lab being loaded is
-waited for up to 150 ticks in the hub, then it goes with what it has. With
-an armory it waits on a free tile within 5 of the spot and 2 or more from
-every lab (off roads where it can), never beside a lab, where it would
-stand on the tile a chemist needs to refill it. Rooms further away (W47N24 and
-W51N26 are 5 from W46N29) send their soldiers unboosted; raising
-`boostRange` in `config.js` changes that. Unclaimers, upgraders and workers
-take no boost while it is on.
-
-- **Switch it on before the target**: without `gather`, a soldier that has
-  not been boosted yet and still has 900 ticks to live goes back to the hub
-  when `boost` comes on, even halfway to the target.
-- **Use `gather`**: boosting takes each soldier a few hundred ticks of its
-  1500, and one that arrives alone is shot alone. With `gather` the wave
-  meets at the rally room, is boosted from there and marches together.
+- **Switch it on before the target**: `boost` only reaches soldiers still in
+  the room they were spawned in; one already on its way stays unboosted.
+- **Use `gather`**: one that arrives alone is shot alone. With `gather` the
+  wave meets at the rally room and marches together.
 - **How many**: a lab of 3000 boosts four full MOVE sets; MOVE, ATTACK and
   TOUGH sit in two labs each at the armory. Ten soldiers in a row take
   about 15000 units and 10000 energy, carried 800 at a time some 25 tiles
   from the storage. In the simulator (W46N29, all ten labs at the armory,
-  three spawns making soldiers, those of W46N28 coming as well) 25 of 28
-  soldiers left fully boosted, 98% of their parts, after 24 ticks at the
+  three spawns making soldiers, those of W46N28 coming as well, before
+  soldiers boosted only at home) 25 of 28 soldiers left fully boosted, 98% of their parts, after 24 ticks at the
   labs (median); with one chemist, one lab per boost and soldiers waiting
   beside the labs it was 0 of 28 and 42%, after 170 ticks. Switching
   `boost` on together with `muster` leaves the first few soldiers short:
@@ -571,7 +535,7 @@ creeps as large as the room can afford (14 CLAIM at 9300 energy capacity).
 | Bubble | Meaning |
 |---|---|
 | ⚔️ | soldier fighting an armed enemy it met on the way |
-| ⏳ | soldier waiting at the rally room for safe mode to end |
+| ⏳ | soldier holding at the rally room after the target went into safe mode |
 | 🏴 | unclaimer on its way, or done striking |
 | 🏴⏳941 | unclaimer at the controller, block still running (ticks left) |
 | 🏴🤝 | unclaimer waiting for the rest of its team |
@@ -583,7 +547,7 @@ WAR: attacking E11N36 soldiers=88 inTarget=22 hostilesLeft=97 unclaim=RCL7:12899
 WAR: strike on E11N36 by 4 unclaimer(s), 72 CLAIM: -21600 ticks (expected -21600), 106260 left at RCL7
 ```
 
-Emails: target set, marching, safe mode start and end, target cleared,
+Emails: target set, marching, safe mode start and end (the squad holds), target cleared,
 controller neutral.
 
 ### `Memory.war` fields
@@ -591,18 +555,18 @@ controller neutral.
 | Field | Set by | Meaning |
 |---|---|---|
 | `muster` | you | rooms build and replace soldiers |
-| `boost` | you | the hub's labs hold war boosts; fresh soldiers within reach take them first |
+| `boost` | you | the hub's labs hold war boosts; fresh soldiers take what the labs of their own room hold |
 | `target` | you | room to attack |
 | `go` | you / script | march now (tick it started) |
 | `gather` | you (optional) | gather at the rally room before marching |
 | `rally`, `wave` | you (optional) / script | staging room (any room); soldiers needed before marching (with `gather`) |
 | `rallyAt` | you (optional) | `{ x, y }`: the rally tile in the rally room |
-| `boostBatch` | you (optional) | with `boost` and `gather`: soldiers sent to the labs at a time (0 = all) |
-| `rallyAuto`, `boostAt` | script | rally room the script picked; tick the wave was sent to the labs |
+| `rallyAuto` | script | rally room the script picked |
+| `hold` | script / you | the target, once it went into safe mode: the squad holds at the rally room until you delete it or change the target |
 | `cheap` | you | low-energy muster (`true`) |
 | `unclaim` | you | unclaimers per strike (`true` = 1, up to 8) |
 | `everything` | you | treat the target as an unrestricted room |
-| `since`, `safeUntil`, `cleared` | script | target set at, safe mode end, cleared at |
+| `since`, `safeUntil`, `cleared` | script | target set at, safe mode end (for `warStatus()` only), cleared at |
 | `unclaimFrom` | script | spawn room for each unclaimer slot |
 | `unclaimAt`, `unclaimReady` | script | tick the block ends; first unclaimer ready at the open controller |
 | `unclaimLeft`, `unclaimHits` | script | `RCL:ticksToDowngrade` last seen; strikes so far |
@@ -626,7 +590,6 @@ controller neutral.
 | `unrestrictedRooms` | `[]` | rooms where nothing is spared from the start |
 | `gather` | false | gather at the rally room before marching |
 | `maxGather`, `gatherShare` | 600, 0.8 | when a partial squad marches (with `gather`) |
-| `boostBatch`, `maxBoost` | 0, 800 | with `boost` and `gather`: soldiers at the labs at a time (0 = all); ticks after the wave was called before it marches anyway |
 | `unclaimRange`, `unclaimLead`, `unclaimSync`, `unclaimWindow` | 3, 500, 350, 330 | unclaimer reach, spawn lead, team wait, spawn ticks per team |
 
 ## Remote mining
@@ -897,9 +860,9 @@ energy and is not kept waiting for 50,000.
   boost per lab in the order of `warBoosts` (ATTACK, HEAL, TOUGH,
   RANGED_ATTACK, MOVE), each time the strongest tier in stock, the labs
   easiest to reach first; labs left over hold a second load of
-  `warBoostsTwice`. Soldiers from rooms within `boostRange` (4) of the hub
-  walk by the labs before they rally (⚗️) and wait up to 150 ticks for a lab
-  that is being loaded.
+  `warBoostsTwice`. Soldiers spawned in the hub take them before they leave
+  (⚗️) and wait up to 150 ticks for a lab that is being loaded; soldiers of
+  other rooms do not come for them.
   `delete Memory.war.boost` puts the labs back to work.
 - **Chemist**: a room gets one `chemist` (CARRY/MOVE, priority 420) while
   labs or a factory need loading, or more than `chemistAt` (3000) units
@@ -1138,8 +1101,8 @@ Memory.empire.labGoals = [{ res: 'GH2O', keep: 3000 }]   // what the hub's labs 
 delete Memory.empire.labGoals
 Memory.empire.labRooms                              // the rooms with labs of their own (see Lab rooms)
 Memory.empire.roomGoals = [{ res: 'GH2O', keep: 1500 }]  // what their labs make (replaces config.industry.roomGoals)
-Memory.war.boost = true                             // labs hold war boosts, soldiers come by before they march
-Memory.war = { boost: true, muster: true, gather: true, rally: 'W46N30', target: 'W1N1' }   // gather, boost, back, march
+Memory.war.boost = true                             // the hub's labs hold war boosts, its soldiers take them before they leave
+Memory.war = { boost: true, muster: true, gather: true, rally: 'W46N30', target: 'W1N1' }   // boost, gather, march
 Memory.rooms.W46N29.armory = { x: 25, y: 10 }       // all labs of the hub at that spot, making war boosts (see Armory)
 Memory.rooms.W46N29.armory.goals = [{ res: 'XGHO2', keep: 30000 }]   // what the armory makes (replaces armoryGoals)
 delete Memory.rooms.W46N29.armory                   // the labs stay, nothing more is moved, they make `goals` again
@@ -1165,7 +1128,7 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `roomGoals` | `[{ res: 'GH2O', keep: 1500 }]` | what the lab rooms' labs make |
 | `supply`, `supplyLow`, `supplyFloor` | 1500, 500, 10000 | a reagent is topped up to the first when a lab room holds less than the second; what the hub keeps of everything it gives |
 | `armoryGoals` | XGHO2, XLHO2, XUH2O, XKHO2, XZHO2: 5000 each, then 20000 each | what the labs make while the hub has an [armory](#armory) |
-| `warBoosts`, `boostRange` | ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE; 4 | boost per lab in war; how far soldiers come from |
+| `warBoosts` | ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE | boost per lab in war |
 | `warBoostsTwice` | MOVE, ATTACK, TOUGH, HEAL, RANGED_ATTACK | in war, the boosts that labs left over hold a second load of |
 | `warChemists` | 3 | chemists the hub keeps while `Memory.war.boost` is on |
 | `readyBoosts` | ATTACK, HEAL, TOUGH, RANGED_ATTACK | boosts the hub keeps loaded in one lab each outside war (from six labs; `[]`: none) |

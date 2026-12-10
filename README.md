@@ -26,20 +26,24 @@ enemy controller. Commands, the stop table and settings are in
 [default/README.md#war](default/README.md#war).
 
 Boosted soldiers: the hub's labs keep ATTACK, HEAL, TOUGH and RANGED_ATTACK
-boosts loaded at all times. With `boost` and `gather` the squad meets at the
-rally point (any room, any tile), goes to the hub's labs once the wave is
-there (all at once or `boostBatch` at a time), comes back and only then
-marches; without `gather` soldiers within 4 rooms of the hub take their
-boosts on the way out. While `boost` is on the hub keeps three chemists to refill the
-labs, and soldiers waiting for a refill stand clear of the labs. Step by step in
+boosts loaded at all times. With `boost` on, a fresh soldier takes what the
+labs of the room it was spawned in hold for its parts, then goes to the rally
+point (with `gather`) or the target; a room whose labs hold nothing for it
+(every room but the hub) sends it on unboosted. While `boost` is on the hub
+keeps three chemists to refill the labs, and soldiers waiting for a refill
+stand clear of the labs. Step by step in
 [default/README.md#boosted-soldiers-memorywarboost](default/README.md#boosted-soldiers-memorywarboost).
 
+When the target goes into safe mode the squad pulls back to the rally point
+and holds there (`Memory.war.hold`), also after safe mode ends, until you
+delete `Memory.war.hold` or change the target.
+
 ```js
-// Rally on the highway outside the hub's only exit, boost there, then attack together
+// Boost in the hub, gather on the highway outside its only exit, then attack together
 Memory.war = { boost: true, muster: true, gather: true, rally: 'W46N30', target: 'E11N36' }
-Memory.war.boostBatch = 3                                                // optional: three at a time
-delete Memory.war.boost                                                  // no more boosting (mid-war: the squad still gathers, then marches unboosted), and after the war
-Memory.war.go = true                                                     // march now without waiting for the wave (remove boost first)
+delete Memory.war.boost                                                  // no more boosting, and after the war
+Memory.war.go = true                                                     // march now without waiting for the wave
+delete Memory.war.hold                                                   // attack again after the target's safe mode
 ```
 
 ## Colonizing

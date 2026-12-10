@@ -122,50 +122,6 @@ function rallyPos(w) {
     return new RoomPosition(h[w.rally].x, h[w.rally].y, w.rally);
 }
 
-/**
- * Boosting from the rally point (Memory.war.boost with gather): the hub's state when the
- * squad gathers unboosted, takes its boosts at the hub's labs once the wave stands at the
- * rally point, comes back and only then marches; null when soldiers boost the old way
- * (fresh from the spawn) or not at all. Off once the squad marches, and when the rally
- * point lies more than industry.boostRange rooms from the hub.
- */
-function stagedBoost(w) {
-    if (!w || !w.boost || w.go || !(config.war.gather || w.gather)) return null;
-    return util.cache('war|staged', () => {
-        const hub = require('industry').hubState();
-        if (!hub || !hub.labs.length) return null;
-        if (w.target) {
-            const pos = rallyPos(w);
-            if (!pos || util.roomDistance(pos.roomName, hub.name) > config.industry.boostRange) return null;
-        }
-        return hub;
-    });
-}
-
-/**
- * Send soldiers at the rally point to the labs (creep memory bq), boostBatch of them at
- * a time (Memory.war.boostBatch, else config; 0 = all at once). Returns how many of the
- * wave (w.boostAt) are not yet boosted and back at the rally point.
- */
-function callToLabs(w, all, at) {
-    const b = w.boostBatch != null ? +w.boostBatch : config.war.boostBatch;
-    const batch = b > 0 ? b : Infinity;
-    let out = 0;
-    for (let i = 0; i < all.length; i++) if (all[i].memory.bq && !all[i].memory.boosted) out++;
-    for (let i = 0; i < at.length && out < batch; i++) {
-        const m = at[i].memory;
-        if (m.boosted || m.bq) continue;
-        m.bq = Game.time;
-        out++;
-    }
-    let pending = 0;
-    for (let i = 0; i < all.length; i++) {
-        const m = all[i].memory;
-        if (m.wave === w.boostAt && (!m.boosted || at.indexOf(all[i]) < 0)) pending++;
-    }
-    return pending;
-}
-
 /* ------------------------------------------------------------------ */
 /* Controller attack (Memory.war.unclaim = true)                        */
 /* ------------------------------------------------------------------ */
@@ -440,18 +396,14 @@ function report() {
 
     let phase;
     if (!w.target) phase = w.muster ? 'mustering: soldiers wait at home (no target)' : 'no war (muster off, no target)';
-    else if (w.safeUntil) phase = 'waiting out safe mode in ' + w.target + ' (' + (w.safeUntil - Game.time) + ' ticks left)';
+    else if (holding(w)) phase = 'holding at ' + (w.rally || 'home') + ': ' + w.target + ' went into safe mode, ' +
+        (w.safeUntil > Game.time ? 'ends in ' + (w.safeUntil - Game.time) + ' ticks' : 'over since ' + ago(w.safeUntil)) +
+        ' (delete Memory.war.hold to attack)';
     else if (w.go && w.cleared) phase = w.target + ' cleared at ' + ago(w.cleared) + '; soldiers hold the room';
     else if (w.go) phase = 'attacking ' + w.target + ', marching since ' + ago(w.go);
-    else if (w.boostAt) {
-        const wave = soldiers().filter(c => c.memory.wave === w.boostAt);
-        const done = wave.filter(c => c.memory.boosted).length;
-        const out = wave.filter(c => c.memory.bq && !c.memory.boosted).length;
-        phase = 'boosting for ' + w.target + ' since ' + ago(w.boostAt) + ': wave of ' + wave.length + ', ' + done + ' boosted, ' +
-            out + ' at the labs, rally ' + w.rally + (w.rallyAt ? ' ' + w.rallyAt.x + ',' + w.rallyAt.y : '');
-    } else {
+    else {
         phase = 'gathering at ' + (w.rally || '?') + (w.rallyAt ? ' ' + w.rallyAt.x + ',' + w.rallyAt.y : '') + ' for ' + w.target +
-            ' (wave ' + (w.wave || '?') + ', since ' + ago(w.since) + ')' + (stagedBoost(w) ? '; boosts at the labs once it stands there' : '');
+            ' (wave ' + (w.wave || '?') + ', since ' + ago(w.since) + ')';
     }
     L.push('phase: ' + phase);
 
@@ -575,10 +527,10 @@ function run() {
         delete w.unclaimDone;
         delete w.unclaimLeft;
         delete w.safeUntil;
+        delete w.hold;
         // A rally room the user named stays for the next target; one the script picked goes.
         if (w.rally === w.rallyAuto) delete w.rally;
         delete w.rallyAuto;
-        delete w.boostAt;
         delete w.go;
         delete w.wave;
         delete w.since;
@@ -619,27 +571,7 @@ function run() {
         const need = Math.ceil(w.wave * cfg.gatherShare);
         const waited = Game.time - w.since;
         const ready = gathered && (gathered >= need || waited > cfg.maxGather || !pos);
-        const hub = stagedBoost(w);
-        if (hub && (w.boostAt || ready)) {
-            // The wave is there: off to the labs, then back to the rally point, then march.
-            if (!w.boostAt) {
-                w.boostAt = Game.time;
-                for (let i = 0; i < at.length; i++) at[i].memory.wave = w.boostAt;
-                const b = w.boostBatch != null ? +w.boostBatch : cfg.boostBatch;
-                util.warn('WAR: ' + gathered + ' soldier(s) gathered at ' + w.rally + '; boosting in ' + hub.name +
-                    (b > 0 ? ', ' + b + ' at a time' : ', all at once'));
-            }
-            const pending = callToLabs(w, all, at);
-            const took = Game.time - w.boostAt;
-            if (!pending || took > cfg.maxBoost) {
-                w.go = Game.time;
-                util.warn('WAR: ' + gathered + ' soldier(s) at ' + w.rally + (pending ? ' (' + pending + ' of the wave still boosting after ' + took + ' ticks)' : ', all boosted') +
-                    '; marching on ' + w.target);
-                Game.notify('War: marching on ' + w.target + ' with ' + gathered + ' boosted soldiers');
-            } else if (Game.time % 50 === 0) {
-                util.log('WAR: boosting in ' + hub.name + ', ' + pending + ' of the wave not back at ' + w.rally + ' yet (' + took + ' ticks)');
-            }
-        } else if (ready) {
+        if (ready) {
             w.go = Game.time;
             util.warn('WAR: ' + gathered + ' soldier(s) gathered, marching on ' + w.target);
             Game.notify('War: marching on ' + w.target + ' with ' + gathered + ' soldiers');
@@ -647,19 +579,29 @@ function run() {
             util.log('WAR: gathering at ' + (w.rally || '?') + ' ' + gathered + '/' + need + ' (' + waited + ' ticks)');
         }
     }
-    // Safe mode blocks every hostile action: wait it out at the rally room instead of feeding the towers.
+    // Safe mode blocks every hostile action: the squad pulls back to the rally room and holds
+    // there (Memory.war.hold = the target) until you delete Memory.war.hold or change the target.
+    // Nothing resumes on its own when safe mode ends; safeUntil only says when that is.
+    if (w.hold && w.hold !== w.target) {
+        delete w.hold;
+        delete w.safeUntil;
+    }
     const tRoom = Game.rooms[w.target];
     if (tRoom && tRoom.controller && tRoom.controller.safeMode) {
         const until = Game.time + tRoom.controller.safeMode;
-        if (!w.safeUntil || Math.abs(w.safeUntil - until) > 5) {
+        if (w.hold !== w.target) {
+            w.hold = w.target;
             w.safeUntil = until;
-            util.warn('WAR: ' + w.target + ' is in safe mode for ' + tRoom.controller.safeMode + ' ticks; squad waits at ' + (w.rally || 'home'));
-            Game.notify('War: ' + w.target + ' is in safe mode for ' + tRoom.controller.safeMode + ' ticks, squad waiting');
+            util.warn('WAR: ' + w.target + ' is in safe mode for ' + tRoom.controller.safeMode + ' ticks; squad holds at ' + (w.rally || 'home') +
+                ' until you delete Memory.war.hold or change the target');
+            Game.notify('War: ' + w.target + ' is in safe mode for ' + tRoom.controller.safeMode + ' ticks, squad holding');
+        } else if (!w.safeUntil || Math.abs(w.safeUntil - until) > 5) {
+            w.safeUntil = until;
         }
-    } else if (w.safeUntil && (tRoom || Game.time > w.safeUntil)) {
-        delete w.safeUntil;
-        util.warn('WAR: safe mode in ' + w.target + ' is over; resuming');
-        Game.notify('War: safe mode in ' + w.target + ' over, squad resuming');
+    }
+    if (w.hold && w.safeUntil === Game.time) {
+        util.warn('WAR: safe mode in ' + w.target + ' is over; squad still holds (delete Memory.war.hold to attack)');
+        Game.notify('War: safe mode in ' + w.target + ' over, squad holding until Memory.war.hold is deleted');
     }
     if (w.unclaim) planUnclaim(w);
     const left = remainingTargets(w.target);
@@ -673,7 +615,7 @@ function run() {
     if (Game.time % config.logEvery === 0) {
         let inTarget = 0;
         for (let i = 0; i < all.length; i++) if (all[i].pos.roomName === w.target) inTarget++;
-        util.log('WAR: ' + (w.safeUntil ? 'waiting (safe mode ' + (w.safeUntil - Game.time) + ')' : w.go ? 'attacking' : 'gathering') + ' ' + w.target + ' soldiers=' + all.length +
+        util.log('WAR: ' + (w.hold ? 'holding (safe mode ' + (w.safeUntil > Game.time ? (w.safeUntil - Game.time) + ' left' : 'over') + ')' : w.go ? 'attacking' : 'gathering') + ' ' + w.target + ' soldiers=' + all.length +
             ' inTarget=' + inTarget + (left == null ? ' (no vision)' : ' hostilesLeft=' + left) +
             (w.muster ? '' : ' (muster off: no reinforcements)') +
             (w.unclaim ? ' unclaim=' + (w.unclaimDone ? 'done' : 'RCL' + (w.unclaimLeft || '?') + ' hits=' + (w.unclaimHits || 0) + ' x' + unclaimCount(w) + ' from=' + (Array.isArray(w.unclaimFrom) ? w.unclaimFrom.join('+') : '-')) : ''));
@@ -1041,9 +983,9 @@ function unrestricted(roomName) {
     return list.indexOf(roomName) !== -1;
 }
 
-/** Target under safe mode (known from vision or remembered until it expires). */
-function safeModeActive(w) {
-    return !!(w && w.safeUntil && Game.time < w.safeUntil);
+/** Squad on hold after the target went into safe mode (until Memory.war.hold is deleted or the target changes). */
+function holding(w) {
+    return !!(w && w.target && w.hold === w.target);
 }
 
-module.exports = { KINDS, state, soldiers, composition, roomEligible, ineligibleReason, noteSpawn, report, bodyText, cheapMode, terminalKeep, unclaimWant, unclaimGo, enemyController, sparesEnergy, sweepTargets, rallyPos, stagedBoost, safeModeActive, unrestricted, power, plan, way, step, around, beside, freeSpot, occupants, run };
+module.exports = { KINDS, state, soldiers, composition, roomEligible, ineligibleReason, noteSpawn, report, bodyText, cheapMode, terminalKeep, unclaimWant, unclaimGo, enemyController, sparesEnergy, sweepTargets, rallyPos, holding, unrestricted, power, plan, way, step, around, beside, freeSpot, occupants, run };
