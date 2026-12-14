@@ -152,17 +152,44 @@ function unclaimParts(cap) {
     return Math.min(25, Math.floor(cap / (BODYPART_COST[CLAIM] + BODYPART_COST[MOVE])));
 }
 
-/** Unclaimers per strike: Memory.war.unclaim = 4 (true means 1). */
+/**
+ * Unclaimers per strike: Memory.war.unclaim = 4 (true means 1), never more
+ * than there are tiles to stand on next to the controller (known once the
+ * target has been seen): one without a tile would only hold up the strike.
+ */
 function unclaimCount(w) {
     const n = typeof w.unclaim === 'number' ? Math.floor(w.unclaim) : 1;
-    return util.clamp(n, 1, 8); // 8 tiles around a controller
+    const spots = w.unclaimSpots && w.unclaimSpots.room === w.target ? w.unclaimSpots.n : 8;
+    return util.clamp(n, 1, Math.max(1, spots));
+}
+
+/** Tiles next to a controller that a creep can stand on. */
+function controllerSpots(ctrl) {
+    const room = ctrl.room;
+    const pos = ctrl.pos;
+    let n = 0;
+    for (let x = Math.max(0, pos.x - 1); x <= Math.min(49, pos.x + 1); x++) {
+        for (let y = Math.max(0, pos.y - 1); y <= Math.min(49, pos.y + 1); y++) {
+            if ((x === pos.x && y === pos.y) || util.isWall(room.name, x, y)) continue;
+            if (!room.lookForAt(LOOK_STRUCTURES, x, y).some(util.isBlockingStructure)) n++;
+        }
+    }
+    return n;
+}
+
+/** Ticks an unclaimer walks from a room to the target: by the rooms on its road, not in a straight line. */
+function unclaimTrip(from, target) {
+    const route = util.roomRoute(from, target);
+    return route ? route.length * 50 : (Game.map.getRoomLinearDistance(from, target) + 1) * 60;
 }
 
 /**
  * Spawn rooms for the unclaimers, one per slot. Rooms within reach of the
- * target are ranked by CLAIM parts (nearest on ties); rooms with less than
- * half the best room's parts are left out, and the strong rooms take turns
- * when there are more slots than rooms.
+ * target (and near enough on foot to arrive alive) are ranked by the CLAIM
+ * parts they can pay for now, then by the energy they hold (nearest on
+ * ties). Every room gets one slot first: filling the extensions again takes
+ * too long for a second big one in the same strike. Slots left over go round
+ * the rooms with at least half the best room's parts.
  */
 function pickUnclaimFrom(target, count) {
     const owned = util.ownedRooms();
@@ -173,12 +200,16 @@ function pickUnclaimFrom(target, count) {
         const d = Game.map.getRoomLinearDistance(st.name, target);
         if (d > config.war.unclaimRange) continue;
         const parts = unclaimParts(st.cap);
-        if (parts) cands.push({ name: st.name, parts, d });
+        if (!parts || unclaimTrip(st.name, target) > CREEP_CLAIM_LIFE_TIME - 60) continue;
+        const term = st.terminal ? st.terminal.store[RESOURCE_ENERGY] || 0 : 0;
+        const funds = st.energy + (st.storage ? st.storage.store[RESOURCE_ENERGY] || 0 : 0) + Math.max(0, term - terminalKeep());
+        cands.push({ name: st.name, parts, d, funds, now: Math.min(parts, unclaimParts(funds)) });
     }
-    cands.sort((a, b) => (b.parts - a.parts) || (a.d - b.d));
-    const strong = cands.filter(c => c.parts * 2 >= cands[0].parts);
-    const out = [];
-    for (let i = 0; i < count && strong.length; i++) out.push(strong[i % strong.length].name);
+    cands.sort((a, b) => (b.now - a.now) || (b.funds - a.funds) || (a.d - b.d));
+    const out = cands.slice(0, count).map(c => c.name);
+    const most = cands.reduce((n, c) => Math.max(n, c.parts), 0);
+    const strong = cands.filter(c => c.parts * 2 >= most);
+    for (let i = 0; out.length < count && strong.length; i++) out.push(strong[i % strong.length].name);
     return out;
 }
 
@@ -196,6 +227,9 @@ function planUnclaim(w) {
             return;
         }
         delete w.unclaimDone;
+        if (!w.unclaimSpots || w.unclaimSpots.room !== w.target || Game.time % 100 === 0) {
+            w.unclaimSpots = { room: w.target, n: controllerSpots(ctrl) };
+        }
         const wait = Math.max(ctrl.upgradeBlocked || 0, ctrl.safeMode || 0);
         w.unclaimAt = Game.time + wait;
         if (wait) delete w.unclaimReady;
@@ -211,7 +245,8 @@ function planUnclaim(w) {
     }
     const count = unclaimCount(w);
     const from = Array.isArray(w.unclaimFrom) ? w.unclaimFrom : [];
-    if (from.length !== count || Game.time % 500 === 0 || from.some(r => !util.isOwned(r))) {
+    // Not while a team is out: a room swapped in then sends one more than there are slots.
+    if (from.length !== count || from.some(r => !util.isOwned(r)) || (Game.time % 500 === 0 && !unclaimTeam(w.target).length)) {
         const next = pickUnclaimFrom(w.target, count);
         if (next.join() !== from.join()) {
             util.log('WAR: ' + count + ' unclaimer(s) for ' + w.target + ' from ' + (next.join(', ') || 'nowhere (no room in range can afford CLAIM)'));
@@ -264,7 +299,8 @@ function unclaimWant(st) {
     // The whole team must be out within unclaimWindow ticks or the first ones die
     // waiting (a CLAIM creep lives 600 ticks): one spawn, five slots -> 11 CLAIM each.
     const spawns = Math.max(1, st.activeSpawns.length);
-    const maxClaim = Math.max(1, Math.floor(config.war.unclaimWindow * spawns / (CREEP_SPAWN_TIME * 2 * slots)));
+    const maxClaim = Math.max(1, Math.min(unclaimParts(st.cap),
+        Math.floor(config.war.unclaimWindow * spawns / (CREEP_SPAWN_TIME * 2 * slots))));
     // Late members only waste energy: skip one that cannot reach the controller
     // before the team has to strike (its oldest member about to expire, or the
     // sync wait over).
@@ -273,7 +309,7 @@ function unclaimWant(st) {
         if (!team[i].spawning) deadline = Math.min(deadline, Game.time + team[i].ticksToLive - 60);
     }
     if (w.unclaimReady) deadline = Math.min(deadline, w.unclaimReady + config.war.unclaimSync);
-    const eta = Game.time + maxClaim * 2 * CREEP_SPAWN_TIME + (Game.map.getRoomLinearDistance(st.name, w.target) + 1) * 60;
+    const eta = Game.time + maxClaim * 2 * CREEP_SPAWN_TIME + unclaimTrip(st.name, w.target);
     if (eta > deadline) return null;
     return {
         role: 'unclaimer',
@@ -521,6 +557,7 @@ function run() {
     }
     if (!w.target) {
         delete w.unclaimFrom;
+        delete w.unclaimSpots;
         delete w.unclaimReady;
         delete w.unclaimStrike;
         delete w.unclaimAt;

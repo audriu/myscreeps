@@ -129,10 +129,10 @@ module.exports = {
         // Rooms where nothing is spared: walls and rampart-covered structures join the
         // closest-first pool instead of being skipped. Console: Memory.war.everything = true.
         unrestrictedRooms: [],
-        // Memory.war.unclaim = true (or a number of creeps per strike, up to 8): CLAIM creeps hit the target's controller every time
+        // Memory.war.unclaim = true (or a number of creeps per strike, up to the free tiles at the controller): CLAIM creeps hit the target's controller every time
         // its 1000-tick attack block runs out (-300 downgrade ticks per CLAIM part; the owner
         // cannot upgrade or start safe mode while it is blocked) until it goes neutral.
-        unclaimRange: 3,        // linear rooms from the spawning room (a CLAIM creep lives 600 ticks)
+        unclaimRange: 5,        // linear rooms from the spawning room (a CLAIM creep lives 600 ticks: rooms more than 540 away on foot are left out)
         unclaimSync: 350,       // ticks the first unclaimer at an open controller waits for the rest of the team
         unclaimWindow: 330,     // spawn ticks a room may spend on one team; bodies shrink to fit (more spawns, bigger bodies)
         unclaimLead: 500,       // spawn this many ticks before the controller can be attacked again (energy fill + travel)

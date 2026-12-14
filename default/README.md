@@ -222,7 +222,7 @@ Memory.war = {
     rally: 'W46N30',            // optional: rally room, any room (default: our room nearest the target)
     rallyAt: { x: 25, y: 25 },  // optional: the tile in it (default: anchor of our room, else open tile nearest the centre)
     wave: 12,                   // optional: soldiers the wave needs (gatherShare 80% of it; default: all alive when target set)
-    unclaim: 3,                 // optional: CLAIM creeps per controller strike (true = 1, up to 8)
+    unclaim: 3,                 // optional: CLAIM creeps per controller strike (true = 1, up to the free tiles at the controller)
     target: 'W42N29',           // the room to attack (setting fields one by one: set this last, it starts the war)
     // everything: true,        // optional: no sparing walls or covered structures from the start
     // go: true,                // set later to march at once without waiting
@@ -515,9 +515,17 @@ creeps as large as the room can afford (14 CLAIM at 9300 energy capacity).
   `unclaimSync` (350) ticks after the first one arrived, or when a waiting
   one is about to expire. A team of four with 18 CLAIM each takes 21,600
   ticks in one strike.
-- **Where from**: rooms within `unclaimRange` (3) of the target, ranked by
-  CLAIM parts; rooms with less than half the best room's parts are skipped
-  and the strong rooms take turns filling the slots.
+- **How many fit**: never more than there are free tiles next to the
+  controller (counted once the target has been seen,
+  `Memory.war.unclaimSpots`); W42N29 has three, so `unclaim: 5` sends three.
+- **Where from**: rooms within `unclaimRange` (5) of the target and at most
+  540 ticks away on foot (50 a room on the road; a CLAIM creep lives 600, and
+  W47N24 is five rooms from W42N29 but 14 on the road), ranked by
+  the CLAIM parts their energy pays for now, then by that energy. Every room
+  fills one slot before any fills a second (a big room with small ones
+  beside it: 19 + 8 + 8); slots left over go round the rooms with at least
+  half the best room's parts. The choice is made again every 500 ticks, not
+  while a team is out.
 - **Timing**: a team spawns `unclaimLead` (500) ticks before the block ends
   (energy fill and travel), at priority 490 (above soldiers). Bodies shrink
   so a room's share of the team spawns within `unclaimWindow` (330) ticks
@@ -564,10 +572,11 @@ controller neutral.
 | `rallyAuto` | script | rally room the script picked |
 | `hold` | script / you | the target, once it went into safe mode: the squad holds at the rally room until you delete it or change the target |
 | `cheap` | you | low-energy muster (`true`) |
-| `unclaim` | you | unclaimers per strike (`true` = 1, up to 8) |
+| `unclaim` | you | unclaimers per strike (`true` = 1, up to the free tiles at the controller) |
 | `everything` | you | treat the target as an unrestricted room |
 | `since`, `safeUntil`, `cleared` | script | target set at, safe mode end (for `warStatus()` only), cleared at |
 | `unclaimFrom` | script | spawn room for each unclaimer slot |
+| `unclaimSpots` | script | free tiles next to the target's controller (`{ room, n }`) |
 | `unclaimAt`, `unclaimReady` | script | tick the block ends; first unclaimer ready at the open controller |
 | `unclaimLeft`, `unclaimHits` | script | `RCL:ticksToDowngrade` last seen; strikes so far |
 | `unclaimStrike`, `unclaimDone` | script | last strike (to log its real effect); controller went neutral at |
@@ -590,7 +599,7 @@ controller neutral.
 | `unrestrictedRooms` | `[]` | rooms where nothing is spared from the start |
 | `gather` | false | gather at the rally room before marching |
 | `maxGather`, `gatherShare` | 600, 0.8 | when a partial squad marches (with `gather`) |
-| `unclaimRange`, `unclaimLead`, `unclaimSync`, `unclaimWindow` | 3, 500, 350, 330 | unclaimer reach, spawn lead, team wait, spawn ticks per team |
+| `unclaimRange`, `unclaimLead`, `unclaimSync`, `unclaimWindow` | 5, 500, 350, 330 | unclaimer reach, spawn lead, team wait, spawn ticks per team |
 
 ## Remote mining
 
