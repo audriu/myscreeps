@@ -1678,7 +1678,9 @@ it:
    `from` within 2–3 rooms of the target.
 3. **Claimed**: logged (`Claimed W48N25`), emailed, `Memory.empire.claim` is
    cleared (a list moves on to its next room). If the controller turns out to
-   be owned the claim is dropped (a list skips the room).
+   be owned the claim is dropped (a list skips the room); one that is only
+   reserved by somebody else is
+   [broken first](#a-room-somebody-else-has-reserved).
 4. **First spawn**: the planner of the new room places a spawn site at once
    (RCL1 allows one) and plans the rest of the base around it.
 5. **Helpers**: while the room has no spawn, the nearest owned room at
@@ -1692,6 +1694,41 @@ it:
 
 A claim that is not done within `claimTimeout` (4000) ticks of `t` is
 dropped and the room blacklisted for 20000 ticks.
+
+### A room somebody else has reserved
+
+A neutral controller reserved by another player (or still by an invader
+core that is gone) cannot be claimed: `claimController` returns
+`ERR_INVALID_TARGET` until the reservation has run out, and a holder with a
+reserver on the controller keeps it from running out. A running claim
+breaks it:
+
+```js
+// W42N29: neutral, reserved by its former owner. Claimer from the hub, six rooms away on foot
+Memory.empire.claim = { target: 'W42N29', from: 'W46N29', t: Game.time, reclaim: true }
+```
+
+- **Seen**: through any creep of ours in the room or the observer, else
+  from the room's intel. The console says `Claim of W42N29: reserved by
+  ThatTomPerson (1317 ticks); the claimer breaks it first`, and
+  `Memory.empire.claim.locked` holds `{ by, left, t }` as last seen (kept
+  while the room is out of sight, deleted when the reservation is gone).
+- **Claimer**: CLAIM+MOVE pairs instead of one CLAIM. At the controller it
+  uses `attackController` every tick (a reservation loses a tick per CLAIM
+  part, with no 1000-tick block) and claims on the first tick the
+  controller is free. If the holder's reserver takes it back in that same
+  tick, the claimer breaks the few ticks it got and claims again.
+- **Size**: enough parts to take the reservation down during the claimer's
+  stay (600 ticks of life less 50 a room on the road), counting the ticks
+  it grows while the claimer spawns and walks, plus `lockMargin` (2) for
+  the holder's reserver; `lockClaims` (25) at most and what `from` can pay
+  (650 a pair). 1,317 ticks from six rooms away: 10 CLAIM, 6500 energy,
+  claimed 530 ticks after the command in the simulator.
+- **Too small**: a claimer that was sent before the reservation was seen
+  stays and keeps hitting; `from` sends a big one after it.
+- The holder's miners and reserver are left alone: killing them is war
+  (`Memory.war`), not part of a claim. The automatic expansion still never
+  picks a reserved room; this is for a claim that is already running.
 
 ### Leftovers of other players
 
@@ -1746,6 +1783,7 @@ pass; the rest follows on the next ticks. Set it to 0 to keep them.
 | CPU bucket `minBucket` (8000) | – | yes | – |
 | a funder: RCL5+, 50k storage, no hostiles | – | yes | – |
 | 2 sources, no owner, reservation, towers, keepers | – | yes | – |
+| somebody else's reservation on the target | broken first | never picked | broken first |
 
 Within 20 ticks the console says what became of a manual claim: `Claiming
 W48N25 -> W48N24 from W49N25` when it runs, or `Claim of W48N25 dropped:
@@ -1832,6 +1870,7 @@ Email: `Claimed room …`.
 | `expansion.helpers` | 3 | workers for a claimed room without a spawn |
 | `expansion.helperMinRcl`, `minHelpers` | 4, 1 | RCL a room needs to send the full team; workers sent otherwise |
 | `expansion.claimTimeout` | 4000 | ticks before a claim is dropped and blacklisted |
+| `expansion.lockClaims`, `lockMargin` | 25, 2 | claimer against somebody else's reservation: CLAIM parts at most; parts on top of what the reservation needs |
 | `reclaim.minStructures` | 5 | owned structures that make a spawnless lost room worth reclaiming |
 | `reclaim.spawnerMinRcl`, `maxLinearDistance` | 3, 3 | who sends the reclaim claimer, and from how far |
 | `reclaim.retry` | 20000 | ticks before a timed-out reclaim is tried again |

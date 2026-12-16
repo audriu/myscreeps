@@ -104,6 +104,7 @@ node tools/sim/run.js default E15N38,E14N38 3000 --quiet
 node tools/sim/run.js default E15N38 800 --invade=E15N38:300:big
 node tools/sim/run.js default W48N25 800 --invade=W48N25:300:dis   # 3 dismantlers (25 WORK) one-shotting extensions
 node tools/sim/run.js default E15N38,E16N38 5000 --unowned=E16N38   # claim + settle test
+node tools/sim/run.js default W46N29,W46N30,W45N30,W44N30,W43N30,W42N30,W42N29 2500 --hub=W46N29 --reserved=W42N29:1300:2 --mem=2:empire.claim='{"target":"W42N29","from":"W46N29","reclaim":true}'   # claim a neutral room another player keeps reserved (needs the six rooms on the road in data/)
 node tools/sim/run.js default E12N34,E11N34 3000 --lost=E11N34      # reclaim a room whose controller was lost
 node tools/sim/run.js default E13N34,E13N35,E12N36 1500 --lost=E13N35 --gcl=2 --release=E12N36:400  # GCL full, give a room up
 node tools/sim/run.js default E13N34,E13N35 1500 --lost=E13N35 --gcl=1 --gclraise=500            # GCL full, then a level up
@@ -115,6 +116,14 @@ node tools/sim/run.js default E11N38,E12N39,E13N37,E11N39,E13N36,E12N37,E12N36,E
 
 The multi-room examples above use rooms from the old shard0 snapshot (abandoned
 2026-11-02); they only run with those files still in `data/`.
+
+`--reserved=ROOM[:TICKS[:RATE]]` gives a neutral room another player's
+reservation (`TICKS` left; without it the snapshot's own is kept) and a
+reserver of `RATE` CLAIM parts that adds to it every tick and takes the
+freed controller back once before our claim gets in (`RESERVED AGAIN` in
+the events; in the game either intent may land first). `claimController`
+returns `ERR_INVALID_TARGET` on a controller that is owned or reserved by
+somebody else, and a claim is listed in the events (`CLAIMED ROOM at TICK`).
 
 `--core=ROOM` puts a lesser invader core (100k hits, no weapons) into a
 room; it keeps the controller reserved and wears down anyone else's

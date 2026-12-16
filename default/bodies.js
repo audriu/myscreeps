@@ -132,6 +132,12 @@ function claimer(energy) {
     return assemble({ claim: 1, move: 1 });
 }
 
+/** Claimer against somebody else's reservation: CLAIM+MOVE pairs, as many as the budget pays for. */
+function lockbreaker(energy) {
+    const n = util.clamp(Math.floor(energy / (BODYPART_COST[CLAIM] + BODYPART_COST[MOVE])), 1, 25);
+    return assemble({ claim: n, move: n });
+}
+
 function scout() {
     return [MOVE];
 }
@@ -216,6 +222,7 @@ module.exports = {
     marksman,
     healer,
     claimer,
+    lockbreaker,
     scout,
     courier,
 };

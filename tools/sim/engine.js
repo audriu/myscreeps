@@ -589,7 +589,15 @@ class Creep extends RoomObject {
         W.logs.push('CONTROLLER ATTACK ' + ctrl.pos.roomName + ' x' + n + ' at ' + W.time + ' (downgrade ' + ctrl.ticksToDowngrade + ')');
         return C.OK;
     }
-    claimController(ctrl) { if (!this.pos.isNearTo(ctrl)) return C.ERR_NOT_IN_RANGE; if (!this.getActiveBodyparts('claim')) return C.ERR_NO_BODYPART; ctrl.my = true; ctrl.level = 1; ctrl.owner = { username: MY_NAME }; ctrl.ticksToDowngrade = 20000; return C.OK; }
+    claimController(ctrl) {
+        if (!ctrl || !(ctrl instanceof Controller)) return C.ERR_INVALID_TARGET;
+        if (!this.pos.isNearTo(ctrl)) return C.ERR_NOT_IN_RANGE; if (!this.getActiveBodyparts('claim')) return C.ERR_NO_BODYPART;
+        // Owned, or locked by somebody else's reservation: not a controller that can be claimed.
+        if (ctrl.owner || (ctrl.reservation && ctrl.reservation.username !== MY_NAME)) return C.ERR_INVALID_TARGET;
+        ctrl.reservation = undefined; ctrl.my = true; ctrl.level = 1; ctrl.owner = { username: MY_NAME }; ctrl.ticksToDowngrade = 20000;
+        W.logs.push('CLAIMED ' + ctrl.pos.roomName + ' at ' + W.time + ' by ' + this.name);
+        return C.OK;
+    }
     reserveController(ctrl) {
         if (!ctrl || !(ctrl instanceof Controller)) return C.ERR_INVALID_TARGET;
         if (!this.pos.isNearTo(ctrl)) return C.ERR_NOT_IN_RANGE;
@@ -1373,6 +1381,13 @@ function endTick() {
         for (const t of room.tombstones.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { room.tombstones = room.tombstones.filter(x => x !== t); delete W.objects[t.id]; } }
         for (const t of room.ruins.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { for (const k in t.store) if (t.store[k] > 0) dropResource(t.pos, k, t.store[k]); room.ruins = room.ruins.filter(x => x !== t); delete W.objects[t.id]; } }
         const ctrl = room.controller;
+        // --reserved: the holder's reserver adds its CLAIM parts every tick, and takes a freed
+        // controller back `races` times before our claim gets in (in the game either intent may land first).
+        if (ctrl && ctrl._holder && !ctrl.owner) {
+            const h = ctrl._holder;
+            if (ctrl.reservation && ctrl.reservation.username === h.username) ctrl.reservation.ticksToEnd = Math.min(C.CONTROLLER_RESERVE_MAX, ctrl.reservation.ticksToEnd + h.rate);
+            else if (!ctrl.reservation && h.rate && h.races > 0) { h.races--; ctrl.reservation = { username: h.username, ticksToEnd: h.rate + 1 }; W.logs.push('RESERVED AGAIN ' + room.name + ' by ' + h.username + ' at ' + W.time); }
+        }
         if (ctrl && ctrl.reservation) { ctrl.reservation.ticksToEnd--; if (ctrl.reservation.ticksToEnd <= 0) ctrl.reservation = undefined; }
         if (ctrl && ctrl.upgradeBlocked) { ctrl.upgradeBlocked--; if (ctrl.upgradeBlocked <= 0) ctrl.upgradeBlocked = undefined; }
         if (ctrl && ctrl._blockNext) { ctrl.upgradeBlocked = ctrl._blockNext; ctrl._blockNext = 0; }
@@ -1566,6 +1581,15 @@ function makeUnowned(roomName) {
     for (const s of room.structures.slice()) if (s.my) destroyStructure(s, false);
     for (const c of room.creeps.slice()) killCreep(c, true);
     room.sites = []; for (const id in W.sites) if (W.sites[id].pos.roomName === roomName) delete W.sites[id];
+}
+/**
+ * Another player's reservation on a neutral room: `ticks` left (0 keeps the snapshot's), and a
+ * reserver of `rate` CLAIM parts that keeps it up and takes the freed controller back once.
+ */
+function makeReserved(roomName, ticks, rate) {
+    const ctrl = W.rooms[roomName].controller;
+    if (ticks || !ctrl.reservation || ctrl.reservation.username === MY_NAME) ctrl.reservation = { username: 'other', ticksToEnd: ticks || 1000 };
+    ctrl._holder = { username: ctrl.reservation.username, rate: rate || 0, races: 1 };
 }
 /** Hand a loaded room to another player: controller and structures hostile, a guard creep inside. */
 function makeHostile(roomName) {
@@ -1867,4 +1891,4 @@ function addBank(roomName, x, y, power, decay) {
     return s;
 }
 
-module.exports = { addBank, enableMarket, addOrder, refPrice, PowerCreep, gplInfo, addCore, W, C, loadRoom, endTick, makeGame, installGlobals, RoomPosition, Room, Structure, Creep, Resource, PathFinder, blockingAt, spawnInvader, runInvaders, makeUnowned, makeLost, makeHostile };
+module.exports = { addBank, enableMarket, addOrder, refPrice, PowerCreep, gplInfo, addCore, W, C, loadRoom, endTick, makeGame, installGlobals, RoomPosition, Room, Structure, Creep, Resource, PathFinder, blockingAt, spawnInvader, runInvaders, makeUnowned, makeReserved, makeLost, makeHostile };

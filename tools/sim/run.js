@@ -1,4 +1,4 @@
-/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--dump=path] [--bank=ROOM:X,Y:POWER[:TICK[:DECAY]]] [--fog] [--power=N] [--cfg=path=JSON] [--data=DIR]
+/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--reserved=ROOM[:TICKS[:RATE]]] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--dump=path] [--bank=ROOM:X,Y:POWER[:TICK[:DECAY]]] [--fog] [--power=N] [--cfg=path=JSON] [--data=DIR]
  * Room data comes from tools/sim/data (see fetch.js). */
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +15,7 @@ const traceArg = args.find(a => a.startsWith('--trace='));
 const traceEvery = traceArg ? +traceArg.split('=')[1] : 0;
 const invadeArg = args.find(a => a.startsWith('--invade='));   // --invade=ROOM:TICK[:big|:dis]
 const unownedArg = args.find(a => a.startsWith('--unowned=')); // --unowned=ROOM
+const reservedArg = args.find(a => a.startsWith('--reserved=')); // --reserved=ROOM[:TICKS[:RATE]] (another player's reservation, kept up by RATE CLAIM parts)
 const lostArg = args.find(a => a.startsWith('--lost='));       // --lost=ROOM (controller lost, buildings remain)
 const spawnDiag = args.includes('--spawndiag');
 const hostileArg = args.find(a => a.startsWith('--hostile=')); // --hostile=ROOM (another player's room with a guard)
@@ -33,6 +34,7 @@ E.installGlobals();
 W.time = startTime;
 for (const r of rooms) E.loadRoom(r, dataDir);
 if (unownedArg) E.makeUnowned(unownedArg.split('=')[1]);
+if (reservedArg) { const p = reservedArg.split('=')[1].split(':'); E.makeReserved(p[0], +p[1] || 0, +p[2] || 0); }
 if (lostArg) E.makeLost(lostArg.split('=')[1]);
 if (hostileArg) E.makeHostile(hostileArg.split('=')[1]);
 if (gclArg) W.gcl = +gclArg.split('=')[1];

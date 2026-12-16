@@ -410,6 +410,10 @@ module.exports = {
         helperMinRcl: 4,        // the full team only comes from a room at least this developed
         minHelpers: 1,          // otherwise any room with a working spawn sends this many
         claimTimeout: 4000,
+        // A claim's target reserved by somebody else: the claimer takes the reservation
+        // down with attackController (a tick per CLAIM part every tick), then claims.
+        lockClaims: 25,         // CLAIM parts of such a claimer at most (650 energy each with its MOVE)
+        lockMargin: 2,          // parts on top of what the reservation needs: the holder's reserver adds a tick per CLAIM part
     },
 
     // Rooms whose controller was lost while our buildings still stand are

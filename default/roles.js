@@ -1355,6 +1355,13 @@ function claimer(creep, m) {
         util.travel(creep, ctrl);
         return;
     }
+    // Somebody else's reservation locks the controller (claimController fails with
+    // ERR_INVALID_TARGET): take it down first, a tick per CLAIM part every tick.
+    if (ctrl.reservation && ctrl.reservation.username !== util.myName()) {
+        creep.attackController(ctrl);
+        sign(creep, ctrl);
+        return;
+    }
     const res = creep.claimController(ctrl);
     sign(creep, ctrl);
     if (res === OK) {

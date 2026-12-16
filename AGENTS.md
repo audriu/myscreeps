@@ -23,7 +23,7 @@ Instructions for coding agents working in this repository.
   - `war.js` — console-driven offence via `Memory.war` (`soldier` and `unclaimer` roles, muster, rally, march, the squad's way into the target (`plan`: walk around or break the weakest wall), closest-first clearing, final sweep, controller strikes).
   - `defense.js` — tower targeting/healing/repairing, safe mode triggers, worker rampart fortification thresholds, which ramparts are kept up (`kept`: only the perimeter where there is one, `defense.wallOnly`).
   - `logistics.js` — source/controller/storage links, cross-room terminal energy balancing, and the upgrade focus (`Memory.empire.focus`: one room is pushed to RCL 8, the others cut their upgrading and send their spare energy there by terminal).
-  - `empire.js` — cross-room helpers, couriers, scouting (also of rooms around salvage bases), automatic and manual claiming (`Memory.empire.claim`), reclaiming lost rooms, room release (`Memory.empire.release`).
+  - `empire.js` — cross-room helpers, couriers, scouting (also of rooms around salvage bases), automatic and manual claiming (`Memory.empire.claim`; a target reserved by somebody else gets a bigger claimer that breaks the reservation first), reclaiming lost rooms, room release (`Memory.empire.release`).
   - `remote.js` — remote mining of unowned neighbour rooms and of rooms two out (`Memory.empire.remotes`, `via`: the room in between): room choice, spawn requests for `remoteMiner`, `remoteHauler`, `reserver` and `guard`, retreat from invaders.
   - `power.js` — power: observers and the banks they find (`Memory.empire.banks`), bank teams (`bankAttacker`, `bankHealer`, `bankHauler`: the forecast of when a bank breaks decides replacements and haulers), the hub's power spawn, the operator (power creep `operator1`: created, given powers, spawned, renewed, put to work).
   - `market.js` — the market: selling what the empire holds beyond a kept stock (base minerals and first-tier boosts; floor from the 14-day price history, deals within reach or sell orders of its own), mining minerals for sale, buying only what `Memory.empire.market.buy` lists; never below `Memory.empire.market.keep` credits, never touching orders it did not create.
@@ -53,7 +53,7 @@ node tools/sim/fetch.js Dzioba shard1
 node tools/sim/run.js default W49N25 2000
 ```
 
-Additional scenario flags (`--quiet`, `--invade`, `--core`, `--unowned`, `--lost`, `--gcl`, `--release`, `--war`, `--go`, `--hostile`, `--cheap`, `--unclaim`, `--nomuster`, `--give`, `--rcl`, `--hub`, `--focus`, `--boost`, `--bank`, `--fog`, `--power`, `--market`, `--price`, `--order`, `--cfg`, `--mem`, `--dump`, `--trace`, `--map`, `--data`) are documented in [tools/sim/README.md](tools/sim/README.md).
+Additional scenario flags (`--quiet`, `--invade`, `--core`, `--unowned`, `--reserved`, `--lost`, `--gcl`, `--release`, `--war`, `--go`, `--hostile`, `--cheap`, `--unclaim`, `--nomuster`, `--give`, `--rcl`, `--hub`, `--focus`, `--boost`, `--bank`, `--fog`, `--power`, `--market`, `--price`, `--order`, `--cfg`, `--mem`, `--dump`, `--trace`, `--map`, `--data`) are documented in [tools/sim/README.md](tools/sim/README.md).
 
 After a change to soldiers, also run them against a real enemy room: a snapshot of another player's room loads with its creeps, and its towers, defenders and wall menders act (see "Enemy rooms" in the simulator README).
 

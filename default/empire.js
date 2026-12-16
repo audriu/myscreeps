@@ -234,8 +234,50 @@ function claimRooms(c) {
     return [c.target].concat(c.next || []).join(' -> ');
 }
 
+/**
+ * Ticks left of somebody else's reservation on a claim's target, 0 without
+ * one. Seen through any creep of ours there, else as last seen
+ * (Memory.empire.claim.locked, at first from the room's intel): whoever
+ * holds a room keeps its reservation up, so it is not counted down unseen.
+ */
+function claimLock(c) {
+    const me = util.myName();
+    const room = Game.rooms[c.target];
+    const ctrl = room && room.controller;
+    if (ctrl) {
+        const r = ctrl.reservation;
+        if (r && r.username !== me) {
+            if (!c.locked) util.log('Claim of ' + c.target + ': reserved by ' + r.username + ' (' + r.ticksToEnd + ' ticks); the claimer breaks it first');
+            c.locked = { by: r.username, left: r.ticksToEnd, t: Game.time };
+        } else {
+            delete c.locked;
+        }
+    } else if (!c.locked) {
+        const intel = ensure().intel[c.target];
+        if (intel && intel.reserved && intel.reserved !== me && intel.resTicks) {
+            c.locked = { by: intel.reserved, left: intel.resTicks, t: intel.t };
+        }
+    }
+    return c.locked ? c.locked.left : 0;
+}
+
+/**
+ * CLAIM parts that take a reservation of `left` ticks down within one
+ * claimer's stay at the controller (600 ticks of life less the walk). The
+ * holder is taken to keep reserving meanwhile: the reservation grows while
+ * the claimer spawns and walks, and `lockMargin` parts cover its reserver.
+ */
+function lockClaims(c, left) {
+    const cfg = config.expansion;
+    const route = util.roomRoute(c.from, c.target);
+    const trip = route ? route.length * 50 : (util.roomDistance(c.from, c.target) + 1) * 60;
+    const stay = Math.max(50, CREEP_CLAIM_LIFE_TIME - trip - 50);
+    const size = Math.min(CONTROLLER_RESERVE_MAX, left + trip + 150);
+    return util.clamp(Math.ceil(size / stay) + cfg.lockMargin, 2, cfg.lockClaims);
+}
+
 function wantClaimer(wants, c) {
-    addWant(wants, {
+    const w = {
         role: 'claimer',
         spawnIn: c.from,
         home: c.from,
@@ -243,7 +285,24 @@ function wantClaimer(wants, c) {
         priority: c.reclaim ? 450 : 320,
         memory: { targetRoom: c.target },
         match: { targetRoom: c.target },
-    });
+    };
+    const left = claimLock(c);
+    if (left) {
+        const need = lockClaims(c, left);
+        w.bodyKey = 'lockbreaker';
+        w.energyCap = need * (BODYPART_COST[CLAIM] + BODYPART_COST[MOVE]);
+        // A claimer sent before the lock was seen cannot break it: a big one joins it.
+        const pool = (roomState.creepIndex().byHome[c.from] || {}).claimer || [];
+        let n = 0;
+        let parts = 0;
+        for (let i = 0; i < pool.length; i++) {
+            if (pool[i].memory.targetRoom !== c.target) continue;
+            n++;
+            parts += util.countParts(pool[i], CLAIM);
+        }
+        if (n === 1 && parts * 2 < need) w.count = 2;
+    }
+    addWant(wants, w);
 }
 
 /** Owned room with the shortest walking route (in rooms) to `target`, or null. */
