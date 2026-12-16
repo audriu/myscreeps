@@ -15,6 +15,7 @@ Personal [Screeps](https://screeps.com/) colony scripts. Played on shard1
 ```
 default/      # the colony AI (upload as branch "default"), see default/README.md
 tools/sim/    # offline simulator that runs the script against real room snapshots
+tools/mem.js  # prints a path of the live Memory (token in ~/.screeps_token or SCREEPS_TOKEN)
 bookmarks     # links
 ```
 
