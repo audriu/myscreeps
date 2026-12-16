@@ -247,8 +247,17 @@ function claimLock(c) {
     if (ctrl) {
         const r = ctrl.reservation;
         if (r && r.username !== me) {
-            if (!c.locked) util.log('Claim of ' + c.target + ': reserved by ' + r.username + ' (' + r.ticksToEnd + ' ticks); the claimer breaks it first');
-            c.locked = { by: r.username, left: r.ticksToEnd, t: Game.time };
+            // The holder's CLAIM parts in the room: its reservers keep the reservation up.
+            let rate = 0;
+            const hostiles = room.find(FIND_HOSTILE_CREEPS);
+            for (let i = 0; i < hostiles.length; i++) {
+                if (hostiles[i].owner.username === r.username) rate += util.countParts(hostiles[i], CLAIM);
+            }
+            if (!c.locked) {
+                util.log('Claim of ' + c.target + ': reserved by ' + r.username + ' (' + r.ticksToEnd + ' ticks, ' + rate +
+                    ' CLAIM of theirs in the room); the claimer breaks it first' + (rate ? ', an escort kills their reservers' : ''));
+            }
+            c.locked = { by: r.username, left: r.ticksToEnd, rate, t: Game.time };
         } else {
             delete c.locked;
         }
@@ -301,6 +310,21 @@ function wantClaimer(wants, c) {
             parts += util.countParts(pool[i], CLAIM);
         }
         if (n === 1 && parts * 2 < need) w.count = 2;
+        // The holder's reserver at the controller races our claim on the tick the
+        // reservation is gone (the user whose intents the server reads first wins, every
+        // time), so it has to go: an escort kills the CLAIM creeps of anyone else there.
+        if (c.locked.rate == null || c.locked.rate > 0) {
+            addWant(wants, {
+                role: 'escort',
+                bodyKey: 'guard',
+                spawnIn: c.from,
+                home: c.from,
+                count: 1,
+                priority: w.priority + 5,
+                memory: { targetRoom: c.target },
+                match: { targetRoom: c.target },
+            });
+        }
     }
     addWant(wants, w);
 }

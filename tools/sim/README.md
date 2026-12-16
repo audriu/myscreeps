@@ -118,10 +118,12 @@ The multi-room examples above use rooms from the old shard0 snapshot (abandoned
 2026-11-02); they only run with those files still in `data/`.
 
 `--reserved=ROOM[:TICKS[:RATE]]` gives a neutral room another player's
-reservation (`TICKS` left; without it the snapshot's own is kept) and a
-reserver of `RATE` CLAIM parts that adds to it every tick and takes the
-freed controller back once before our claim gets in (`RESERVED AGAIN` in
-the events; in the game either intent may land first). `claimController`
+reservation (`TICKS` left; without it the snapshot's own is kept). With
+`RATE`, a reserver of that many CLAIM parts stands next to the controller,
+adds them every tick and takes every freed controller back before our
+claim gets in (the worst case of the game's race; `RESERVED AGAIN` in the
+events, `retaken` in the stats). Killed, it comes back 300 ticks later on a
+free tile next to the controller (`RESERVER of ... died`). `claimController`
 returns `ERR_INVALID_TARGET` on a controller that is owned or reserved by
 somebody else, and a claim is listed in the events (`CLAIMED ROOM at TICK`).
 

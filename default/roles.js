@@ -1374,6 +1374,53 @@ function claimer(creep, m) {
     }
 }
 
+/**
+ * Escort of a claim whose target somebody else keeps reserved: kills the CLAIM
+ * creeps of other players in the room (their reservers; armed ones next), then
+ * waits near the controller for the next one. It stays after the claim: a
+ * reserver can still attack a new room's controller and block its upgrading.
+ */
+function escort(creep, m) {
+    const target = m.targetRoom;
+    const mend = () => {
+        if (creep.hits < creep.hitsMax && creep.getActiveBodyparts(HEAL)) creep.heal(creep);
+    };
+    if (!target) {
+        recycle(creep);
+        return;
+    }
+    if (creep.room.name !== target) {
+        mend();
+        util.travel(creep, util.roomCenter(target), { range: 20, reusePath: 20 });
+        return;
+    }
+    const hostiles = util.find(creep.room, FIND_HOSTILE_CREEPS);
+    let prey = null;
+    let best = Infinity;
+    for (let i = 0; i < hostiles.length; i++) {
+        const h = hostiles[i];
+        const claims = util.countParts(h, CLAIM) > 0;
+        if (!claims && !armed(h)) continue;
+        const d = creep.pos.getRangeTo(h) - (claims ? 100 : 0);
+        if (d < best) {
+            best = d;
+            prey = h;
+        }
+    }
+    if (prey) {
+        engage(creep, prey, true);
+        if (!creep.pos.isNearTo(prey)) mend();
+        return;
+    }
+    mend();
+    const ctrl = creep.room.controller;
+    if (ctrl && !creep.pos.inRangeTo(ctrl, 3)) {
+        util.travel(creep, ctrl, { range: 2 });
+        return;
+    }
+    util.markIdle(creep);
+}
+
 function scout(creep, m) {
     const queue = Memory.empire && Memory.empire.scoutQueue ? Memory.empire.scoutQueue : [];
     while (!m.targetRoom && queue.length) {
@@ -2428,7 +2475,7 @@ function chemist(creep, m) {
 const BANK_HELP = { recycle, homeState };
 const ROLES = {
     miner, hauler, upgrader, worker, courier, defender, claimer, scout, soldier, unclaimer,
-    remoteMiner, remoteHauler, reserver, guard, mineralMiner, chemist, porter,
+    remoteMiner, remoteHauler, reserver, guard, escort, mineralMiner, chemist, porter,
     bankAttacker: (creep, m) => power.roles.bankAttacker(creep, m, BANK_HELP),
     bankHealer: (creep, m) => power.roles.bankHealer(creep, m, BANK_HELP),
     bankHauler: (creep, m) => power.roles.bankHauler(creep, m, BANK_HELP),

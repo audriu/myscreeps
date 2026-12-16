@@ -1710,8 +1710,9 @@ Memory.empire.claim = { target: 'W42N29', from: 'W46N29', t: Game.time, reclaim:
 
 - **Seen**: through any creep of ours in the room or the observer, else
   from the room's intel. The console says `Claim of W42N29: reserved by
-  ThatTomPerson (1317 ticks); the claimer breaks it first`, and
-  `Memory.empire.claim.locked` holds `{ by, left, t }` as last seen (kept
+  ThatTomPerson (1317 ticks, 2 CLAIM of theirs in the room); the claimer
+  breaks it first, an escort kills their reservers`, and
+  `Memory.empire.claim.locked` holds `{ by, left, rate, t }` as last seen (kept
   while the room is out of sight, deleted when the reservation is gone).
 - **Claimer**: CLAIM+MOVE pairs instead of one CLAIM. At the controller it
   uses `attackController` every tick (a reservation loses a tick per CLAIM
@@ -1726,9 +1727,20 @@ Memory.empire.claim = { target: 'W42N29', from: 'W46N29', t: Game.time, reclaim:
   claimed 530 ticks after the command in the simulator.
 - **Too small**: a claimer that was sent before the reservation was seen
   stays and keeps hitting; `from` sends a big one after it.
-- The holder's miners and reserver are left alone: killing them is war
-  (`Memory.war`), not part of a claim. The automatic expansion still never
-  picks a reserved room; this is for a claim that is already running.
+- **Escort**: on the tick the reservation is gone, the holder's reserver
+  (`reserveController`) and our claimer (`claimController`) race for the
+  free controller, and the server takes the user whose intents it reads
+  first. In the simulator a reserver that wins every time held the claim
+  off 28 times in a row. So while the holder has CLAIM parts in the room
+  (`locked.rate`, or not seen yet), `from` also sends an `escort` (the
+  remote guard's body, up to 3200 energy, priority above the claimer's).
+  It kills creeps of other players with CLAIM parts in the room, then armed
+  ones, and otherwise waits within 3 of the controller; it stays after the
+  claim, since a reserver can still attack the new room's controller and
+  block its upgrading for 1000 ticks. The holder's miners and haulers are
+  left alone.
+- The automatic expansion still never picks a reserved room; this is for
+  a claim that is already running.
 
 ### Leftovers of other players
 

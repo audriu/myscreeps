@@ -1381,13 +1381,7 @@ function endTick() {
         for (const t of room.tombstones.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { room.tombstones = room.tombstones.filter(x => x !== t); delete W.objects[t.id]; } }
         for (const t of room.ruins.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { for (const k in t.store) if (t.store[k] > 0) dropResource(t.pos, k, t.store[k]); room.ruins = room.ruins.filter(x => x !== t); delete W.objects[t.id]; } }
         const ctrl = room.controller;
-        // --reserved: the holder's reserver adds its CLAIM parts every tick, and takes a freed
-        // controller back `races` times before our claim gets in (in the game either intent may land first).
-        if (ctrl && ctrl._holder && !ctrl.owner) {
-            const h = ctrl._holder;
-            if (ctrl.reservation && ctrl.reservation.username === h.username) ctrl.reservation.ticksToEnd = Math.min(C.CONTROLLER_RESERVE_MAX, ctrl.reservation.ticksToEnd + h.rate);
-            else if (!ctrl.reservation && h.rate && h.races > 0) { h.races--; ctrl.reservation = { username: h.username, ticksToEnd: h.rate + 1 }; W.logs.push('RESERVED AGAIN ' + room.name + ' by ' + h.username + ' at ' + W.time); }
-        }
+        if (ctrl && ctrl._holder && !ctrl.owner) holderTick(room, ctrl, ctrl._holder);
         if (ctrl && ctrl.reservation) { ctrl.reservation.ticksToEnd--; if (ctrl.reservation.ticksToEnd <= 0) ctrl.reservation = undefined; }
         if (ctrl && ctrl.upgradeBlocked) { ctrl.upgradeBlocked--; if (ctrl.upgradeBlocked <= 0) ctrl.upgradeBlocked = undefined; }
         if (ctrl && ctrl._blockNext) { ctrl.upgradeBlocked = ctrl._blockNext; ctrl._blockNext = 0; }
@@ -1583,13 +1577,44 @@ function makeUnowned(roomName) {
     room.sites = []; for (const id in W.sites) if (W.sites[id].pos.roomName === roomName) delete W.sites[id];
 }
 /**
- * Another player's reservation on a neutral room: `ticks` left (0 keeps the snapshot's), and a
- * reserver of `rate` CLAIM parts that keeps it up and takes the freed controller back once.
+ * Another player's reservation on a neutral room: `ticks` left (0 keeps the snapshot's) and, with `rate`,
+ * a reserver of `rate` CLAIM parts standing at the controller. It adds its parts every tick and wins every
+ * race for a freed controller (the worst case: in the game the user whose intents the server reads first
+ * wins). Killed, it is back 300 ticks later on a free tile next to the controller, if there is one.
  */
 function makeReserved(roomName, ticks, rate) {
     const ctrl = W.rooms[roomName].controller;
     if (ticks || !ctrl.reservation || ctrl.reservation.username === MY_NAME) ctrl.reservation = { username: 'other', ticksToEnd: ticks || 1000 };
-    ctrl._holder = { username: ctrl.reservation.username, rate: rate || 0, races: 1 };
+    ctrl._holder = { username: ctrl.reservation.username, rate: rate || 0, creep: null, back: W.time };
+}
+function holderTick(room, ctrl, h) {
+    if (h.creep && (h.creep.hits <= 0 || --h.creep.ticksToLive <= 0)) {
+        room.creeps = room.creeps.filter(o => o !== h.creep); delete W.objects[h.creep.id];
+        W.logs.push('RESERVER of ' + h.username + ' died in ' + room.name + ' at ' + W.time);
+        h.creep = null; h.back = W.time + 300;
+    }
+    if (!h.creep && h.rate && W.time >= h.back) {
+        let pos = null;
+        for (let dx = -1; dx <= 1 && !pos; dx++) for (let dy = -1; dy <= 1 && !pos; dy++) {
+            const x = ctrl.pos.x + dx, y = ctrl.pos.y + dy;
+            if ((dx || dy) && room.terrain.get(x, y) !== 1 && !blockingAt(room, x, y) && !room.creeps.some(o => o.pos.x === x && o.pos.y === y)) pos = { x, y };
+        }
+        if (pos) {
+            const body = [];
+            for (let i = 0; i < h.rate; i++) body.push({ type: 'claim', hits: 100 });
+            for (let i = 0; i < h.rate; i++) body.push({ type: 'move', hits: 100 });
+            const c = new Creep(pos.x, pos.y, room.name, 'reserver_' + (nextId++), body);
+            c.my = false; c.owner = { username: h.username }; c.ticksToLive = 600;
+            room.creeps.push(c); W.objects[c.id] = c; h.creep = c;
+        }
+    }
+    if (!h.creep) return;
+    if (ctrl.reservation && ctrl.reservation.username === h.username) ctrl.reservation.ticksToEnd = Math.min(C.CONTROLLER_RESERVE_MAX, ctrl.reservation.ticksToEnd + h.rate);
+    else if (!ctrl.reservation) {
+        ctrl.reservation = { username: h.username, ticksToEnd: h.rate + 1 };
+        if (!W.stats.retaken) W.logs.push('RESERVED AGAIN ' + room.name + ' by ' + h.username + ' at ' + W.time);
+        W.stats.retaken = (W.stats.retaken || 0) + 1;
+    }
 }
 /** Hand a loaded room to another player: controller and structures hostile, a guard creep inside. */
 function makeHostile(roomName) {
