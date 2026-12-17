@@ -117,8 +117,34 @@ function wants(room, st) {
             have: alive(defenders, 0),
             priority: 900,
             shrink: true,
-            body: e => bodies.defender(e),
+            // Only one that out-damages the healing of some hostile: any other is fed to them.
+            body: e => {
+                const body = bodies.defender(e);
+                return defense.beatable(st, body) ? body : null;
+            },
         });
+    }
+
+    // Hostiles the towers cannot wear down are breaking a rampart of the wall: workers mend
+    // it, for a fifth of what the towers spend on it at range. One more while they have
+    // fewer WORK parts than that takes (defense.holdWork), up to population.maxWorkers,
+    // as big as the energy at hand allows and none too small to matter.
+    const holdWork = defense.holdWork(st);
+    if (holdWork && alive(workers, 30) < POP.maxWorkers) {
+        let work = 0;
+        for (let i = 0; i < workers.length; i++) {
+            if (workers[i].spawning || workers[i].ticksToLive > 30) work += util.countParts(workers[i], WORK);
+        }
+        if (work < holdWork) {
+            list.push({
+                role: 'worker',
+                count: alive(workers, 30) + 1,
+                have: alive(workers, 30),
+                priority: 900,
+                shrink: true,
+                body: e => (e >= 400 ? bodies.worker(e) : null),
+            });
+        }
     }
 
     if (st.downgrade && !st.bootstrap && alive(upgraders, 50) === 0) {

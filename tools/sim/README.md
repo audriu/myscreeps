@@ -2,7 +2,7 @@
 
 Offline simulator for the `default` script. It mocks enough of the Screeps API
 (rooms, structures, creeps, spawning, movement with fatigue, exit-tile bouncing, harvesting,
-building, upgrading, links, towers, simple invaders whose hits land in `Room.getEventLog()`,
+building, upgrading, links, towers, raiders (NPC invaders or another player's creeps) whose hits land in `Room.getEventLog()`, safe mode,
 controller reservations, structures other players left behind, minerals and extractors, labs,
 terminals, factories, boosts: upgrade, build, repair and carry ones change what a creep does, as do TOUGH ones) to run the script against
 snapshots of real rooms and catch runtime errors and logic problems before
@@ -28,12 +28,33 @@ hits has usually lost its ATTACK parts. A hit on something under another
 player's rampart lands on the rampart. `rangedMassAttack` hits every hostile
 creep and owned hostile structure within 3 tiles (10, 4 and 1 per part).
 
-Known differences that matter when reading the numbers: our towers do a flat 300
-damage, 200 healing and 400 repair whatever the range (the game: 600, 400 and
-800 up to range 5, falling to a quarter at range 20), and containers lose 5000
+Towers work as in the game: 600 damage, 400 healing and 800 repair up to
+range 5, falling to a quarter at range 20 (until 2026-12-17 ours did a flat
+300, 200 and 400, which made every distant rampart cheap to hold and every
+close-in fight harder than it is); boosted TOUGH parts take their share off
+a tower's hit.
+
+A known difference that matters when reading the numbers: containers lose 5000
 hits every 100 ticks even in owned rooms (the game: every 500 there). Towers
 therefore burn several times more energy on container repairs than they do
 live, and a room short of energy looks poorer than it is.
+
+Safe mode follows the game: `activateSafeMode` takes a charge, lasts 20,000
+ticks and starts a 50,000-tick cooldown; it answers `ERR_BUSY` while another
+room of ours is in safe mode, `ERR_TIRED` on cooldown, with the controller's
+upgrading blocked or its downgrade timer run low, `ERR_NOT_ENOUGH_RESOURCES`
+without a charge. A snapshot keeps the safe mode, cooldown and charges the
+room had, so one room in safe mode blocks every other in the run, as it does
+live; `--safe=ROOM[:N]` clears a room's safe mode and cooldown (and gives it N
+charges). While a room of ours is in safe mode nothing hostiles do there
+lands. The status lines show `safe=ready/3` (charges), `safe=ON:19950/2`
+(ticks left) or `safe=cooldown:21005/3`, and `hostiles=N`; the summary counts
+`safeModes`, and the events list `SAFE MODE in ROOM at tick N`.
+
+The event log is the game's: what happened in a tick is in
+`Room.getEventLog()` on the next one, with `EVENT_ATTACK` and its
+`attackType` (1 melee, 2 ranged, 4 dismantle, 5 hit back); a hit on something
+under a rampart is logged against the rampart.
 
 Unowned rooms behave like in the game where remote mining depends on it: a
 source holds 1500 in a neutral room and 3000 in an owned or reserved one,
@@ -102,6 +123,11 @@ node tools/sim/run.js default W46N29,W46N28,W46N31,W47N31 1500 --hub=W46N29 --ma
 node tools/sim/run.js default W46N29,W46N28,W46N31,W47N31 3000 --hub=W46N29 --focus=W46N28 --market=500000 --mem=2:empire.market.buy='{"energy":{"price":12}}'   # 450k credits kept; the sales buy energy for the focus room
 node tools/sim/run.js default E15N38,E14N38 3000 --quiet
 node tools/sim/run.js default E15N38 800 --invade=E15N38:300:big
+node tools/sim/run.js default W49N26 1700 --safe=W49N26 --raid=W49N26:10:Invader:boosted:2,21:3,22   # a boosted invader and two boosted healers at the rampart 3,22 for their whole life: workers hold it, no safe mode
+node tools/sim/run.js default W47N31 80 --safe=W47N31 --raid=W47N31:10:SomePlayer:siege:8,48       # a player's boosted dismantlers at the wall: safe mode on the first hit that leaves the rampart three ticks
+node tools/sim/run.js default W47N31 60 --safe=W47N31 --raid=W47N31:10:SomePlayer:siege:25,38      # the same squad behind the wall: safe mode after the first building is hit
+node tools/sim/run.js default W47N31,W49N26 80 --safe=W47N31 --safe=W49N26 --memfile=tools/sim/data/plans.json --raid=W47N31:10:SomePlayer:siege:8,48 --raid=W49N26:30:OtherPlayer:siege:2,21   # two rooms breached: the second cannot start safe mode (-4) and loses 23 buildings
+node tools/sim/run.js default $(ls tools/sim/data/rooms | sed 's/.json//' | paste -sd,) 1600 --memfile=tools/sim/data/plans.json --raid=W49N26:20:Invader:boosted:2,21:3,22   # the whole empire with its real perimeters (see --memfile below)
 node tools/sim/run.js default W48N25 800 --invade=W48N25:300:dis   # 3 dismantlers (25 WORK) one-shotting extensions
 node tools/sim/run.js default E15N38,E16N38 5000 --unowned=E16N38   # claim + settle test
 node tools/sim/run.js default W46N29,W46N30,W45N30,W44N30,W43N30,W42N30,W42N29 2500 --hub=W46N29 --reserved=W42N29:1300:2 --mem=2:empire.claim='{"target":"W42N29","from":"W46N29","reclaim":true}'   # claim a neutral room another player keeps reserved (needs the six rooms on the road in data/)
@@ -126,6 +152,48 @@ events, `retaken` in the stats). Killed, it comes back 300 ticks later on a
 free tile next to the controller (`RESERVER of ... died`). `claimController`
 returns `ERR_INVALID_TARGET` on a controller that is owned or reserved by
 somebody else, and a claim is listed in the events (`CLAIMED ROOM at TICK`).
+
+`--raid=ROOM:TICK:OWNER:BODIES[:X,Y[:GX,GY]]` (repeatable) walks creeps of
+another player into a room at `TICK`, next to `X,Y` when given (else at the
+first free tile along the top edge, or the left one); `OWNER` `Invader` makes
+them NPC invaders. `BODIES` is creeps joined by `+`, each a body in order like
+`5T,20A.UH,25M` (T tough, A attack, R ranged attack, H heal, W work, M move,
+C carry, X claim; a boost after the dot), or one of the sets taken from live
+raids: `pair` (an attacker and its healer, no boosts: W47N31, 2026-12-17),
+`invaders` (an NPC invader and its healer: W46N27, 2026-12-01), `boosted`
+(a boosted NPC invader with two boosted healers: W49N26, 2026-12-11) and
+`siege` (two fully boosted dismantlers and two healers). In a room of ours
+those with ATTACK or RANGED_ATTACK go for the nearest creep of ours they can
+walk to; with none, and always for those with only WORK, they head for the
+nearest spawn (or for `GX,GY`, to replay a raid at the rampart it really
+hit) as if our ramparts were not there and hit the one in the way: melee,
+dismantling and shots land on the covering rampart, creeps of ours with
+ATTACK hit back, healers heal whoever of theirs has lost most (12 a part
+next to it, 4 up to three tiles away) and keep beside a fighter. They live
+1,500 ticks. The summary counts `raidHits` by what was hit (`rampart`,
+`creep`, `extension`, ...), `raidersKilled`, `towerHeals` and
+`towerRepairs`. `--invade=ROOM:TICK[:big|:dis]` is the older shorthand for
+one to three NPC invaders.
+
+A run starts with an empty `Memory`, and the planner plans nothing while
+hostiles are in a room: a raid that arrives before the perimeter was
+planned meets a room the script treats as having no wall (every rampart and
+building counts for safe mode, nobody holds the wall), and the events say
+so (`RAID on ROOM, which has no perimeter in its plan`). One room plans its
+perimeter on the second tick, so `--raid=ROOM:10:...` is late enough; with
+more rooms loaded the cuts are spread over thousands of ticks (the second
+of two rooms has none after 400). Start those runs from the live plans:
+`--memfile=FILE` merges a JSON file into `Memory` on the second tick, e.g.
+`{"rooms":{"W49N26":{"plan":{...}}}}`. One read of the live `Memory` makes
+it for every room:
+
+```
+node tools/mem.js rooms | jq -c '{rooms: with_entries(.value |= {plan})}' > tools/sim/data/plans.json
+```
+
+With the plans in place a run also stops rebuilding ramparts where its own
+fresh cut differs from the live one (70 ramparts built and 47 lost in 1,600
+ticks without them, none with).
 
 `--core=ROOM` puts a lesser invader core (100k hits, no weapons) into a
 room; it keeps the controller reserved and wears down anyone else's

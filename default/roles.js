@@ -612,6 +612,37 @@ function doFortify(creep, st, m) {
     return true;
 }
 
+/**
+ * The tile this worker mends the rampart of the wall from that hostiles are breaking
+ * (defense.underFire, defense.holdSpot), or null: no such rampart, or no tile out of
+ * their reach that it can get to.
+ */
+function holdSpot(creep, st) {
+    const rampart = defense.underFire(st);
+    return rampart ? defense.holdSpot(st, rampart, creep, k => isBad('hold:' + creep.name + ':' + k)) : null;
+}
+
+/**
+ * Hold the wall: mend the rampart of the perimeter that hostiles are breaking, from a
+ * tile behind it that they do not reach. False when there is nothing (left) to hold.
+ */
+function doHold(creep, st) {
+    const spot = holdSpot(creep, st);
+    if (!spot) return false;
+    const rampart = defense.underFire(st);
+    if (creep.pos.isEqualTo(spot)) util.markIdle(creep);
+    else {
+        const res = util.travel(creep, spot, { range: 0 });
+        // No way to that tile: another one next tick, or another job.
+        if (res === ERR_NO_PATH || (res !== ERR_TIRED && (heap.stuck[creep.name] || 0) >= 25)) {
+            markBad('hold:' + creep.name + ':' + (spot.y * 50 + spot.x));
+            heap.stuck[creep.name] = 0;
+        }
+    }
+    if (creep.pos.inRangeTo(rampart, 3)) creep.repair(rampart);
+    return true;
+}
+
 /* ------------------------------------------------------------------ */
 /* Roles                                                               */
 /* ------------------------------------------------------------------ */
@@ -1103,7 +1134,10 @@ function chooseTask(creep, st) {
     const haulers = st.count('hauler');
     const rh = util.roomHeap(st.name);
     const needEnergy = rh.needEnergy || 0;
-    // Rearming towers outranks everything, the downgrade emergency included.
+    // A rampart of the wall is being broken: the load goes into it. The towers have not
+    // stopped that, and a worker mends for a fifth of what a tower at range spends.
+    if (holdSpot(creep, st)) return 'hold';
+    // Rearming towers outranks everything else, the downgrade emergency included.
     if (workerRearm(st)) return 'fill';
     if (st.downgrade && st.ctrl.ticksToDowngrade < 3000) return 'upgrade';
     // Keep the spawn fed for its next creep when no hauler can do it (none alive,
@@ -1149,14 +1183,21 @@ function worker(creep, m) {
         util.travel(creep, st.anchor, { range: 4 });
         return;
     }
-    if (!m.working && !workerRearm(st) && boostOnDuty(creep, m, st)) return;
+    // A rampart of the wall is being broken: energy for it comes from any store of the room,
+    // the upgraders' container and the links included.
+    const holding = !!defense.underFire(st);
+    // That, or towers to rearm: no detour to the labs, and the storage down to nothing.
+    const urgent = holding || workerRearm(st);
+    if (!m.working && !urgent && boostOnDuty(creep, m, st)) return;
     if (!m.working) {
         const haulers = st.count('hauler');
-        const reserve = workerRearm(st) ? 0 : (haulers ? 2000 : 300) + towerDeficit(st);
+        const reserve = urgent ? 0 : (haulers ? 2000 : 300) + towerDeficit(st);
         const stored = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
         const ok = acquire(creep, st, {
             dropped: true,
             sourceContainers: true,
+            ctrlContainer: holding,
+            links: holding,
             storage: !!(st.storage && stored > reserve),
             // Something to build and the storage run low: what the terminal holds beyond its
             // reserve is there to be spent (haulers take it under the same rule).
@@ -1177,8 +1218,11 @@ function worker(creep, m) {
     }
     // A load is spent on the job it was taken for: the job is picked once per load and
     // kept until the load is gone or the job is done (the site got built, nothing is left
-    // to mend). Only towers that must be rearmed pull a worker off it.
-    if (!m.task || (m.task !== 'fill' && workerRearm(st))) setTask(m, chooseTask(creep, st));
+    // to mend). Only towers that must be rearmed pull a worker off it, and a rampart of
+    // the wall that is being broken.
+    if (!m.task || (m.task !== 'fill' && workerRearm(st)) || (m.task !== 'hold' && holdSpot(creep, st))) {
+        setTask(m, chooseTask(creep, st));
+    }
     if (runTask(creep, st, m)) return;
     // Done before the load ran out: the next job gets the rest. The same job again means
     // another target (an unreachable one has been marked).
@@ -1201,6 +1245,7 @@ function setTask(m, task) {
 
 /** Carry on with the worker's job. False when there is nothing (left) to do for it. */
 function runTask(creep, st, m) {
+    if (m.task === 'hold') return doHold(creep, st);
     if (m.task === 'fill') return deliver(creep, st, { only: 'refill' });
     if (m.task === 'build') return doBuild(creep, st, m);
     if (m.task === 'repair') return doRepair(creep, st, m);

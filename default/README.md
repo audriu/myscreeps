@@ -32,15 +32,18 @@ modules from the branch first; `main.js` only requires the modules listed below.
   source's container per trip). A worker picks its job once per load
   (build, repair, fortify, fill the spawn, upgrade) and spends the whole load
   on it; it only picks again when the job is done before the load is (the
-  site got built, nothing is left to mend). The one thing that still pulls
-  a worker off its job is a tower that must be rearmed while there is no
-  hauler or the room is in danger.
+  site got built, nothing is left to mend). Two things still pull a worker
+  off its job: a rampart of the perimeter that hostiles are breaking (see
+  Defense), and a tower that must be rearmed while there is no hauler or the
+  room is in danger.
 - **Towers are rearmed first**: a tower under 70% energy outranks spawns,
   extensions, the controller container, links, storage and terminal. Haulers
   carrying energy drop what they are doing (topping up, stashing loot, a trip
   elsewhere) and go to the tower, drawing on the terminal when storage is dry.
   Workers do it before anything else, the downgrade emergency included, when
-  there is no hauler or the room is in danger. Upgraders and workers leave in
+  there is no hauler or the room is in danger; only a rampart of the perimeter
+  that hostiles are breaking comes before that (their load mends five times
+  what it would through a tower at range). Upgraders and workers leave in
   storage what the towers still need.
 - **Spawn before peacetime repairs**: while the spawn lacks the energy for a
   miner, a hauler or an emergency creep, towers stop repairing roads,
@@ -78,21 +81,66 @@ modules from the branch first; `main.js` only requires the modules listed below.
   (`planner.coverTypes`). In the simulator the whole empire spent 21% less
   energy on repairs over 3000 ticks and upgraded 2% more.
 - **Defense**: towers focus the most dangerous hostile they can actually
-  wear down (tower falloff, boosted TOUGH and nearby HEAL are counted); when
-  every hostile out-heals them they hold fire and repair the weakest rampart
-  within range 3 of a hostile instead. Otherwise they heal creeps, repair
-  roads/containers and ramparts (fortify only when storage is healthy). Safe
-  mode only once a hostile has actually hit something of ours in the room:
-  one of our creeps, one of our structures or the controller (read from the
-  room's event log of the previous tick; nukes do not count). A hit that
-  destroyed its target outright (a dismantler one-shots an extension or a
-  link) counts too: while hostiles are in the room the ids of our structures
-  and creeps are remembered for a tick. Hostiles that merely walk in, however
-  many, do not trigger it. While the towers out-damage every hostile in the
-  room, two kinds of hits are let go: those of NPC invaders, and those on a
-  rampart or wall that still has `defense.safeModeWallHits` (5000) hits left;
-  the towers kill the attackers and the charge is kept for a real siege. A
-  failed activation (e.g. another room already in safe mode) is logged.
+  wear down (tower falloff, boosted TOUGH and nearby HEAL are counted).
+  Hostiles they cannot wear down are sat out behind the wall: the towers hold
+  fire and the rampart of the perimeter that is being hit is kept standing
+  until the hostiles die of age (a creep lives 1,500 ticks).
+  - **Workers mend it.** Once it would stand fewer than
+    `defense.wallHoldTicks` (50) ticks of what it took in the last one, every
+    worker puts its load into it, before anything else, until it would stand
+    twice as long. They stand behind the wall, within repair range and out of
+    the hostiles' reach (three tiles from ranged attackers), and take energy
+    from any store of the room, the upgraders' container and the links
+    included. Workers already there do this while the towers are winning
+    too, for a thin rampart. A room whose towers cannot win builds more of
+    them at once (priority 900, as big as the energy at hand allows, 400 at
+    least) while its workers carry fewer WORK parts than three times what
+    out-repairs the hits, `population.maxWorkers` at most: 14 parts against
+    the 460 a tick of a boosted invader.
+  - **Towers back them up.** They repair that rampart only once it would
+    stand fewer than `defense.towerHoldTicks` (20) ticks: the nearest
+    towers, as few as out-repair the hits. At range 20 a tower mends 20
+    hits per energy, a worker 100. Of the other towers one a tick heals the
+    creep of ours that has lost most, or saves a rampart about to decay
+    away; all other repairs wait for the hostiles to go, so the towers do
+    not sit below 70% taking every delivery.
+  - **Defenders** are built when the towers are empty or missing, and only
+    ones that out-damage the healing of some hostile; any other only feeds
+    them its energy.
+
+  With no hostiles around the towers heal creeps, repair roads, containers
+  and ramparts (fortify only when storage is healthy).
+- **Safe mode on a breach only**: a charge, 20,000 ticks in which no other
+  room of ours can start safe mode and a 50,000-tick cooldown are spent when
+  hostiles are through the wall or about to be, read from the room's event
+  log of the previous tick:
+  - a hostile hit one of our buildings behind the perimeter, or the rampart
+    over one (a hit that destroyed it outright counts: while hostiles are
+    in the room our structures are remembered for a tick);
+  - a rampart of the perimeter was broken;
+  - a rampart of the perimeter is breaking: it lost hits in that tick,
+    repairs counted, and has no more left than the hostiles took off it in
+    `defense.safeModeWallTicks` (3) such ticks.
+
+  Nothing else starts it: not hostiles that walk in, not a hit on one of our
+  creeps, not one on a building outside the wall (a link at a far source),
+  not one on a rampart of the wall that holds or on a stray rampart that
+  covers nothing, not a nuke (safe mode does not stop one). NPC invaders do
+  not count at all while the towers out-damage every hostile in the room. A
+  room without a perimeter counts every building and every rampart of ours.
+  A failed activation (another room already in safe mode: -4) is logged with
+  the reason. Before 2026-12-17 any hit of a player on one of our creeps
+  started it, and any hit at all while the towers were out-healed: of the
+  four activations that still had a room replay, two were a worker hit on an
+  exit tile by a pair of creeps the towers then killed (nine ticks later,
+  the last time), one an invader the towers out-repaired, one a boosted
+  invader on a rampart with 17k left. In the simulator none of them starts
+  safe mode now; the boosted invader hits the wall 460 a tick for its whole
+  1,500 ticks and the workers mend it with some 8,000 energy, the towers
+  adding 3,500 to 6,500. With the whole empire loaded as it stood that day
+  (one room in safe mode, so no other room could start it) the old script
+  lost that room's wall after 200 ticks, and extensions, a tower, the spawn
+  and the storage after it; the new one loses nothing.
 - **Ramparts with spare energy**: new ramparts are repaired to 3k before more
   are built (they start at 1 hit and decay), and every rampart is kept at
   20k at least. During a long build (sites worth more than 20000 energy) a
@@ -1901,7 +1949,7 @@ Email: `Claimed room …`.
 | `spawner.js` | Population targets and spawning |
 | `roles.js` | Creep behaviours |
 | `war.js` | Offensive squads: muster, rally, march, the way into the target, clear, controller attack (Memory.war) |
-| `defense.js` | Towers and safe mode |
+| `defense.js` | Towers, holding the wall, safe mode |
 | `logistics.js` | Links, terminal balancing, upgrade focus |
 | `empire.js` | Helpers, couriers, scouting, claiming |
 | `remote.js` | Remote mining: picking rooms, spawn requests, danger |

@@ -286,9 +286,17 @@ class Structure extends RoomObject {
     }
     renewCreep() { return C.ERR_BUSY; }
     // tower
-    attack(t) { return this._towerAct(t, () => { if (t.hits != null) t.hits -= 300 * (effectOf(this, C.PWR_OPERATE_TOWER) || 1); }); }
-    heal(t) { return this._towerAct(t, () => { t.hits = Math.min(t.hitsMax, t.hits + 200); }); }
-    repair(t) { return this._towerAct(t, () => { t.hits = Math.min(t.hitsMax, t.hits + 400); W.stats.towerRepairs = (W.stats.towerRepairs || 0) + 1; }); }
+    // Like the game: 600 damage, 400 healing and 800 repair up to range 5, falling to a quarter at range 20.
+    attack(t) {
+        return this._towerAct(t, () => {
+            if (t.hits == null) return;
+            const dmg = Math.floor(towerPower(C.TOWER_POWER_ATTACK, this.pos.getRangeTo(t)) * (effectOf(this, C.PWR_OPERATE_TOWER) || 1));
+            if (t._takeDamage) t._takeDamage(dmg); else t.hits -= dmg;
+            logEvent(this.pos.roomName, { event: C.EVENT_ATTACK, objectId: this.id, data: { targetId: t.id, damage: dmg, attackType: C.EVENT_ATTACK_TYPE_RANGED } });
+        });
+    }
+    heal(t) { return this._towerAct(t, () => { t.hits = Math.min(t.hitsMax, t.hits + towerPower(C.TOWER_POWER_HEAL, this.pos.getRangeTo(t))); W.stats.towerHeals = (W.stats.towerHeals || 0) + 1; }); }
+    repair(t) { return this._towerAct(t, () => { t.hits = Math.min(t.hitsMax, t.hits + towerPower(C.TOWER_POWER_REPAIR, this.pos.getRangeTo(t))); W.stats.towerRepairs = (W.stats.towerRepairs || 0) + 1; }); }
     _towerAct(t, fn) {
         if (this.structureType !== 'tower') return C.ERR_INVALID_TARGET;
         if (!this.isActive()) return C.ERR_RCL_NOT_ENOUGH;
@@ -390,7 +398,8 @@ class Controller extends RoomObject {
         this.level = o.level || 0; this.progress = o.progress || 0;
         this.my = o.user === ME; this.owner = o.user ? { username: o.user === ME ? MY_NAME : (o.username || 'other') } : undefined;
         this.ticksToDowngrade = o.downgradeTime ? Math.max(1, o.downgradeTime - W.time) : C.CONTROLLER_DOWNGRADE[this.level];
-        this.safeModeAvailable = o.safeModeAvailable || 0; this.safeMode = undefined; this.safeModeCooldown = undefined;
+        this.safeModeAvailable = o.safeModeAvailable || 0; this.safeMode = undefined;
+        this.safeModeCooldown = o.safeModeCooldown && o.safeModeCooldown > W.time ? o.safeModeCooldown - W.time : undefined;
         this.sign = o.sign ? { text: o.sign.text, username: MY_NAME } : undefined;
         this.reservation = o.reservation && o.reservation.endTime > W.time
             ? { username: o.reservation.user === ME ? MY_NAME : (o.reservation.username || 'other'), ticksToEnd: o.reservation.endTime - W.time } : undefined;
@@ -400,7 +409,18 @@ class Controller extends RoomObject {
     }
     get progressTotal() { return C.CONTROLLER_LEVELS[this.level]; }
     unclaim() { if (!this.my) return C.ERR_NOT_OWNER; this.my = false; this.owner = undefined; this.level = 0; this.progress = 0; W.logs.push('UNCLAIMED ' + this.pos.roomName); return C.OK; }
-    activateSafeMode() { if (!this.safeModeAvailable) return C.ERR_NOT_ENOUGH_RESOURCES; this.safeModeAvailable--; this.safeMode = 20000; W.logs.push('SAFE MODE in ' + this.pos.roomName); return C.OK; }
+    /** Like the engine: a charge, no cooldown or attack block, a controller not half-way down, and no other room of ours in safe mode. */
+    activateSafeMode() {
+        if (!this.my) return C.ERR_NOT_OWNER;
+        if (!this.safeModeAvailable) return C.ERR_NOT_ENOUGH_RESOURCES;
+        if (this.safeModeCooldown || this.upgradeBlocked > 0 ||
+            this.ticksToDowngrade < C.CONTROLLER_DOWNGRADE[this.level] / 2 - C.CONTROLLER_DOWNGRADE_SAFEMODE_THRESHOLD) return C.ERR_TIRED;
+        for (const rn in W.rooms) { const c = W.rooms[rn].controller; if (c && c.my && c.safeMode) return C.ERR_BUSY; }
+        this.safeModeAvailable--; this.safeMode = C.SAFE_MODE_DURATION; this.safeModeCooldown = C.SAFE_MODE_COOLDOWN;
+        W.stats.safeModes = (W.stats.safeModes || 0) + 1;
+        W.logs.push('SAFE MODE in ' + this.pos.roomName + ' at tick ' + W.time);
+        return C.OK;
+    }
 }
 
 class Creep extends RoomObject {
@@ -1211,11 +1231,12 @@ function loadRoom(name, dir) {
 
 /* ---------------- tick processing ---------------- */
 function endTick() {
-    // Events of this tick: the script reads them next tick through Room.getEventLog().
-    W.events = {};
     runMarket();
     runInvaders();
     runEnemies();
+    // Events of this tick (tower shots during the script, what the raiders did after it): the script reads
+    // them next tick through Room.getEventLog().
+    W.events = W.eventsNext || {}; W.eventsNext = {};
     // combat damage: anything shot to zero disappears
     for (const rn in W.rooms) {
         const room = W.rooms[rn];
@@ -1346,7 +1367,7 @@ function endTick() {
                 if (rc.reservation && rc.reservation.username !== 'Invader') { rc.reservation.ticksToEnd -= 3; if (rc.reservation.ticksToEnd <= 0) rc.reservation = undefined; }
                 else { if (!rc.reservation) rc.reservation = { username: 'Invader', ticksToEnd: 1 }; rc.reservation.ticksToEnd = Math.min(C.CONTROLLER_RESERVE_MAX, rc.reservation.ticksToEnd + 3); }
             }
-            if (s.structureType === 'rampart' && (s.nextDecay != null ? W.time >= s.nextDecay : W.time % 100 === 0)) { if (s.nextDecay != null) s.nextDecay = W.time + 100; s.hits -= 300; if (s.hits <= 0) { W.logs.push('rampart decayed in ' + rn + ' at ' + s.pos.x + ',' + s.pos.y + ' tick ' + W.time); destroyStructure(s, false); } }
+            if (s.structureType === 'rampart' && (s.nextDecay != null ? W.time >= s.nextDecay : W.time % C.RAMPART_DECAY_TIME === 0)) { if (s.nextDecay != null) s.nextDecay = W.time + C.RAMPART_DECAY_TIME; s.hits -= C.RAMPART_DECAY_AMOUNT; if (s.hits <= 0) { W.logs.push('rampart decayed in ' + rn + ' at ' + s.pos.x + ',' + s.pos.y + ' tick ' + W.time); destroyStructure(s, false); } }
             if (s.structureType === 'container' && W.time % 100 === 0) { s.hits -= 5000; if (s.hits <= 0) destroyStructure(s, false); }
             if (s.structureType === 'road' && W.time % 1000 === 0) { s.hits -= 100; if (s.hits <= 0) destroyStructure(s, false); }
         }
@@ -1399,6 +1420,7 @@ function endTick() {
         if (ctrl && ctrl.my) {
             ctrl.ticksToDowngrade--;
             if (ctrl.safeMode) { ctrl.safeMode--; if (ctrl.safeMode <= 0) ctrl.safeMode = undefined; }
+            if (ctrl.safeModeCooldown) { ctrl.safeModeCooldown--; if (ctrl.safeModeCooldown <= 0) ctrl.safeModeCooldown = undefined; }
             if (ctrl.ticksToDowngrade <= 0) {
                 W.logs.push(rn + ' DOWNGRADED from RCL' + ctrl.level + ' at tick ' + W.time);
                 ctrl.level--; ctrl.progress = 0;
@@ -1409,42 +1431,189 @@ function endTick() {
     }
 }
 
-/** Spawn a hostile NPC melee creep at a room edge that walks to the nearest spawn and hits what it reaches. */
-function spawnInvader(roomName, parts) {
+/* ---------------- raiders ---------------- */
+// Creeps of another player, or NPC invaders, in a room that is not theirs (--invade, --raid, the guard of
+// --hostile): W.hostiles. No opponent AI, only what such creeps do to a base. In a room of ours they go for
+// the nearest creep of ours they can walk to; when there is none (all behind the wall) for the nearest
+// spawn, breaking the rampart that stands in the way. Our ramparts stop them, as in the game. Healers follow
+// the fighters and heal. A hit on something under a rampart lands on the rampart, hits empty our creeps'
+// bodies from the front, and every hit goes into the room's event log the way the engine writes it.
+function logEvent(roomName, ev) { W.eventsNext = W.eventsNext || {}; (W.eventsNext[roomName] = W.eventsNext[roomName] || []).push(ev); }
+const PART_LETTERS = { T: 'tough', A: 'attack', R: 'ranged_attack', H: 'heal', W: 'work', M: 'move', C: 'carry', X: 'claim' };
+/** '16T.GO,25M,3R.KO' (or part names in full): a body in that order, boosts after the dot. */
+function parseBody(spec) {
+    const body = [];
+    for (const item of spec.split(',')) {
+        const m = /^(\d+)([A-Za-z_]+)(?:\.(\w+))?$/.exec(item.trim());
+        const type = m && (PART_LETTERS[m[2]] || (C.BODYPART_COST[m[2]] != null ? m[2] : null));
+        if (!type) throw new Error('bad body part "' + item + '" (5T,20A.UH,25M; T tough, A attack, R ranged_attack, H heal, W work, M move, C carry, X claim)');
+        for (let i = 0; i < +m[1]; i++) body.push(m[3] ? { type, hits: 100, boost: m[3] } : { type, hits: 100 });
+    }
+    return body;
+}
+/** A free tile for a hostile creep: next to `at` when given, otherwise the first one along the top or the left edge. */
+function raidTile(room, at) {
+    const free = (x, y) => x >= 0 && x <= 49 && y >= 0 && y <= 49 && room.terrain.get(x, y) !== 1 && !blockingAt(room, x, y) &&
+        !room.creeps.some(o => o.pos.x === x && o.pos.y === y) &&
+        !room.structures.some(o => o.structureType === 'rampart' && o.my && o.pos.x === x && o.pos.y === y);
+    if (at) {
+        for (let r = 0; r <= 6; r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) === r && free(at.x + dx, at.y + dy)) return { x: at.x + dx, y: at.y + dy };
+        }
+        return null;
+    }
+    for (let x = 1; x < 49; x++) if (free(x, 1)) return { x, y: 1 };
+    for (let y = 1; y < 49; y++) if (free(1, y)) return { x: 1, y };
+    return null;
+}
+/** A hostile creep enters a room: an NPC invader, or with `owner` a creep of that player. `parts`: part names or { type, boost }. */
+function spawnInvader(roomName, parts, owner, at) {
     const room = W.rooms[roomName];
-    let pos = null;
-    for (let x = 1; x < 49 && !pos; x++) if (room.terrain.get(x, 1) !== 1 && !blockingAt(room, x, 1)) pos = { x, y: 1 };
-    for (let y = 1; y < 49 && !pos; y++) if (room.terrain.get(1, y) !== 1 && !blockingAt(room, 1, y)) pos = { x: 1, y };
+    const pos = raidTile(room, at);
     if (!pos) return null;
-    const body = (parts || ['tough', 'tough', 'attack', 'attack', 'attack', 'move', 'move', 'move']).map(t => ({ type: t, hits: 100 }));
-    const c = new Creep(pos.x, pos.y, roomName, 'Invader_' + (nextId++), body);
-    c.my = false; c.owner = { username: 'Invader' }; c.ticksToLive = 1500;
+    const body = (parts || ['tough', 'tough', 'attack', 'attack', 'attack', 'move', 'move', 'move']).map(t => (typeof t === 'string' ? { type: t, hits: 100 } : { type: t.type, hits: 100, boost: t.boost }));
+    const npc = !owner || owner === 'Invader';
+    const c = new Creep(pos.x, pos.y, roomName, (npc ? 'Invader_' : 'raider_') + (nextId++), body);
+    c.my = false; c.owner = { username: npc ? 'Invader' : owner }; c.ticksToLive = 1500;
     room.creeps.push(c); W.objects[c.id] = c; W.hostiles = W.hostiles || []; W.hostiles.push(c);
-    W.logs.push('invader entered ' + roomName + ' at tick ' + W.time);
+    W.logs.push((npc ? 'invader' : 'raider of ' + owner) + ' entered ' + roomName + ' at tick ' + W.time);
     return c;
+}
+/** What a creep's live parts can do in a tick (boosts counted). */
+function raidPower(c) {
+    return { attack: C.ATTACK_POWER * c._power('attack', 'attack'), ranged: C.RANGED_ATTACK_POWER * c._power('ranged_attack', 'rangedAttack'),
+        dismantle: C.DISMANTLE_POWER * c._power('work', 'dismantle'), heal: c._power('heal', 'heal') };
+}
+/** Where a hostile creep can walk in a room of ours: not through our ramparts (`through`: at that cost, to find the one in the way). */
+function raidMatrix(room, self, through) {
+    const m = roomMatrix(room, null).clone();
+    for (const s of room.structures) if (s.structureType === 'rampart' && s.my && m.get(s.pos.x, s.pos.y) !== 255) m.set(s.pos.x, s.pos.y, through || 255);
+    // Creeps are in the way, except their own healers: one of those changes places with the fighter that comes.
+    const mate = o => !!self && !o.my && !!o._pow && !(o._pow.attack || o._pow.ranged || o._pow.dismantle);
+    for (const o of room.creeps) if (o !== self && !o.spawning && !(through && o.my)) m.set(o.pos.x, o.pos.y, mate(o) ? 4 : 255);
+    return m;
 }
 function runInvaders() {
     if (!W.hostiles) return;
-    for (const c of W.hostiles.slice()) {
-        if (--c.ticksToLive <= 0) c.hits = 0;
-        if (c.hits <= 0) { const room = W.rooms[c.pos.roomName]; room.creeps = room.creeps.filter(o => o !== c); delete W.objects[c.id]; W.hostiles = W.hostiles.filter(o => o !== c); W.logs.push('invader died at tick ' + W.time); continue; }
+    for (const c of W.hostiles) { c.ticksToLive--; if (!c._pow) c._pow = raidPower(c); }
+    const acted = new Set();
+    for (const c of W.hostiles) {
+        const room = W.rooms[c.pos.roomName]; const ctrl = room.controller;
+        // Safe mode: nothing they do lands.
+        if (ctrl && ctrl.my && ctrl.safeMode) { acted.add(c); continue; }
+        const pow = c._pow;   // the parts that were alive when the tick began, as in the game
+        const reach = pow.attack || pow.dismantle ? 1 : 3;
+        // Healers: whoever of theirs in reach has lost most (12 a part next to it, 4 up to three tiles away).
+        if (pow.heal) {
+            let best = null;
+            for (const f of W.hostiles) {
+                if (f.pos.roomName !== c.pos.roomName || c.pos.getRangeTo(f) > 3 || f.hits >= f.hitsMax) continue;
+                if (!best || f.hitsMax - f.hits > best.hitsMax - best.hits) best = f;
+            }
+            if (best) best.hits = Math.min(best.hitsMax, best.hits + (c.pos.getRangeTo(best) <= 1 ? C.HEAL_POWER : C.RANGED_HEAL_POWER) * pow.heal);
+        }
+        if (!pow.attack && !pow.ranged && !pow.dismantle) continue;
+        const ours = room.creeps.filter(o => o.my && !o.spawning && !o._pc && o.hits > 0);
+        const mineStructs = room.structures.filter(o => o.my && o.hits > 0);
+        const cover = o => (o.structureType === 'rampart' ? null : mineStructs.find(s => s.structureType === 'rampart' && s.pos.x === o.pos.x && s.pos.y === o.pos.y));
+        let held = false;   // a hit hand to hand keeps the creep where it stands; a shot on the way does not
+        const hit = (victim, dmg, type) => {
+            const t = cover(victim) || victim;
+            if (t._takeDamage) t._takeDamage(dmg); else t.hits -= dmg;
+            logEvent(room.name, { event: C.EVENT_ATTACK, objectId: c.id, data: { targetId: t.id, damage: dmg, attackType: type } });
+            const kind = t.structureType || 'creep';
+            W.stats.raidHits = W.stats.raidHits || {}; W.stats.raidHits[kind] = (W.stats.raidHits[kind] || 0) + dmg;
+            // A creep hit hand to hand hits back with its ATTACK parts.
+            if (type === C.EVENT_ATTACK_TYPE_MELEE && t instanceof Creep && !t._pc) {
+                const back = C.ATTACK_POWER * t._power('attack', 'attack');
+                if (back > 0) { c._takeDamage(back); logEvent(room.name, { event: C.EVENT_ATTACK, objectId: t.id, data: { targetId: c.id, damage: back, attackType: C.EVENT_ATTACK_TYPE_HIT_BACK } }); }
+            }
+            if (type !== C.EVENT_ATTACK_TYPE_RANGED || reach === 3) held = true;
+        };
+        // The way in when no creep of ours can be walked to: straight toward the nearest spawn, as if our ramparts
+        // were not there (the invaders' moveTo with ignoreDestructibleStructures), hitting the one in the way.
+        let gate = null;
+        let step = null;
+        if (ctrl && ctrl.my) {
+            // Only those that can hurt a creep go after one: WORK parts take buildings down.
+            const goals = pow.attack || pow.ranged ? ours.map(o => ({ pos: o.pos, range: reach })) : [];
+            const res = goals.length ? search(c.pos, goals, { roomCallback: () => raidMatrix(room, c), plainCost: 2, swampCost: 10, maxRooms: 1, maxOps: 4000 }) : null;
+            if (res && !res.incomplete) step = res.path[0] || null;
+            else {
+                let goal = null;
+                for (const o of mineStructs) if (o.structureType === 'spawn' && (!goal || c.pos.getRangeTo(o) < c.pos.getRangeTo(goal))) goal = o;
+                if (!goal) for (const o of mineStructs) if (o.structureType !== 'rampart' && (!goal || c.pos.getRangeTo(o) < c.pos.getRangeTo(goal))) goal = o;
+                // --raid ...:GX,GY: the tile they were sent to instead (a rampart of ours: the gate they break).
+                if (c._goal) goal = { pos: new RoomPosition(c._goal.x, c._goal.y, room.name) };
+                if (goal) {
+                    const way = search(c.pos, { pos: goal.pos, range: c._goal ? 0 : 1 }, { roomCallback: () => raidMatrix(room, c, 2), plainCost: 2, swampCost: 10, maxRooms: 1, maxOps: 6000 });
+                    for (const n of way.path) {
+                        const r = mineStructs.find(o => o.structureType === 'rampart' && o.pos.x === n.x && o.pos.y === n.y);
+                        if (r) { gate = r; break; }
+                    }
+                    const n = way.path[0];
+                    if (n && !(gate && gate.pos.x === n.x && gate.pos.y === n.y)) step = n;
+                    // Shooters stop where they can reach the gate.
+                    if (gate && !pow.attack && !pow.dismantle && c.pos.getRangeTo(gate) <= 3) step = null;
+                }
+            }
+        } else {
+            // A room that is not ours (a remote, the guard of an enemy room): the nearest creep of ours.
+            let goal = null;
+            for (const o of ours) if (!goal || c.pos.getRangeTo(o) < c.pos.getRangeTo(goal)) goal = o;
+            if (goal) {
+                const res = search(c.pos, { pos: goal.pos, range: 1 }, { roomCallback: () => roomMatrix(room, null), plainCost: 2, swampCost: 10, maxRooms: 1 });
+                step = res.path[0] || null;
+            }
+        }
+        const weakest = list => list.reduce((a, o) => (!a || o.hits < a.hits ? o : a), null);
+        // Hand to hand: a creep of ours first, then a building, then the gate. WORK parts only take structures down.
+        const nearCreep = pow.attack ? weakest(ours.filter(o => c.pos.isNearTo(o))) : null;
+        const nearBuilding = weakest(mineStructs.filter(o => o.structureType !== 'rampart' && c.pos.isNearTo(o)));
+        const nearGate = gate && c.pos.isNearTo(gate) ? gate : null;
+        let melee = nearCreep || nearBuilding || nearGate;
+        if (melee === nearCreep && nearCreep) hit(nearCreep, pow.attack, C.EVENT_ATTACK_TYPE_MELEE);
+        else if (melee && (pow.attack || pow.dismantle)) {
+            if (pow.dismantle > pow.attack) hit(melee, pow.dismantle, C.EVENT_ATTACK_TYPE_DISMANTLE);
+            else hit(melee, pow.attack, C.EVENT_ATTACK_TYPE_MELEE);
+        }
+        if (pow.ranged) {
+            const shot = weakest(ours.filter(o => c.pos.getRangeTo(o) <= 3)) || weakest(mineStructs.filter(o => o.structureType !== 'rampart' && c.pos.getRangeTo(o) <= 3)) ||
+                (gate && c.pos.getRangeTo(gate) <= 3 ? gate : null);
+            if (shot) hit(shot, pow.ranged, C.EVENT_ATTACK_TYPE_RANGED);
+        }
+        if (!held && step) {
+            const there = room.creeps.find(o => o.pos.x === step.x && o.pos.y === step.y);
+            const swap = there && !there.my && there._pow && !(there._pow.attack || there._pow.ranged || there._pow.dismantle);
+            if (swap) there.pos = new RoomPosition(c.pos.x, c.pos.y, room.name);
+            if (!there || swap) c.pos = new RoomPosition(step.x, step.y, room.name);
+        }
+    }
+    // Healers keep next to the nearest fighter of theirs.
+    for (const c of W.hostiles) {
+        if (acted.has(c) || !c._pow.heal || c._pow.attack || c._pow.ranged || c._pow.dismantle) continue;
         const room = W.rooms[c.pos.roomName];
-        if (room.controller && room.controller.safeMode) continue;
-        // attack adjacent my creep/structure
-        // WORK bodies dismantle (50 per part, structures only), the rest hit for 90.
-        const works = c.body.filter(p => p.type === 'work' && p.hits > 0).length;
-        const victimCreep = works ? null : room.creeps.find(o => o.my && !o.spawning && c.pos.isNearTo(o));
-        const victimStruct = room.structures.find(o => o.my && c.pos.isNearTo(o) && o.structureType !== 'rampart');
-        const target = victimCreep || victimStruct;
-        if (target) {
-            const dmg = works ? works * 50 : 90;
-            (W.events[room.name] = W.events[room.name] || []).push({ event: C.EVENT_ATTACK, objectId: c.id, data: { targetId: target.id, damage: dmg, attackType: works ? C.EVENT_ATTACK_TYPE_DISMANTLE : C.EVENT_ATTACK_TYPE_MELEE } });
-            target.hits -= dmg; if (target.hits <= 0) { if (target instanceof Creep) killCreep(target, false); else destroyStructure(target, false); } continue; }
-        let spawn = room.structures.find(o => o.structureType === 'spawn' && o.my);
-        if (!spawn) { let bd = Infinity; for (const o of room.creeps) { if (!o.my || o.spawning) continue; const d = c.pos.getRangeTo(o); if (d < bd) { bd = d; spawn = o; } } }
-        if (!spawn) continue;
-        const res = search(c.pos, { pos: spawn.pos, range: 1 }, { roomCallback: () => roomMatrix(room, null), plainCost: 2, swampCost: 10, maxRooms: 1 });
-        if (res.path.length) { const n = res.path[0]; if (!room.creeps.some(o => o.pos.x === n.x && o.pos.y === n.y)) c.pos = new RoomPosition(n.x, n.y, room.name); }
+        let lead = null;
+        for (const f of W.hostiles) {
+            if (f === c || f.pos.roomName !== c.pos.roomName || !(f._pow.attack || f._pow.ranged || f._pow.dismantle)) continue;
+            if (!lead || c.pos.getRangeTo(f) < c.pos.getRangeTo(lead)) lead = f;
+        }
+        if (!lead || c.pos.isNearTo(lead)) continue;
+        const res = search(c.pos, { pos: lead.pos, range: 1 }, { roomCallback: () => (room.controller && room.controller.my ? raidMatrix(room, c) : roomMatrix(room, null)), plainCost: 2, swampCost: 10, maxRooms: 1, maxOps: 2000 });
+        const n = res.path[0];
+        if (n && !room.creeps.some(o => o.pos.x === n.x && o.pos.y === n.y)) c.pos = new RoomPosition(n.x, n.y, room.name);
+    }
+    // The dead go (a heal in the same tick can still save one, as in the game); the rest start the next tick with the parts they have left.
+    for (const c of W.hostiles.slice()) {
+        if (c.ticksToLive <= 0) c.hits = 0;
+        if (c.hits <= 0) {
+            const room = W.rooms[c.pos.roomName];
+            room.creeps = room.creeps.filter(o => o !== c); delete W.objects[c.id]; W.hostiles = W.hostiles.filter(o => o !== c);
+            W.stats.raidersKilled = (W.stats.raidersKilled || 0) + 1;
+            W.logs.push((c.owner.username === 'Invader' ? 'invader' : 'raider of ' + c.owner.username) + ' died at tick ' + W.time);
+            continue;
+        }
+        c._pow = raidPower(c);
     }
 }
 /* ---------------- enemy rooms ---------------- */
@@ -1916,4 +2085,4 @@ function addBank(roomName, x, y, power, decay) {
     return s;
 }
 
-module.exports = { addBank, enableMarket, addOrder, refPrice, PowerCreep, gplInfo, addCore, W, C, loadRoom, endTick, makeGame, installGlobals, RoomPosition, Room, Structure, Creep, Resource, PathFinder, blockingAt, spawnInvader, runInvaders, makeUnowned, makeReserved, makeLost, makeHostile };
+module.exports = { addBank, enableMarket, addOrder, refPrice, PowerCreep, gplInfo, addCore, W, C, loadRoom, endTick, makeGame, installGlobals, RoomPosition, Room, Structure, Creep, Resource, PathFinder, blockingAt, spawnInvader, parseBody, runInvaders, makeUnowned, makeReserved, makeLost, makeHostile };

@@ -72,9 +72,21 @@ module.exports = {
         // A fortifying worker raises the weakest rampart by this many hits, then
         // moves on to whichever is weakest now, so the whole line rises evenly.
         fortifyStep: 10000,
-        // While the towers out-damage every hostile, a hit on a rampart or wall
-        // starts safe mode only when it leaves fewer hits than this (or breaks it).
-        safeModeWallHits: 5000,
+        // Safe mode starts on a breach only: a hostile hits one of our buildings behind
+        // the perimeter, or breaks one of its ramparts. A rampart counts as breaking once
+        // it is losing hits (repairs counted) and has no more left than the hostiles took
+        // off it in the last tick times this, so safe mode is on before the wall opens.
+        // Hits on creeps, on buildings outside the wall and on ramparts that hold never
+        // start it.
+        safeModeWallTicks: 3,
+        // A rampart of the perimeter that hostiles are hitting is held up. Workers mend it
+        // before anything else, rearming towers included, once it would stand fewer than
+        // wallHoldTicks ticks of what it took in the last one, until it would stand twice
+        // as long. Towers that cannot out-damage the hostiles repair it below
+        // towerHoldTicks (the nearest ones, as few as out-repair the hits): at range a
+        // tower spends five times the energy a worker does.
+        wallHoldTicks: 50,
+        towerHoldTicks: 20,
         // A room with a perimeter keeps up only that city wall (and ramparts over other
         // players' leftovers): no new ramparts over spawns, towers, storage and the rest,
         // and the old ones are not repaired, so they decay. false: cover and mend those too.

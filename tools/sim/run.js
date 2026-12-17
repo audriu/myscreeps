@@ -1,4 +1,4 @@
-/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--unowned=ROOM] [--reserved=ROOM[:TICKS[:RATE]]] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--dump=path] [--bank=ROOM:X,Y:POWER[:TICK[:DECAY]]] [--fog] [--power=N] [--cfg=path=JSON] [--data=DIR]
+/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--raid=ROOM:TICK:OWNER:BODIES[:X,Y[:GX,GY]]] [--safe=ROOM[:N]] [--unowned=ROOM] [--reserved=ROOM[:TICKS[:RATE]]] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--memfile=FILE] [--dump=path] [--bank=ROOM:X,Y:POWER[:TICK[:DECAY]]] [--fog] [--power=N] [--cfg=path=JSON] [--data=DIR]
  * Room data comes from tools/sim/data (see fetch.js). */
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +15,22 @@ const traceArg = args.find(a => a.startsWith('--trace='));
 const traceEvery = traceArg ? +traceArg.split('=')[1] : 0;
 const invadeArg = args.find(a => a.startsWith('--invade='));   // --invade=ROOM:TICK[:big|:dis]
 const unownedArg = args.find(a => a.startsWith('--unowned=')); // --unowned=ROOM
+// --raid=ROOM:TICK:OWNER:BODIES[:X,Y[:GX,GY]]: creeps of another player (OWNER Invader: NPC invaders) walk into a room at TICK, next
+// to X,Y when given. With no creep of ours to walk to they go for the nearest spawn, or for the tile GX,GY, and break the rampart
+// in the way. BODIES: creeps joined by +, each a body in order like 5T,20A.UH,25M (T tough, A attack, R ranged_attack, H heal,
+// W work, M move, C carry, X claim; a boost after the dot), or one of the sets below. Repeat the flag for several raids.
+const RAIDS = {
+    pair: '5T,20A,25M+5T,20H,25M',                                             // W47N31, 2026-12-17: an attacker and its healer, no boosts
+    invaders: '16T,25M,3R,4W,2A+25M,25H',                                      // W46N27, 2026-12-01: an NPC invader and its healer
+    boosted: '16T.GO,25M,3R.KO,4W.ZH,2A.UH+25M,25H.LO+25M,25H.LO',             // W49N26, 2026-12-11: a boosted NPC invader, two boosted healers
+    siege: '10T.XGHO2,30W.XZH2O,10M.XZHO2+10T.XGHO2,30W.XZH2O,10M.XZHO2+10T.XGHO2,30H.XLHO2,10M.XZHO2+10T.XGHO2,30H.XLHO2,10M.XZHO2',   // two boosted dismantlers, two boosted healers
+};
+const raidArgs = args.filter(a => a.startsWith('--raid=')).map(a => {
+    const p = a.slice(7).split(':');
+    if (p.length < 4) throw new Error('--raid=ROOM:TICK:OWNER:BODIES[:X,Y[:GX,GY]]');
+    const xy = v => (v ? { x: +v.split(',')[0], y: +v.split(',')[1] } : null);
+    return { room: p[0], tick: +p[1], owner: p[2], bodies: (RAIDS[p[3]] || p[3]).split('+').map(E.parseBody), at: xy(p[4]), goal: xy(p[5]) };
+});
 const reservedArg = args.find(a => a.startsWith('--reserved=')); // --reserved=ROOM[:TICKS[:RATE]] (another player's reservation, kept up by RATE CLAIM parts)
 const lostArg = args.find(a => a.startsWith('--lost='));       // --lost=ROOM (controller lost, buildings remain)
 const spawnDiag = args.includes('--spawndiag');
@@ -26,6 +42,7 @@ const gclArg = args.find(a => a.startsWith('--gcl='));         // --gcl=N (Game.
 const gclRaiseArg = args.find(a => a.startsWith('--gclraise=')); // --gclraise=TICK (GCL level +1 at that tick)
 const releaseArg = args.find(a => a.startsWith('--release=')); // --release=ROOM:TICK (sets Memory.empire.release at that tick)
 const dataArg = args.find(a => a.startsWith('--data='));       // --data=DIR (another snapshot set: rooms/, terrain/, time.json)
+const memFileArg = args.find(a => a.startsWith('--memfile=')); // --memfile=FILE (JSON merged into Memory on the second tick)
 const dataDir = dataArg ? path.resolve(dataArg.split('=')[1]) : path.resolve(__dirname, 'data');
 const meta = fs.existsSync(path.join(dataDir, 'time.json')) ? JSON.parse(fs.readFileSync(path.join(dataDir, 'time.json'))) : { time: 78296030 };
 const startTime = meta.time;
@@ -38,6 +55,12 @@ if (reservedArg) { const p = reservedArg.split('=')[1].split(':'); E.makeReserve
 if (lostArg) E.makeLost(lostArg.split('=')[1]);
 if (hostileArg) E.makeHostile(hostileArg.split('=')[1]);
 if (gclArg) W.gcl = +gclArg.split('=')[1];
+// --safe=ROOM[:N]: that controller starts with no safe mode running and no cooldown, and with N charges when given
+// (a snapshot keeps what the room had: a room in safe mode stays in it, and no other room can start one meanwhile).
+for (const a of args.filter(a => a.startsWith('--safe='))) {
+    const [room, n] = a.slice(7).split(':'); const c = W.rooms[room].controller;
+    c.safeMode = undefined; c.safeModeCooldown = undefined; if (n != null) c.safeModeAvailable = +n;
+}
 // --core=ROOM: a lesser invader core that keeps the controller reserved.
 for (const a of args.filter(a => a.startsWith('--core='))) E.addCore(a.split('=')[1]);
 // --rcl=ROOM:N: set the controller level (to try what the planner does at RCL7/8).
@@ -152,7 +175,7 @@ function snapshot(tag) {
             console.log(`[${tag}] ${rn} HOSTILE structures=${room.structures.filter(s => s.owner && !s.my).length} leftovers=${JSON.stringify(room.structures.filter(s => !s.my && !s.owner && s.hits != null).reduce((a, s) => (a[s.structureType] = (a[s.structureType] || 0) + 1, a), {}))} creeps=${room.creeps.filter(c => !c.my).length} ours=${room.creeps.filter(c => c.my).length} inRoom=${JSON.stringify(byRole)} ramparts=${rampartSummary(room)} towers=[${towers.map(t => t.store.energy || 0).join(',')}]` + (room.controller ? ` sign=${room.controller.sign ? room.controller.sign.text : '-'}` : ''));
             continue;
         }
-        console.log(`[${tag}] ${rn} RCL${ctrl.level} prog=${ctrl.progress}/${ctrl.progressTotal || '-'} down=${ctrl.ticksToDowngrade} energy=${room.energyAvailable}/${room.energyCapacityAvailable} store=${stor ? stor.store.energy || 0 : '-'} creeps(home)=${all.length} inRoom=${JSON.stringify(byRole)} sites=${room.sites.length}${room.sites.length ? '(' + room.sites.map(s => s.structureType + ':' + s.progress + '/' + s.progressTotal).join(',') + ')' : ''} spawning=[${spawns.map(s => s.name + ':' + (s.spawning ? s.spawning.name + '/' + s.spawning.remainingTime : '-')).join(' ')}] containers=${room.structures.filter(s => s.structureType === 'container').map(c => c.store.energy || 0).join(',')} dropped=${room.resources.reduce((a, r) => a + r.amount, 0)} ramparts=${rampartSummary(room)} sign=${ctrl.sign ? ctrl.sign.text : '-'}${industry(room)}`);
+        console.log(`[${tag}] ${rn} RCL${ctrl.level} prog=${ctrl.progress}/${ctrl.progressTotal || '-'} down=${ctrl.ticksToDowngrade} energy=${room.energyAvailable}/${room.energyCapacityAvailable} store=${stor ? stor.store.energy || 0 : '-'} creeps(home)=${all.length} inRoom=${JSON.stringify(byRole)} sites=${room.sites.length}${room.sites.length ? '(' + room.sites.map(s => s.structureType + ':' + s.progress + '/' + s.progressTotal).join(',') + ')' : ''} spawning=[${spawns.map(s => s.name + ':' + (s.spawning ? s.spawning.name + '/' + s.spawning.remainingTime : '-')).join(' ')}] containers=${room.structures.filter(s => s.structureType === 'container').map(c => c.store.energy || 0).join(',')} dropped=${room.resources.reduce((a, r) => a + r.amount, 0)} ramparts=${rampartSummary(room)}${room.creeps.some(c => !c.my) ? ' hostiles=' + room.creeps.filter(c => !c.my).length : ''} safe=${ctrl.safeMode ? 'ON:' + ctrl.safeMode : ctrl.safeModeCooldown ? 'cooldown:' + ctrl.safeModeCooldown : 'ready'}/${ctrl.safeModeAvailable} sign=${ctrl.sign ? ctrl.sign.text : '-'}${industry(room)}`);
     }
 }
 
@@ -165,11 +188,23 @@ for (let i = 0; i < ticks; i++) {
     for (const b of bankArgs) if (i + 1 === b.tick) E.addBank(b.room, b.x, b.y, b.power, b.decay);
     if (i === 0 && W.market) for (const o of orderArgs) E.addOrder(o.type, o.res, o.price, o.amount, o.room);
     if (invadeArg) { const [, spec] = invadeArg.split('='); const [room, tick, big] = spec.split(':'); if (i + 1 === +tick) { const dis = big === 'dis'; E.spawnInvader(room, dis ? Array(25).fill('work').concat(Array(25).fill('move')) : big ? ['tough','tough','tough','tough','attack','attack','attack','attack','attack','attack','heal','heal','move','move','move','move','move','move','move','move'] : null); if (big && !dis) E.spawnInvader(room, null); if (dis) for (let n = 0; n < 2; n++) E.spawnInvader(room, Array(25).fill('work').concat(Array(25).fill('move'))); } }
+    for (const r of raidArgs) if (i + 1 === r.tick) {
+        for (const body of r.bodies) { const c = E.spawnInvader(r.room, body, r.owner, r.at); if (c && r.goal) c._goal = r.goal; }
+        // A run starts with an empty Memory and the planner plans nothing while hostiles are in the room.
+        const ctrl = W.rooms[r.room].controller; const plan = Memory.rooms && Memory.rooms[r.room] && Memory.rooms[r.room].plan;
+        if (ctrl && ctrl.my && ctrl.level >= 4 && !(plan && plan.wall && plan.wall.length)) W.logs.push('RAID on ' + r.room + ', which has no perimeter in its plan: to the script a room without a wall (if it has one live, raid later or use --memfile)');
+    }
     if (gclRaiseArg && i + 1 === +gclRaiseArg.split('=')[1]) W.gcl++;
     if (warArg) { const [room, tick] = warArg.split('=')[1].split(':'); if (i === 0) Memory.war = { muster: !args.includes('--nomuster') }; if (i + 1 === +tick) { Memory.war = Memory.war || {}; Memory.war.target = room; if (args.includes('--go')) Memory.war.go = W.time; } }
     // The first tick migrates Memory (Memory.empire is dropped): what the console would set goes in on the second.
     if (hubArg && i === 1) { Memory.empire = Memory.empire || {}; Memory.empire.hub = hubArg.split('=')[1]; }
     if (focusArg && i === 1) { Memory.empire = Memory.empire || {}; Memory.empire.focus = focusArg.split('=')[1]; }
+    // --memfile=FILE: a JSON file merged into Memory on the second tick, e.g. the rooms' plans as they are live
+    // ({"rooms":{"W49N26":{"plan":{...}}}}, from tools/mem.js): a run otherwise starts with an empty Memory.
+    if (memFileArg && i === 1) {
+        const merge = (to, from) => { for (const k in from) { if (from[k] && typeof from[k] === 'object' && !Array.isArray(from[k]) && to[k] && typeof to[k] === 'object') merge(to[k], from[k]); else to[k] = from[k]; } };
+        merge(Memory, JSON.parse(fs.readFileSync(path.resolve(memFileArg.slice(10)), 'utf8')));
+    }
     // --mem=TICK:path.to.key=JSON (as typed in the console, e.g. --mem=2:war.rally='"W45N29"'); JSON null deletes it.
     for (const a of args.filter(a => a.startsWith('--mem='))) {
         const spec = a.slice(6); const at = spec.indexOf(':'); const eq = spec.indexOf('=', at);

@@ -4,15 +4,20 @@
 const config = require('config');
 const util = require('util');
 
+/** What one tower does at a position: `base` up to TOWER_OPTIMAL_RANGE, a quarter of it from TOWER_FALLOFF_RANGE on. */
+function towerPower(tower, pos, base) {
+    const r = tower.pos.getRangeTo(pos);
+    if (r <= TOWER_OPTIMAL_RANGE) return base;
+    if (r >= TOWER_FALLOFF_RANGE) return base * (1 - TOWER_FALLOFF);
+    return base * (1 - TOWER_FALLOFF * (r - TOWER_OPTIMAL_RANGE) / (TOWER_FALLOFF_RANGE - TOWER_OPTIMAL_RANGE));
+}
+
 /** Raw damage of all loaded towers on a position (falloff with range). */
 function towerDamage(towers, pos) {
     let sum = 0;
     for (let i = 0; i < towers.length; i++) {
         if ((towers[i].store[RESOURCE_ENERGY] || 0) < TOWER_ENERGY_COST) continue;
-        const r = towers[i].pos.getRangeTo(pos);
-        if (r <= TOWER_OPTIMAL_RANGE) sum += TOWER_POWER_ATTACK;
-        else if (r >= TOWER_FALLOFF_RANGE) sum += TOWER_POWER_ATTACK * (1 - TOWER_FALLOFF);
-        else sum += TOWER_POWER_ATTACK * (1 - TOWER_FALLOFF * (r - TOWER_OPTIMAL_RANGE) / (TOWER_FALLOFF_RANGE - TOWER_OPTIMAL_RANGE));
+        sum += towerPower(towers[i], pos, TOWER_POWER_ATTACK);
     }
     return sum;
 }
@@ -62,23 +67,6 @@ function hittable(st) {
     return out;
 }
 
-/** Our weakest rampart within reach of a hostile (range 3 covers ranged attacks). */
-function rampartUnderFire(st) {
-    let best = null;
-    const ramparts = util.find(st.room, FIND_MY_STRUCTURES, 'ramparts', s => s.structureType === STRUCTURE_RAMPART);
-    for (let i = 0; i < ramparts.length; i++) {
-        const r = ramparts[i];
-        if (r.hits >= r.hitsMax || (best && r.hits >= best.hits)) continue;
-        for (let j = 0; j < st.hostiles.length; j++) {
-            if (st.hostiles[j].pos.inRangeTo(r, 3)) {
-                best = r;
-                break;
-            }
-        }
-    }
-    return best;
-}
-
 /** Structures whose ramparts are thickened first. */
 const KEY_STRUCTURES = [STRUCTURE_SPAWN, STRUCTURE_TOWER, STRUCTURE_STORAGE, STRUCTURE_TERMINAL];
 
@@ -108,6 +96,51 @@ function wallSet(st) {
         rh.wallSet = { src: wall, set };
     }
     return rh.wallSet.set;
+}
+
+/**
+ * The room's tiles (y * 50 + x) by what the planned perimeter makes of them, or null
+ * in a room without one: 0 behind the wall, 1 outside (an exit can be walked to
+ * without crossing it), 2 a tile of the wall itself. From the plan, not from the
+ * ramparts standing, so a gap does not move a building outside.
+ */
+function wallSides(st) {
+    const plan = st.mem.plan;
+    const wall = plan && plan.wall;
+    if (!wall || !wall.length) return null;
+    const rh = util.roomHeap(st.name);
+    const key = (plan.wallAt || 0) + ':' + wall.length;
+    if (!rh.wallSides || rh.wallSides.key !== key) {
+        const terrain = util.terrain(st.name);
+        const side = new Uint8Array(2500);
+        for (let i = 0; i < wall.length; i++) side[wall[i]] = 2;
+        const queue = [];
+        const open = (x, y) => {
+            const k = y * 50 + x;
+            if (side[k] || terrain.get(x, y) === TERRAIN_MASK_WALL) return;
+            side[k] = 1;
+            queue.push(k);
+        };
+        for (let i = 0; i < 50; i++) {
+            open(i, 0);
+            open(i, 49);
+            open(0, i);
+            open(49, i);
+        }
+        for (let q = 0; q < queue.length; q++) {
+            const x = queue[q] % 50;
+            const y = (queue[q] - x) / 50;
+            for (let dx = -1; dx <= 1; dx++) {
+                for (let dy = -1; dy <= 1; dy++) {
+                    const nx = x + dx;
+                    const ny = y + dy;
+                    if (nx >= 0 && nx <= 49 && ny >= 0 && ny <= 49) open(nx, ny);
+                }
+            }
+        }
+        rh.wallSides = { key, side };
+    }
+    return rh.wallSides.side;
 }
 
 /** Does this room hold only its perimeter (no new ramparts over buildings)? */
@@ -232,62 +265,268 @@ function repairList(st) {
 }
 
 /**
- * What a hostile actually damaged in this room last tick (from the event
- * log), or null. Counts hits on our creeps, our structures and our
- * controller; nukes are left out (safe mode does not stop them). While the
- * towers out-damage every hostile, NPC invaders and hits on ramparts or walls
- * that still stand thick are left out too: the towers win those fights, and
- * safe mode would only burn a charge and the cooldown.
+ * What hostiles did to the base in the last tick, from the room's event log:
+ * `wall`, the ramparts of the perimeter they hit and that still stand (`damage`
+ * taken, `lost` once the towers' and workers' repairs are counted); `broken`, a
+ * rampart of it they destroyed; `building`, one of our buildings behind it they
+ * hit (a hit on a rampart over one counts as a hit on it). In a room without a
+ * perimeter every rampart and building of ours counts. Left out: hits on our
+ * creeps, on buildings outside the wall, on a rampart that is neither part of
+ * the wall nor over a building, and nukes (safe mode does not stop them). `npc`
+ * marks what only NPC invaders did.
  */
-function hostileDamage(st, mine, towersWin) {
+function hostileHits(st, mine) {
+    const out = { wall: [], broken: null, building: null };
     let invadersOnly = true;
     for (let i = 0; i < st.hostiles.length; i++) if (st.hostiles[i].owner.username !== 'Invader') invadersOnly = false;
+    const wall = wallSet(st);
+    const sides = wallSides(st);
+    const byId = {};
     const log = st.room.getEventLog();
     for (let i = 0; i < log.length; i++) {
         const ev = log[i];
+        if (ev.event !== EVENT_ATTACK || !ev.data || ev.data.attackType === EVENT_ATTACK_TYPE_NUKE) continue;
         const attacker = Game.getObjectById(ev.objectId);
         // Our towers and creeps never hit our own things; an attacker that died since is not ours either.
         if (attacker && attacker.my) continue;
-        if (ev.event === EVENT_ATTACK_CONTROLLER) return 'controller attacked';
-        if (ev.event !== EVENT_ATTACK || !ev.data || ev.data.attackType === EVENT_ATTACK_TYPE_NUKE) continue;
+        const who = attacker && attacker.owner ? attacker.owner.username : null;
+        // An attacker that died since was an invader if only invaders are left.
+        const npc = who === 'Invader' || (!who && invadersOnly);
+        const name = who || (npc ? 'Invader' : 'hostile');
         const target = Game.getObjectById(ev.data.targetId);
         // A hit that destroyed its target (a dismantler one-shots an extension)
-        // leaves nothing to look up: last tick's list of our things knows it.
-        const what = target ? (target.my ? label(target) : null) : (mine && mine[ev.data.targetId]);
-        if (!what) continue;
-        const who = attacker && attacker.owner ? attacker.owner.username : null;
-        if (towersWin) {
-            // An attacker that died since was an invader if only invaders are left.
-            if (who === 'Invader' || (!who && invadersOnly)) continue;
-            if (target && (target.structureType === STRUCTURE_RAMPART || target.structureType === STRUCTURE_WALL) &&
-                target.hits >= config.defense.safeModeWallHits) continue;
+        // leaves nothing to look up: last tick's list of our structures knows it.
+        const hit = target
+            ? (target.my && target.structureType ? { type: target.structureType, k: target.pos.y * 50 + target.pos.x } : null)
+            : (mine && mine[ev.data.targetId]);
+        if (!hit) continue;
+        let type = hit.type;
+        if (type === STRUCTURE_RAMPART && wall && !wall[hit.k]) {
+            // Not a rampart of the wall: it stands for the building under it, if there is one.
+            const under = st.room.lookForAt(LOOK_STRUCTURES, hit.k % 50, (hit.k - hit.k % 50) / 50)
+                .filter(s => s.my && s.structureType !== STRUCTURE_RAMPART)[0];
+            if (!under) continue;
+            type = 'rampart over the ' + under.structureType;
+        } else if (type === STRUCTURE_RAMPART) {
+            if (!target) {
+                if (!out.broken || (out.broken.npc && !npc)) out.broken = { name, k: hit.k, npc };
+                continue;
+            }
+            let w = byId[target.id];
+            if (!w) {
+                w = byId[target.id] = { rampart: target, damage: 0, lost: 0, name, k: hit.k, npc: true };
+                out.wall.push(w);
+            }
+            w.damage += ev.data.damage;
+            if (!npc && w.npc) {
+                w.npc = false;
+                w.name = name;
+            }
+            continue;
         }
-        return (who || 'hostile') + ' hit ' + what + ' for ' + ev.data.damage + (target ? '' : ' (destroyed)');
+        if (sides && sides[hit.k]) continue;
+        if (!out.building || (out.building.npc && !npc)) {
+            out.building = { name, type, k: hit.k, damage: ev.data.damage, destroyed: !target, npc };
+        }
+    }
+    for (let i = 0; i < out.wall.length; i++) {
+        const w = out.wall[i];
+        w.lost = mine && mine[w.rampart.id] ? mine[w.rampart.id].hits - w.rampart.hits : w.damage;
+    }
+    return out;
+}
+
+/**
+ * A breach of the base in the last tick, as the reason for safe mode, or null.
+ *  - One of our buildings behind the wall was hit: the wall has been passed.
+ *  - A rampart of the wall was broken, or is breaking: it lost hits in that
+ *    tick, repairs counted, and has no more left than the hostiles took off it
+ *    in config.defense.safeModeWallTicks such ticks (what they took, not what
+ *    it lost: the repairs that still slow them may be the last a tower had).
+ * Nothing else is worth a charge, 20,000 ticks in which no other room of ours
+ * can start safe mode, and the cooldown: not a hit on our creeps (a worker
+ * caught at an exit), not one on a rampart that holds. NPC invaders do not
+ * count at all while the towers out-damage every hostile in the room.
+ */
+function breach(hits, towersWin) {
+    const counts = h => !!h && !(towersWin && h.npc);
+    const at = k => (k % 50) + ',' + ((k - k % 50) / 50);
+    if (counts(hits.broken)) return hits.broken.name + ' broke the rampart at ' + at(hits.broken.k);
+    const b = hits.building;
+    if (counts(b)) return b.name + ' hit the ' + b.type + ' at ' + at(b.k) + ' for ' + b.damage + (b.destroyed ? ' (destroyed)' : '');
+    for (let i = 0; i < hits.wall.length; i++) {
+        const w = hits.wall[i];
+        if (counts(w) && w.lost > 0 && w.rampart.hits <= w.damage * config.defense.safeModeWallTicks) {
+            return w.name + ' took ' + w.damage + ' off the rampart at ' + at(w.k) + ', ' + w.rampart.hits + ' left';
+        }
     }
     return null;
 }
 
-function label(o) {
-    return o instanceof Creep ? 'creep ' + o.name : o.structureType;
+/**
+ * Remembers the rampart of the perimeter that hostiles are breaking, for the
+ * workers (underFire): one that would stand fewer than
+ * config.defense.wallHoldTicks ticks of what it took in the last one, the
+ * one with the fewest left. Once held it stays held until it would stand
+ * twice as long, or the hits stop.
+ */
+function noteFire(st, hits) {
+    const rh = util.roomHeap(st.name);
+    if (!hits || !wallSet(st)) {
+        rh.fire = null;
+        return;
+    }
+    let worst = null;
+    for (let i = 0; i < hits.wall.length; i++) {
+        const w = hits.wall[i];
+        const held = rh.fire && rh.fire.id === w.rampart.id;
+        if (w.rampart.hits >= w.damage * config.defense.wallHoldTicks * (held ? 2 : 1)) continue;
+        if (!worst || w.rampart.hits / w.damage < worst.rampart.hits / worst.damage) worst = w;
+    }
+    if (worst) rh.fire = { t: Game.time, id: worst.rampart.id, damage: worst.damage };
+    else if (rh.fire && Game.time - rh.fire.t > FIRE_TICKS) rh.fire = null;
 }
 
-/** Our structures and creeps in the room by id, kept while hostiles are around. */
+/** A rampart stays under fire for this many ticks after the last hit (hostiles shift, a tick is missed). */
+const FIRE_TICKS = 5;
+
+/** The rampart of the perimeter that hostiles are breaking and workers are to mend (see noteFire), or null. */
+function underFire(st) {
+    const fire = util.roomHeap(st.name).fire;
+    if (!fire || Game.time - fire.t > FIRE_TICKS) return null;
+    return Game.getObjectById(fire.id);
+}
+
+/**
+ * WORK parts the room wants among its workers while hostiles its towers cannot
+ * wear down are breaking a rampart of the wall, 0 otherwise: three times what
+ * out-repairs the hits, since a worker spends more than half its time fetching
+ * energy.
+ */
+function holdWork(st) {
+    const rh = util.roomHeap(st.name);
+    if (rh.standoff !== Game.time || !underFire(st)) return 0;
+    return Math.ceil(rh.fire.damage * 3 / REPAIR_POWER);
+}
+
+/**
+ * Where a worker mends that rampart from: a tile behind the wall within repair
+ * range that no hostile reaches (three tiles for ranged attackers, one hand to
+ * hand), the nearest one to the worker; the tile it stands on when that will
+ * do. Null when there is none. `skip(k)`: tiles (y * 50 + x) it could not get to.
+ */
+function holdSpot(st, rampart, creep, skip) {
+    const sides = wallSides(st);
+    if (!sides) return null;
+    const armed = [];
+    for (let i = 0; i < st.hostiles.length; i++) {
+        const h = st.hostiles[i];
+        const reach = util.hasParts(h, [RANGED_ATTACK]) ? 3 : (util.hasParts(h, [ATTACK]) ? 1 : 0);
+        if (reach) armed.push({ x: h.pos.x, y: h.pos.y, reach });
+    }
+    const safe = (x, y) => {
+        if (sides[y * 50 + x] !== 0) return false;
+        for (let i = 0; i < armed.length; i++) {
+            if (Math.max(Math.abs(armed[i].x - x), Math.abs(armed[i].y - y)) <= armed[i].reach) return false;
+        }
+        return true;
+    };
+    if (creep.pos.inRangeTo(rampart, 3) && safe(creep.pos.x, creep.pos.y)) return creep.pos;
+    const terrain = util.terrain(st.name);
+    let best = null;
+    let bestD = Infinity;
+    for (let x = Math.max(1, rampart.pos.x - 3); x <= Math.min(48, rampart.pos.x + 3); x++) {
+        for (let y = Math.max(1, rampart.pos.y - 3); y <= Math.min(48, rampart.pos.y + 3); y++) {
+            if (terrain.get(x, y) === TERRAIN_MASK_WALL || !safe(x, y) || (skip && skip(y * 50 + x))) continue;
+            const d = Math.max(Math.abs(creep.pos.x - x), Math.abs(creep.pos.y - y));
+            if (d >= bestD) continue;
+            if (st.room.lookForAt(LOOK_CREEPS, x, y).length) continue;
+            if (st.room.lookForAt(LOOK_STRUCTURES, x, y).some(util.isBlockingStructure)) continue;
+            best = new RoomPosition(x, y, st.name);
+            bestD = d;
+        }
+    }
+    return best;
+}
+
+/**
+ * Would a defender with this body wear down any of the hostiles: its ATTACK
+ * parts against the healing that hostile gets. One that would not only feeds
+ * them its energy.
+ */
+function beatable(st, body) {
+    let attack = 0;
+    for (let i = 0; i < body.length; i++) if (body[i] === ATTACK) attack += ATTACK_POWER;
+    for (let i = 0; i < st.hostiles.length; i++) {
+        const h = st.hostiles[i];
+        if (effectiveDamage(h, attack) > healOn(h, st.hostiles)) return true;
+    }
+    return false;
+}
+
+/**
+ * Towers that cannot out-damage the hostiles keep the wall standing instead. A
+ * rampart that was hit is left to the workers while it would stand more than
+ * config.defense.towerHoldTicks ticks of that damage (they mend for a fifth of
+ * what a tower at range spends); below that the nearest towers out-repair the
+ * hits, as few of them as it takes. Returns the towers that are left.
+ */
+function holdWall(st, hits) {
+    const free = st.towers.filter(t => (t.store[RESOURCE_ENERGY] || 0) >= TOWER_ENERGY_COST);
+    const jobs = hits ? hits.wall.filter(w => w.rampart.hits < w.damage * config.defense.towerHoldTicks) : [];
+    jobs.sort((a, b) => a.rampart.hits / a.damage - b.rampart.hits / b.damage);
+    for (let i = 0; i < jobs.length && free.length; i++) {
+        const rampart = jobs[i].rampart;
+        free.sort((a, b) => a.pos.getRangeTo(rampart) - b.pos.getRangeTo(rampart));
+        let need = jobs[i].damage * 1.25;
+        while (need > 0 && free.length) {
+            const tower = free.shift();
+            tower.repair(rampart);
+            need -= towerPower(tower, rampart.pos, TOWER_POWER_REPAIR);
+        }
+    }
+    return free;
+}
+
+/**
+ * The towers that have nothing to hold, in a room whose hostiles they cannot
+ * out-damage. A siege lasts as long as its creeps live and what the towers
+ * hold is for the wall, so one tower acts in a tick, the nearest: it heals
+ * the creep of ours that has lost most, or mends a rampart of the wall that is
+ * about to decay away (the rest of the upkeep waits for the hostiles to go).
+ */
+function standBy(st, free) {
+    if (!free.length) return;
+    const nearest = pos => free.reduce((a, t) => (!a || t.pos.getRangeTo(pos) < a.pos.getRangeTo(pos) ? t : a), null);
+    const hurt = util.find(st.room, FIND_MY_CREEPS, 'hurt', c => c.hits < c.hitsMax);
+    if (hurt.length) {
+        const worst = hurt.reduce((a, c) => (!a || c.hitsMax - c.hits > a.hitsMax - a.hits ? c : a), null);
+        nearest(worst.pos).heal(worst);
+        return;
+    }
+    const list = repairList(st);
+    const rampart = list.length ? Game.getObjectById(list[0]) : null;
+    if (rampart && rampart.structureType === STRUCTURE_RAMPART && rampart.hits <= RAMPART_DECAY_AMOUNT * 2) nearest(rampart.pos).repair(rampart);
+}
+
+/** Our structures in the room by id (type, tile and hits), kept while hostiles are around. */
 function rememberMine(st) {
     const mine = {};
     for (const type in st.byType) {
         const list = st.byType[type];
-        for (let i = 0; i < list.length; i++) if (list[i].my) mine[list[i].id] = type;
+        for (let i = 0; i < list.length; i++) {
+            const s = list[i];
+            if (s.my) mine[s.id] = { type, k: s.pos.y * 50 + s.pos.x, hits: s.hits };
+        }
     }
-    const creeps = util.find(st.room, FIND_MY_CREEPS);
-    for (let i = 0; i < creeps.length; i++) mine[creeps[i].id] = label(creeps[i]);
     return mine;
 }
 
-/** Safe mode only once a hostile has actually damaged our creeps, structures or controller here. */
-function maybeSafeMode(st, mine, towersWin) {
+/** Safe mode only once hostiles have breached the base: see breach(). */
+function maybeSafeMode(st, hits, towersWin) {
     const ctrl = st.ctrl;
-    if (!st.danger || !ctrl.safeModeAvailable || ctrl.safeMode || ctrl.safeModeCooldown || ctrl.upgradeBlocked) return;
-    const reason = hostileDamage(st, mine, towersWin);
+    if (!hits || !ctrl.safeModeAvailable || ctrl.safeMode || ctrl.safeModeCooldown || ctrl.upgradeBlocked) return;
+    const reason = breach(hits, towersWin);
     if (!reason) return;
 
     const res = ctrl.activateSafeMode();
@@ -305,24 +544,24 @@ function maybeSafeMode(st, mine, towersWin) {
 
 function run(room, st) {
     const rh = util.roomHeap(st.name);
+    // What hostiles did last tick, read against last tick's list of our structures.
+    const hits = st.danger ? hostileHits(st, rh.mine) : null;
+    rh.mine = st.hostiles.length ? rememberMine(st) : null;
+    noteFire(st, hits);
 
     const targets = st.hostiles.length && st.towers.length ? hittable(st) : [];
+    // Hostiles the towers cannot wear down, or no towers: the wall has to outlast them.
+    rh.standoff = st.danger && !targets.length ? Game.time : 0;
     if (targets.length) {
         const target = pickTarget(st, targets);
         for (let i = 0; i < st.towers.length; i++) st.towers[i].attack(target);
     } else if (st.hostiles.length && st.towers.length) {
-        // Out-healed (e.g. boosted TOUGH + HEAL): hold fire and out-repair its damage instead.
+        // Out-healed (e.g. boosted TOUGH + HEAL): hold fire and out-repair what they take off the wall instead.
         if (!rh.outhealedAt || Game.time - rh.outhealedAt > 500) {
             rh.outhealedAt = Game.time;
-            util.warn(st.name + ': towers cannot out-damage the hostiles\' healing; repairing ramparts instead');
+            util.warn(st.name + ': towers cannot out-damage the hostiles\' healing; keeping the wall up instead');
         }
-        const rampart = rampartUnderFire(st);
-        const hurt = util.find(room, FIND_MY_CREEPS, 'hurt', c => c.hits < c.hitsMax);
-        for (let i = 0; i < st.towers.length; i++) {
-            const tower = st.towers[i];
-            if (rampart) tower.repair(rampart);
-            else if (hurt.length) tower.heal(tower.pos.findClosestByRange(hurt));
-        }
+        standBy(st, holdWall(st, hits));
     } else if (st.towers.length) {
         const hurt = util.find(room, FIND_MY_CREEPS, 'hurt', c => c.hits < c.hitsMax);
         let list = null;
@@ -340,10 +579,8 @@ function run(room, st) {
             if (target && target.hits < target.hitsMax) tower.repair(target);
         }
     }
-    const mine = rh.mine;
-    rh.mine = st.hostiles.length ? rememberMine(st) : null;
     if (st.danger) {
-        maybeSafeMode(st, mine, st.hostiles.length > 0 && targets.length === st.hostiles.length);
+        maybeSafeMode(st, hits, st.hostiles.length > 0 && targets.length === st.hostiles.length);
         if (!rh.alertAt || Game.time - rh.alertAt > 500) {
             rh.alertAt = Game.time;
             const owners = {};
@@ -353,4 +590,4 @@ function run(room, st) {
     }
 }
 
-module.exports = { run, spareEnergy, fortifyTargets, starved, kept, wallOnly, KEY_STRUCTURES };
+module.exports = { run, spareEnergy, fortifyTargets, starved, kept, wallOnly, underFire, holdWork, holdSpot, beatable, KEY_STRUCTURES };
