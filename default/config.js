@@ -146,7 +146,7 @@ module.exports = {
         // structures (not the controller, roads, portals, keeper lairs or power banks).
         finalSweep: true,
         razeAll: true,          // finalSweep off: after the owned structures also flatten containers
-        // Outside our rooms, harmless structures (not towers, spawns, extensions or nukers) that
+        // Outside our rooms, harmless structures (not towers, spawns, extensions, nukers or power spawns) that
         // still hold energy or other resources are left standing so it is all there when we
         // settle the room.
         spareEnergy: true,

@@ -419,10 +419,11 @@ target changed or whose `unclaim` switch is off does the same.
       (they hit back), never anything in our own rooms.
    3. **loot is kept** (`spareEnergy`): at every stage, a harmless
       structure that still holds energy or any other resource (storage,
-      terminal, container, link, lab, factory, power spawn) is left
-      standing so it is all there when we settle the room; once it is empty
-      it goes. Towers, spawns, extensions and nukers are always destroyed,
-      full or not: they shoot or build the next creeps. Ranged soldiers aim
+      terminal, container, link, lab, factory) is left standing so it is
+      all there when we settle the room; once it is empty it goes. Towers,
+      spawns, extensions, nukers and power spawns are always destroyed, full
+      or not: they shoot, build the next creeps or are part of what a beaten
+      player would rebuild around. Ranged soldiers aim
       instead of using mass attack within 3 tiles of a spared structure.
 5. **Cleared**: when nothing destroyable is left the room is marked cleared
    (emailed) and the squad holds its centre. If something new appears the

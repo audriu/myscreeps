@@ -337,12 +337,17 @@ const SWEEP_SKIP = {
     [STRUCTURE_POWER_BANK]: true,
 };
 
-/** Structures that are never spared for what they hold: they shoot, make defenders (spawns and the extensions feeding them), block our spawn, or nuke. */
+/**
+ * Structures that are never spared for what they hold: they shoot, make defenders (spawns and the
+ * extensions feeding them), block our spawn, or nuke; and the power spawn, part of what a beaten
+ * player would rebuild around (the energy in it is little).
+ */
 const ALWAYS_KILL = {
     [STRUCTURE_TOWER]: true,
     [STRUCTURE_SPAWN]: true,
     [STRUCTURE_EXTENSION]: true,
     [STRUCTURE_NUKER]: true,
+    [STRUCTURE_POWER_SPAWN]: true,
 };
 
 /**
