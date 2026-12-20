@@ -13,6 +13,7 @@ const empire = require('empire');
 const industry = require('industry');
 const logistics = require('logistics');
 const power = require('power');
+const keeper = require('keeper');
 
 const heap = util.heap;
 
@@ -2526,6 +2527,9 @@ const ROLES = {
     bankAttacker: (creep, m) => power.roles.bankAttacker(creep, m, BANK_HELP),
     bankHealer: (creep, m) => power.roles.bankHealer(creep, m, BANK_HELP),
     bankHauler: (creep, m) => power.roles.bankHauler(creep, m, BANK_HELP),
+    keeperKiller: (creep, m) => keeper.roles.keeperKiller(creep, m, BANK_HELP),
+    keeperMiner: (creep, m) => keeper.roles.keeperMiner(creep, m, BANK_HELP),
+    keeperHauler: (creep, m) => keeper.roles.keeperHauler(creep, m, BANK_HELP),
 };
 
 function run(creep) {

@@ -8,6 +8,7 @@ const roomState = require('roomState');
 const remote = require('remote');
 const industry = require('industry');
 const power = require('power');
+const keeper = require('keeper');
 const logistics = require('logistics');
 const market = require('market');
 
@@ -110,6 +111,12 @@ function record(room, force) {
         if (ctrl.reservation) intel.resTicks = ctrl.reservation.ticksToEnd;
     }
     if (hostile.some(s => s.structureType === STRUCTURE_INVADER_CORE)) intel.core = true;
+    // A keeper room: its mineral and lairs, for keeper mining (keeper.js).
+    if (intel.keeper) {
+        const min = room.find(FIND_MINERALS)[0];
+        if (min) intel.min = { t: min.mineralType, x: min.pos.x, y: min.pos.y, a: min.mineralAmount, r: min.ticksToRegeneration ? Game.time + min.ticksToRegeneration : 0 };
+        intel.lairs = room.find(FIND_STRUCTURES, { filter: s => s.structureType === STRUCTURE_KEEPER_LAIR }).map(s => [s.pos.x, s.pos.y]);
+    }
     // Another player's armed creeps: not a room to send miners into.
     const armed = room.find(FIND_HOSTILE_CREEPS, {
         filter: c => c.owner && c.owner.username !== me && c.owner.username !== 'Invader' && util.hasParts(c, [ATTACK, RANGED_ATTACK]),
@@ -615,6 +622,7 @@ function run() {
     planExpansion(wants, states);
     industry.planPorters(wants, states);
     power.plan(wants, states);
+    keeper.plan(wants, states);
     planSalvageScouting(wants, states);
     e.wants = wants;
     industry.plan(states);

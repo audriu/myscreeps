@@ -26,7 +26,7 @@ module.exports = {
     // (with a ring on it, else a "-> ROOM" label over the creep) and on the world map.
     // A goal not renewed is still drawn for `keep` ticks (a creep waiting at the rally point).
     trace: {
-        roles: ['soldier', 'defender', 'guard', 'escort'],
+        roles: ['soldier', 'defender', 'guard', 'escort', 'keeperKiller'],
         keep: 50,
         map: true,
         style: { color: '#ff3333', opacity: 0.35, width: 0.08 },
@@ -207,6 +207,31 @@ module.exports = {
         playerPause: 300,       // ticks our creeps stay out after another player's armed creeps were seen
         maxRaids: 6,            // this many raids within raidWindow and the room is given up for 20000 ticks
         raidWindow: 20000,
+    },
+
+    // Keeper mining (keeper.js): the mineral of a source keeper room next to one of ours, while
+    // the empire holds less than startBelow of it, until it holds stopAbove. A killer (ranged
+    // and heal, 5400 energy) shoots each keeper from three tiles; a miner and a hauler work
+    // between keepers. Memory.empire.keeper = false stops it.
+    keeper: {
+        enabled: true,
+        minRcl: 7,              // a home of this level ...
+        killerEnergy: 5400,     // ... with this much energy capacity (the killer's body) ...
+        minEnergy: 20000,       // ... and this much energy in storage to start
+        startBelow: 50000,      // a mine starts while the empire holds less than this of its mineral ...
+        stopAbove: 60000,       // ... and stops at this much (the market sells above 60,000)
+        max: 2,                 // mines at once (one per home)
+        lairReach: 6,           // the mineral's lair is at most this far from it ...
+        otherLair: 8,           // ... and no other lair this close (two keepers: left alone)
+        reach: 5,               // a keeper or invader this close to the miner's tile sends miner and hauler out ...
+        leave: 25,              // ... and so does a lair this many ticks from making the next keeper
+        priority: 388,          // hauler; miner +1, killer +2 (below workers, above the mineral miner)
+        walk: 60,               // ticks from the home's spawn to the mine, for timing replacements
+        haulers: 1,
+        haulerEnergy: 2000,     // the hauler's body (20 CARRY: 1000 a load)
+        oldAge: 60,             // a killer that dies with more ticks to live than this was lost ...
+        maxLost: 2,             // ... and after this many the room is left alone ...
+        skip: 20000,            // ... for this many ticks (also a room whose mineral cannot be worked)
     },
 
     // Minerals, labs, factory and the terminal network (industry.js). One room

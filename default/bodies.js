@@ -221,7 +221,30 @@ function bankAttacker(energy) {
     return assemble({ attack: units, move: units });
 }
 
+/**
+ * Keeper killer: ranged and heal, 18 or 19 RANGED_ATTACK, 6 HEAL and a MOVE each (5400 or
+ * 5600). It kills a keeper (5000 hits) in under 30 ticks from three tiles off, where the keeper
+ * reaches it with 100 a tick and its 72 of healing a tick make up most of that. Less is no
+ * killer at all: nothing is spawned below 5400.
+ */
+function keeperKiller(energy) {
+    if (energy < 5400) return [];
+    const ranged = energy >= 5600 ? 19 : 18;
+    return assemble({ ranged_attack: ranged, heal: 6, move: ranged + 6 });
+}
+
+/** Keeper miner: 2 WORK per MOVE as the mineral miner, and 4 CARRY to hand each harvest over. */
+function keeperMiner(energy) {
+    const units = util.clamp(Math.floor((Math.max(550, energy) - 300) / 250), 1, 14);
+    return assemble({ work: units * 2, carry: 4, move: units + 2 });
+}
+
+function keeperHauler(energy) {
+    return courier(Math.min(energy, config.keeper.haulerEnergy));
+}
+
 module.exports = {
+    keeperKiller, keeperMiner, keeperHauler,
     bankHealer,
     bankAttacker,
     mineralMiner,

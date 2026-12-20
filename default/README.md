@@ -1337,6 +1337,75 @@ Game.rooms.W46N29.find(FIND_MY_STRUCTURES, { filter: { structureType: STRUCTURE_
 | `fund`, `fundKeep`, `fundMin` | true, 10000, 2000 | terminals send a nuker that lacks energy what they hold above `fundKeep` (its own room's terminal keeps the same), in shipments of `fundMin` or more |
 | `beforeFocus` | true | a donor of the upgrade focus fills its nuker before it gives |
 
+## Keeper mining
+
+`keeper.js`. Automatic: the mineral of a source keeper room next to one of
+ours is mined while the empire holds less than `startBelow` (50,000) of
+that mineral, until it holds `stopAbove` (60,000, the market sells above
+that). The first such room was W46N24 (70,000 Z beside W47N24) on
+2026-12-20, when the empire held 7,000 Z.
+
+- **Who works it**: one home per mine, a room of level 7 or more with
+  5,400 energy capacity and 20,000 energy in storage when the mine starts.
+  It spawns a `keeperKiller` (19 RANGED_ATTACK, 6 HEAL, 25 MOVE, 5,600
+  energy; 18 at 5,400), a `keeperMiner` (28 WORK, 4 CARRY, 16 MOVE) and a
+  `keeperHauler` (20 CARRY, 1,000 a load), in that order, and replaces the
+  killer and the miner before they die. About 9 energy a tick of the home's
+  income for about 3.5 of the mineral a tick (simulator, W46N24: 10,600 Z
+  in 3,000 ticks).
+- **The killer** waits three tiles from the lair that guards the mineral
+  and shoots each new keeper from there: a keeper (5,000 hits) dies in under
+  30 ticks, and at that range it only reaches the killer with its 100 a
+  tick of ranged attack, which the killer mostly heals. It keeps three tiles
+  off while the keeper walks and never fights hand to hand. It also shoots
+  NPC invaders, never another player's creeps.
+- **Miner and hauler** work between keepers (a lair makes the next keeper
+  300 ticks after the last one is gone): the miner stands on the tile beside
+  the mineral and hands each harvest to the hauler next to it, which carries
+  full loads home. Both step out into the home room while a keeper or
+  invader is within 5 tiles of the miner's tile, while the lair is 25 ticks
+  or less from making a keeper, and while the room is out of sight (no
+  killer there). A hauler sent out with something aboard takes it home.
+- **When it stops**: the mineral is exhausted (the room is left alone until
+  it regrows), the empire holds `stopAbove`, the home cannot field a killer
+  any more, or two killers died young (`maxLost`; the room is left alone for
+  20,000 ticks). A room whose mineral has no open tile beside it, no lair
+  within 6 or a second lair within 8 is left alone. The creeps of a stopped
+  mine go home and are recycled.
+- **Which rooms**: keeper rooms that touch a home through an exit. The
+  scouts' record of a keeper room (`Memory.empire.intel.ROOM.min`,
+  `lairs`) says what its mineral is; a room without that record gets a
+  scout first.
+
+Buying the same mineral on the market (`Memory.empire.market.buy`) also
+counts toward `startBelow`, so a mine only starts while buying falls short.
+
+```js
+Memory.empire.keeperMines                 // { W46N24: { from, t, mineral, lair, spot, guard, at, lost, k } }: the mines worked now
+Memory.empire.keeperSkip                  // { ROOM: tick }: rooms left alone until then
+Memory.empire.keeper = false              // stop: the creeps go home and are recycled
+delete Memory.empire.keeper
+delete Memory.empire.keeperSkip.W46N24    // try a room again now
+```
+
+The summary line every 100 ticks shows `keeper=W46N24:Z` while a mine is
+worked.
+
+### Settings (`config.keeper`)
+
+| Key | Default | |
+|---|---|---|
+| `enabled` | true | off: no mines |
+| `minRcl`, `killerEnergy`, `minEnergy` | 7, 5400, 20000 | a home: its level, energy capacity, storage energy to start |
+| `startBelow`, `stopAbove` | 50000, 60000 | the empire's stock of the mineral at which a mine starts and stops |
+| `max` | 2 | mines at once, one per home |
+| `lairReach`, `otherLair` | 6, 8 | the mineral's lair at most this far from it; no other lair this close |
+| `reach`, `leave` | 5, 25 | miner and hauler step out while a keeper or invader is this close to the miner's tile, or the lair is this many ticks from a keeper |
+| `priority` | 388 | the hauler's spawn priority; miner +1, killer +2 |
+| `walk` | 60 | ticks from the spawn to the mine, for timing replacements |
+| `haulers`, `haulerEnergy` | 1, 2000 | haulers per mine; energy for each one's body |
+| `oldAge`, `maxLost`, `skip` | 60, 2, 20000 | a killer dying with more ticks to live than this is lost; after this many the room is left alone for this long |
+
 ## Power
 
 `power.js`. Automatic from the day a room is RCL 8: observers, bank teams,
@@ -2022,6 +2091,7 @@ Email: `Claimed room …`.
 | `remote.js` | Remote mining: picking rooms, spawn requests, danger |
 | `industry.js` | Hub, mineral mining, terminal network, labs, boosts, factory, nukers |
 | `power.js` | Observers and power banks, bank teams, the power spawn, the operator (power creep) |
+| `keeper.js` | Keeper mining: the mineral of a source keeper room next door, while the empire is short of it |
 | `market.js` | Selling the surplus of minerals and first-tier boosts, buying what the console lists |
 | `adopt.js` | Memory migration and legacy creep adoption (a soldier without memory gets its kind from its body) |
 
@@ -2029,7 +2099,8 @@ Email: `Claimed room …`.
 
 Every 100 ticks: `rooms=N/GCL creeps=N cpu~X/limit bucket=N` (plus `remotes=N`
 while rooms are mined remotely, `gpl=2+35%` once power has been burnt,
-`banks=W47N30:1340k` for a bank a team is at, with the hits it has left, and
+`banks=W47N30:1340k` for a bank a team is at, with the hits it has left,
+`keeper=W46N24:Z` for a keeper room whose mineral is mined, and
 `credits=1.25M` once the script trades). Every 500 ticks a
 line per room (RCL, energy, storage, sites, downgrade timer, creeps by role).
 Warnings in orange, errors and safe mode in red.

@@ -532,8 +532,9 @@ class Creep extends RoomObject {
         if (!this.pos.isNearTo(m)) return C.ERR_NOT_IN_RANGE;
         const ex = this.room.structures.find(s => s.structureType === 'extractor' && s.pos.x === m.pos.x && s.pos.y === m.pos.y);
         if (!ex) return C.ERR_NOT_FOUND;
-        if (!ex.my) return C.ERR_NOT_OWNER;
-        if (!ex.isActive()) return C.ERR_RCL_NOT_ENOUGH;
+        // The extractor of a keeper room belongs to nobody: anyone may use it.
+        if (ex.owner && !ex.my) return C.ERR_NOT_OWNER;
+        if (ex.my && !ex.isActive()) return C.ERR_RCL_NOT_ENOUGH;
         if (ex.cooldown > 0) return C.ERR_TIRED;
         if (m.mineralAmount <= 0) return C.ERR_NOT_ENOUGH_RESOURCES;
         const g = this._group('work'); if (g !== C.OK) return g;
@@ -946,6 +947,8 @@ class Room {
             case C.LOOK_RUINS: return this.ruins.filter(at);
             case C.LOOK_TOMBSTONES: return this.tombstones.filter(at);
             case C.LOOK_RESOURCES: case C.LOOK_ENERGY: return this.resources.filter(at);
+            case C.LOOK_SOURCES: return this.sources.filter(at);
+            case C.LOOK_MINERALS: return this.minerals.filter(at);
             case C.LOOK_TERRAIN: return [this.terrain.get(x, y) === 1 ? 'wall' : this.terrain.get(x, y) === 2 ? 'swamp' : 'plain'];
             default: return [];
         }
@@ -1209,14 +1212,14 @@ function loadRoom(name, dir) {
             }
             case 'spawn': case 'extension': case 'tower': case 'storage': case 'terminal': case 'link': case 'lab': case 'extractor': case 'observer': case 'nuker': case 'factory': case 'powerSpawn':
             case 'container': case 'road': case 'rampart': case 'constructedWall': case 'invaderCore': case 'keeperLair': case 'powerBank': {
-                const neutral = ['container', 'road', 'constructedWall', 'powerBank'].includes(o.type);
+                const neutral = ['container', 'road', 'constructedWall', 'powerBank'].includes(o.type) || (o.type === 'extractor' && !o.user);
                 // Another player's structure: a leftover in a room of ours, an invader core, a keeper lair.
                 const foreign = !neutral && o.user !== ME;
                 obj = new Structure(o.x, o.y, name, o.type, { neutral, owner: foreign ? uname(o.user) : null, hits: o.hits, hitsMax: o.hitsMax, name: o.name, store: o.store, level: o.level,
                     ticksToDecay: o.type === 'powerBank' && o.decayTime ? Math.max(1, o.decayTime - W.time) : undefined });
                 if (o.off != null) { obj._off = !!o.off; obj._offLevel = null; }
                 if (o.type === 'rampart') obj.isPublic = !!o.isPublic;
-                if (o.type === 'keeperLair') { obj.hits = undefined; obj.hitsMax = undefined; }
+                if (o.type === 'keeperLair') { obj.hits = undefined; obj.hitsMax = undefined; if (o.nextSpawnTime) obj._next = o.nextSpawnTime; }
                 room.structures.push(obj);
                 if (o.type === 'spawn' && !foreign) { W.spawns[o.name] = obj; spawnsByName[o.name] = { obj, data: o }; }
                 break;
@@ -1239,6 +1242,8 @@ function loadRoom(name, dir) {
     // An enemy base: the creeps of the player who owns the controller stand where the snapshot has them and
     // defend the room (runEnemies). Other players' creeps anywhere else are still left out.
     const ctrl = room.controller;
+    // A keeper room: its keepers stand where the snapshot has them (runKeepers).
+    for (const o of foreign) if (uname(o.user) === 'Source Keeper') addKeeper(room, o.x, o.y, o.body, o.hits, o.ageTime - W.time, o._id);
     if (ctrl && ctrl.owner && !ctrl.my) {
         for (const o of foreign) {
             if (uname(o.user) !== ctrl.owner.username) continue;
@@ -1258,6 +1263,7 @@ function loadRoom(name, dir) {
 function endTick() {
     runMarket();
     runInvaders();
+    runKeepers();
     runEnemies();
     // Events of this tick (tower shots during the script, what the raiders did after it): the script reads
     // them next tick through Room.getEventLog().
@@ -1277,7 +1283,7 @@ function endTick() {
         occupant[c.pos.roomName + ':' + c.pos.x + ':' + c.pos.y] = c;
     }
     // Creeps of other players stand in the way (they have moved already this tick).
-    for (const c of (W.enemies || []).concat(W.hostiles || [])) occupant[c.pos.roomName + ':' + c.pos.x + ':' + c.pos.y] = c;
+    for (const c of (W.enemies || []).concat(W.hostiles || [], W.keepers || [])) occupant[c.pos.roomName + ':' + c.pos.x + ':' + c.pos.y] = c;
     for (const name in W.creeps) {
         const c = W.creeps[name];
         if (!c._moveIntent || c.spawning) { c._moveIntent = null; continue; }
@@ -1639,6 +1645,76 @@ function runInvaders() {
             continue;
         }
         c._pow = raidPower(c);
+    }
+}
+/* ---------------- source keepers ---------------- */
+// Like the game's: a keeper (5000 hits; 10 ATTACK, 10 RANGED_ATTACK, 17 TOUGH, 13 MOVE) walks from its lair to the
+// source or mineral nearest to it and stays there. Each tick it hits the weakest creep of ours next to it (300) and
+// shoots the weakest one up to three tiles away (100); it never chases. When it is gone (killed, or its 1500 ticks
+// over) its lair makes a new one 300 ticks later (lair.ticksToSpawn counts down meanwhile).
+const KEEPER_BODY = [].concat(Array(17).fill('tough'), Array(13).fill('move'), Array(10).fill('attack'), Array(10).fill('ranged_attack'));
+function addKeeper(room, x, y, body, hits, ttl, id) {
+    const c = new Creep(x, y, room.name, 'Keeper' + (nextId++), (body || KEEPER_BODY.map(t => ({ type: t }))).map(b => ({ type: b.type || b, hits: 100 })));
+    c.my = false; c.owner = { username: 'Source Keeper' }; c.ticksToLive = ttl || 1500;
+    if (hits != null) c.hits = hits;
+    if (id) c.id = id;
+    room.creeps.push(c); W.objects[c.id] = c; (W.keepers = W.keepers || []).push(c);
+    return c;
+}
+function runKeepers() {
+    const lairs = [];
+    for (const rn in W.rooms) for (const s of W.rooms[rn].structures) if (s.structureType === 'keeperLair') lairs.push(s);
+    if (!lairs.length) return;
+    W.keepers = W.keepers || [];
+    for (const c of W.keepers.slice()) {
+        c.ticksToLive--;
+        if (c.ticksToLive > 0 && c.hits > 0) continue;
+        const room = W.rooms[c.pos.roomName];
+        room.creeps = room.creeps.filter(o => o !== c); delete W.objects[c.id]; W.keepers = W.keepers.filter(o => o !== c);
+        if (c.hits <= 0) { W.stats.keepersKilled = (W.stats.keepersKilled || 0) + 1; W.logs.push('keeper killed in ' + room.name + ' at ' + c.pos.x + ',' + c.pos.y + ' tick ' + W.time); }
+    }
+    for (const lair of lairs) {
+        const room = lair.room;
+        // A lair's keeper: the one in the room nearest to it, within reach of its source.
+        const mine = W.keepers.find(k => k.pos.roomName === room.name && k.pos.getRangeTo(lair) <= 6 &&
+            !lairs.some(l => l !== lair && l.room === room && l.pos.getRangeTo(k) < lair.pos.getRangeTo(k)));
+        if (mine) { lair._next = undefined; lair.ticksToSpawn = undefined; continue; }
+        if (lair._next == null) lair._next = W.time + 300;
+        if (W.time >= lair._next) {
+            lair._next = undefined; lair.ticksToSpawn = undefined;
+            addKeeper(room, lair.pos.x, lair.pos.y);
+            W.logs.push('keeper spawned in ' + room.name + ' at ' + lair.pos.x + ',' + lair.pos.y + ' tick ' + W.time);
+        } else lair.ticksToSpawn = lair._next - W.time;
+    }
+    for (const c of W.keepers) {
+        const room = W.rooms[c.pos.roomName];
+        if (!c._home) {
+            let best = null;
+            for (const o of room.sources.concat(room.minerals)) if (c.pos.getRangeTo(o) <= 6 && (!best || c.pos.getRangeTo(o) < c.pos.getRangeTo(best))) best = o;
+            c._home = best ? { x: best.pos.x, y: best.pos.y } : { x: c.pos.x, y: c.pos.y };
+        }
+        const ours = room.creeps.filter(o => o.my && !o.spawning && o.hits > 0);
+        const weakest = list => list.reduce((a, o) => (!a || o.hits < a.hits ? o : a), null);
+        const pow = raidPower(c);
+        const near = weakest(ours.filter(o => c.pos.isNearTo(o)));
+        if (near && pow.attack) {
+            near._takeDamage(pow.attack);
+            // Hit back by the ATTACK parts of the creep it hits.
+            const back = C.ATTACK_POWER * near._power('attack', 'attack');
+            if (back > 0) c._takeDamage(back);
+        }
+        const shot = weakest(ours.filter(o => c.pos.getRangeTo(o) <= 3));
+        if (shot && pow.ranged) shot._takeDamage(pow.ranged);
+        if (c.fatigue > 0) { c.fatigue = Math.max(0, c.fatigue - 2 * c.getActiveBodyparts('move')); continue; }
+        const home = new RoomPosition(c._home.x, c._home.y, room.name);
+        if (c.pos.isNearTo(home)) continue;
+        const res = search(c.pos, { pos: home, range: 1 }, { roomCallback: () => roomMatrix(room, null), plainCost: 2, swampCost: 10, maxRooms: 1, maxOps: 2000 });
+        const n = res.path[0];
+        if (n && !room.creeps.some(o => o.pos.x === n.x && o.pos.y === n.y)) {
+            c.pos = new RoomPosition(n.x, n.y, room.name);
+            // Its 37 parts that are not MOVE weigh on its 13 MOVE: a step every third tick on plain ground.
+            c.fatigue = 2 * c.body.filter(p => p.type !== 'move').length * (room.terrain.get(n.x, n.y) === 2 ? 5 : 1);
+        }
     }
 }
 /* ---------------- enemy rooms ---------------- */

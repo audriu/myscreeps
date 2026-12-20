@@ -274,6 +274,25 @@ down, lose levels and go neutral; same-tick `attackController` hits stack like
 in the engine. Hostile rooms report `structures=` (owned) and `leftovers=`
 (ownerless) so the final sweep can be checked.
 
+### Keeper rooms
+
+A keeper room in the data set (`fetch.js --neighbours` saves the ones next to
+ours) is loaded with its keepers, and they act like the game's: a keeper
+(5000 hits, 10 ATTACK, 10 RANGED_ATTACK, 17 TOUGH, 13 MOVE) walks from its
+lair to the source or mineral nearest to it, a step every third tick, and
+stays there; each tick it hits the weakest creep of ours beside it (300, hit
+back by that creep's ATTACK parts) and shoots the weakest one within three
+tiles (100); it never chases. When it is gone (killed, or its 1500 ticks
+over) the lair makes a new one 300 ticks later and counts down in
+`ticksToSpawn` meanwhile. The extractor of a keeper room belongs to nobody
+and anyone may harvest with it. `lookForAt` knows `LOOK_SOURCES` and
+`LOOK_MINERALS`. Kills show as `keepersKilled` in the stats and `keeper
+killed in ROOM` among the events.
+
+```bash
+node tools/sim/run.js default W47N24,W46N24 3000   # keeper mining of W46N24's Z from W47N24: about 10,600 Z
+```
+
 ### Enemy rooms
 
 A snapshot of a room another player owns is loaded with that player's creeps
