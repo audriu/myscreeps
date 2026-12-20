@@ -183,13 +183,20 @@ function sellers(r, alloc, byName) {
 /* Our own orders                                                       */
 /* ------------------------------------------------------------------ */
 
-/** The order of this kind the script created for a resource, or null. */
+/**
+ * The order of this kind the script created for a resource, or null. A filled one is not it:
+ * the game keeps it among ours, inactive with 0 left, until it is cancelled, and in its place
+ * no new order was ever made (Z bought once, 10,000, then nothing for 170,000 ticks).
+ */
 function ownOrder(type, r) {
     const mine = mem().mine || {};
     const all = ours();
     for (const id in mine) {
         const o = all[id];
-        if (o && o.type === type && o.resourceType === r) return o;
+        if (!o || o.type !== type || o.resourceType !== r) continue;
+        if (o.remainingAmount > 0) return o;
+        Game.market.cancelOrder(id);
+        delete mine[id];
     }
     return null;
 }

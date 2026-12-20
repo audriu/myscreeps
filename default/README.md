@@ -1578,7 +1578,8 @@ it nothing happens. A sell order of another player is taken when it costs
 no more than the cap and no more than 1.05 times the usual price;
 otherwise the script places a buy order just over the best bid of the
 others (never over the cap) and waits for sellers, who then pay for the
-way. Bought energy goes to the [focus room](#upgrade-focus) when there is
+way. A filled order is cancelled and the next one placed, one order of
+at most 10,000 at a time, until `stock` is reached. Bought energy goes to the [focus room](#upgrade-focus) when there is
 one, else to the room with the least energy; other things go to the hub.
 The first 40,000 energy a poor room gets only fills its terminal reserve
 (`config.terminal.keep`), and a room without the focus burns 5 to 8 energy

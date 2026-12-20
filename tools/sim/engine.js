@@ -2076,7 +2076,7 @@ function runMarket() {
                 W.stats.bought = W.stats.bought || {}; W.stats.bought[o.resourceType] = (W.stats.bought[o.resourceType] || 0) + n;
             }
         }
-        if (o.remainingAmount <= 0) delete W.orders[id];
+        // Like the game's: a filled order stays among ours, inactive with 0 left, until cancelled.
     }
     if (m.txIn.length > 100) m.txIn.length = 100;
     if (m.txOut.length > 100) m.txOut.length = 100;
