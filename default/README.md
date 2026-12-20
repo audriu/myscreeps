@@ -903,12 +903,16 @@ energy and is not kept waiting for 50,000.
   [{ res: 'XGH2O', keep: 3000 }, { res: 'XLHO2', keep: 2000 }]`.
   Before those (and before the armory's) the hub makes `upgradeGoals`:
   ghodium up to 5000, then GH up to 20,000; the lab rooms take both as fast
-  as it makes them.
+  as it makes them. Their jobs cut in on any other job of the hub (an XGHO2
+  run of 150 ticks a batch held its labs for thousands of ticks): that job
+  is dropped and its reagents go back to the storage.
 - **Breaking compounds up**: a reagent the room lacks comes out of a
   compound of `reverse` it holds (`reverseReaction`: GO, ZH, ZO, KH, KO, UH,
   UO, LH, LO), `labBatch` × 3 at a time (`W46N29: labs break 3000 GO into O
   + G`): the labs within range of the two reagent labs break it, the reagent
-  labs collect what comes out and the chemist empties them at 1500. A
+  labs collect what comes out and the chemist empties them at 1500 (which
+  reagent goes into which lab is the game's choice, so the plan follows
+  what the two labs hold). A
   compound is broken up before its reagent is made the long way, so GO
   gives ghodium in one step (10 ticks a lab for 5) where ZK + UL + G takes
   three and a zynthium. Never a compound that the reaction is on its way to
@@ -941,7 +945,8 @@ energy and is not kept waiting for 50,000.
   labs or a factory need loading, or more than `chemistAt` (3000) units
   wait to be carried; a bigger one (800 a load) for tens of thousands, the
   biggest (1600) while a power spawn burns power or a nuker takes its 300k
-  of energy. While
+  of energy, and in a hub with six labs or more for any lab work (its
+  labs stand far from the storage at the armory). While
   `Memory.war.boost` is on the hub keeps `warChemists` (3) full-size ones
   (priority above soldiers), replaced 100 ticks before they die. Two
   chemists can carry the same resource from the same store at once when

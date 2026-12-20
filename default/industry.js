@@ -756,16 +756,28 @@ function resolve(st, r, depth, path) {
         (b < CFG.labMin && resolve(st, rc[1], depth + 1, on)) || null;
 }
 
-/** Next reaction: the first goal the room is short of and can work toward. */
-function pickJob(st) {
+/**
+ * Next reaction: the first goal the room is short of and can work toward (`g`: its place
+ * in labGoals). `before`: only goals ahead of that place.
+ */
+function pickJob(st, before) {
     const goals = labGoals(st);
-    for (let i = 0; i < goals.length; i++) {
+    const end = before === undefined ? goals.length : Math.min(before, goals.length);
+    for (let i = 0; i < end; i++) {
         const g = goals[i];
         if (!g || !RECIPE[g.res] || avail(st, g.res) >= g.keep) continue;
         const job = resolve(st, g.res, 0);
-        if (job) return job;
+        if (job) {
+            job.g = i;
+            return job;
+        }
     }
     return null;
+}
+
+/** How many of the hub's labGoals come first (nukers' ghodium, upgradeGoals): their jobs cut in on any other. */
+function firstGoals(st) {
+    return (reserved(st, RESOURCE_GHODIUM) > 0 ? 1 : 0) + upgradeGoals().length;
 }
 
 /**
@@ -820,16 +832,26 @@ function planLabs(st) {
         // Done, or a reagent (the compound that is broken up) ran out half way.
         if (job && (job.left <= 0 || (job.rev ? avail(st, job.p) < LAB_REACTION_AMOUNT
             : avail(st, job.a) < LAB_REACTION_AMOUNT || avail(st, job.b) < LAB_REACTION_AMOUNT))) job = null;
+        // In the hub ghodium and the upgrade boost cut in on anything else (an XGHO2 job of
+        // 150 ticks a run would hold the labs for thousands of ticks): the other job is dropped
+        // and its reagents go back to the storage.
+        if (job && A && B && isHub(st.name) && !(job.g < firstGoals(st))) {
+            const first = pickJob(st, firstGoals(st));
+            if (first) job = null;
+        }
         if (!job && A && B) {
             job = pickJob(st);
-            // Either way round works in the game: the reagent labs keep what they hold already.
-            if (job && (A.mineralType === job.b || B.mineralType === job.a)) {
-                const t = job.a;
-                job.a = job.b;
-                job.b = t;
-            }
             if (job) util.log(st.name + ': labs ' + (job.rev ? 'break ' + job.left + ' ' + job.p + ' into ' + job.a + ' + ' + job.b
                 : 'make ' + job.left + ' ' + job.p + ' from ' + job.a + ' + ' + job.b));
+        }
+        // Either way round works in the game: the reagent labs keep what they hold already. Looked
+        // at on every plan, as a compound broken up into two empty labs puts its reagents in the
+        // order the game picks (GO: O into the first lab); otherwise the chemist carries them
+        // back out as the wrong ones, ten units at a time, and never gets to anything else.
+        if (job && A && B && (A.mineralType === job.b || B.mineralType === job.a)) {
+            const t = job.a;
+            job.a = job.b;
+            job.b = t;
         }
         lm.job = job;
         const ready = readyLabs(st, labs, lm);
@@ -1266,6 +1288,10 @@ function chemistWanted(st) {
     }
     if (n >= CFG.chemistAt) v = 1;
     if (n >= CFG.chemistAt * 10) v = 2;
+    // The hub's labs (ten of them, at the armory far from the storage) break up 3000 GO a run
+    // and give the lab rooms their ghodium: a chemist of 400 a load spent thousands of ticks
+    // on one round of emptying and loading them in the simulator.
+    if (v && isHub(st.name) && st.labs.length >= 6) v = 3;
     // A power spawn at work burns 50 energy a tick, a nuker takes 300k: a chemist of twice
     // the size carries that and still has most of its time for the labs.
     if (st.powerSpawn && powerProcessing(st) && (st.powerSpawn.store[RESOURCE_POWER] || 0) + stock(st, RESOURCE_POWER) > 0) v = 3;
