@@ -466,9 +466,10 @@ the hub holds 300 of it; otherwise the next tier down):
 others are the tier below.) With an armory set, also check that the labs
 have moved: while some still stand by the storage, soldiers walk there too.
 
-**2. Load the labs.** The hub keeps one lab each of the `readyBoosts`
-(ATTACK, HEAL, TOUGH, RANGED_ATTACK; the strongest tier it holds 300 of)
-loaded at all times, war or not, in the labs war mode uses for the same
+**2. Load the labs.** With `readyBoosts` set (it is `[]` by default: the
+hub's labs make ghodium and the upgrade boost) the hub keeps one lab each of
+them (for example ATTACK, HEAL, TOUGH, RANGED_ATTACK; the strongest tier it
+holds 300 of) loaded at all times, war or not, in the labs war mode uses for the same
 boosts, so a squad can be boosted at once. The other labs go on reacting:
 at the armory three labs instead of seven make boosts in peacetime (the
 reagent labs and the upgrade-boost lab keep their jobs; in the simulator
@@ -900,18 +901,33 @@ energy and is not kept waiting for 50,000.
   and so on), `labBatch` (1000) units at a time, as long as the room holds
   `labMin` (200) of both inputs. Console: `Memory.empire.labGoals =
   [{ res: 'XGH2O', keep: 3000 }, { res: 'XLHO2', keep: 2000 }]`.
+  Before those (and before the armory's) the hub makes `upgradeGoals`:
+  ghodium up to 5000, then GH up to 20,000; the lab rooms take both as fast
+  as it makes them.
+- **Breaking compounds up**: a reagent the room lacks comes out of a
+  compound of `reverse` it holds (`reverseReaction`: GO, ZH, ZO, KH, KO, UH,
+  UO, LH, LO), `labBatch` × 3 at a time (`W46N29: labs break 3000 GO into O
+  + G`): the labs within range of the two reagent labs break it, the reagent
+  labs collect what comes out and the chemist empties them at 1500. A
+  compound is broken up before its reagent is made the long way, so GO
+  gives ghodium in one step (10 ticks a lab for 5) where ZK + UL + G takes
+  three and a zynthium. Never a compound that the reaction is on its way to
+  making (no GO is broken up to make GHO2). On 2026-12-20 the hub held 42,850
+  GO and 60,000 each of ZH and KH, and W51N26 91,679 ZH, all of it idle.
 - **Upgraders** fresh from the spawn take the upgrade boost from a lab that
   holds one (the product lab itself, or a spare lab kept loaded from stock:
   1200 units, refilled below 600; the energy for it comes from the terminal
   when the storage is empty). A room that gives to the
-  [upgrade focus](#upgrade-focus) keeps no upgrade boost loaded.
+  [upgrade focus](#upgrade-focus) keeps no upgrade boost loaded, nor does a
+  room at RCL 8 (the hub too): the boost goes where a level is still to be made.
 - **The focus room's other creeps** take a boost as well, see
   [Upgrade focus](#upgrade-focus): one lab holds the carry boost for haulers
   and the chemist, one the build and repair boost for workers.
 - **Ready for war**: outside war the hub keeps one lab each of `readyBoosts`
-  (ATTACK, HEAL, TOUGH, RANGED_ATTACK) loaded with the strongest tier in
-  stock, so soldiers can be boosted the moment `Memory.war.boost` comes on.
-  Five labs stay on the reactions; with fewer than six none is kept loaded.
+  (`[]` by default; for example ATTACK, HEAL, TOUGH, RANGED_ATTACK) loaded
+  with the strongest tier in stock, so soldiers can be boosted the moment
+  `Memory.war.boost` comes on. Five labs stay on the reactions; with fewer
+  than six none is kept loaded.
 - **Soldiers**: `Memory.war.boost = true` stops the hub's reactions (the
   lab rooms go on with theirs) and loads one
   boost per lab in the order of `warBoosts` (ATTACK, HEAL, TOUGH,
@@ -953,7 +969,10 @@ most make it themselves. Nothing has to be typed.
    becomes a lab room (level 6 gets three labs), a room taken off gets
    nothing more (its labs stay and use up what the room holds). A room in
    which the planner finds no place
-   for labs near the storage is taken off again. The room of the
+   for labs near the storage is taken off again. A lab room that reaches
+   RCL 8 stays on the list but no longer counts, so a room below 8 is picked
+   in its place; the one at 8 boosts nobody and its terminal sends the GH2O
+   it makes to the hub, which gives it to the others. The room of the
    [upgrade focus](#upgrade-focus) is a lab room in any case, and while a
    focus is on no other room is picked: their energy goes to that room.
 2. **Building**: `roomLabs` (6) labs, one site at a time, 50,000 energy
@@ -973,7 +992,8 @@ most make it themselves. Nothing has to be typed.
    somebody can send it, so the hub's GH goes first and the base minerals
    follow when that is used up. The hub gives what it holds beyond
    `supplyFloor` (10,000), any other room what it has `supply` to spare of
-   (a mining room its mineral, a room the hub's overflow went to). A giver
+   (a mining room its mineral, a room the hub's overflow went to); of
+   ghodium and the upgrade boosts the hub keeps only `supply`. A giver
    that does not have it in its terminal has it carried there first
    (`Shipped: W46N29>W46N28 GH 1500`). A lab room keeps twice `supply` of
    each of those resources: its terminal does not send them to the hub.
@@ -997,7 +1017,10 @@ come first and boost every upgrader of the six rooms for about a day.
 More Z means more boost, up to +80% for a room. The [market](#market) buys
 it when told to: `Memory.empire.market.buy = { Z: { price: 30, stock:
 60000 } }` keeps the empire at 60,000 Z by buying what the labs use beyond
-what is mined (the price is the most you want to pay). The same goes for
+what is mined (the price is the most you want to pay). Before that, the
+compounds we hold are broken up (see Labs): 42,850 GO in the hub gave the
+lab rooms ghodium at about 2.8 a tick in the simulator, and ZH, KH, UH and
+LH give the Z, K, U and L for more. The same goes for
 any other reagent, and for finished `GH2O` or `XGH2O`, which the lab rooms
 then take from the hub without waiting for their own labs.
 
@@ -1116,7 +1139,8 @@ delete Memory.rooms.W46N29.armory               // back to normal; the labs stay
   working meanwhile. While a site waits and storage holds 50k energy,
   workers are built at full size (12 WORK): the walk from the storage is
   most of their trip.
-- **What the labs make**: `armoryGoals` instead of `goals`: the strongest
+- **What the labs make**: `upgradeGoals` first (ghodium and GH for the lab
+  rooms), then `armoryGoals` instead of `goals`: the strongest
   tier for TOUGH, HEAL, ATTACK, RANGED_ATTACK and MOVE (XGHO2, XLHO2,
   XUH2O, XKHO2, XZHO2), 5000 of each first, then 20000 of each, reagents
   first as usual. `Memory.rooms.W46N29.armory.goals = [{ res, keep }]`
@@ -1156,6 +1180,8 @@ Memory.empire.hub                                   // the hub room; assign anot
 Memory.rooms.W46N29.labs                            // { a, b, job: { p, a, b, left }, mode }
 Memory.empire.labGoals = [{ res: 'GH2O', keep: 3000 }]   // what the hub's labs make (replaces config.industry.goals)
 delete Memory.empire.labGoals
+Memory.empire.upgradeGoals = []                     // the hub goes straight to its goals or the armory's (replaces config.industry.upgradeGoals)
+delete Memory.empire.upgradeGoals
 Memory.empire.labRooms                              // the rooms with labs of their own (see Lab rooms)
 Memory.empire.roomGoals = [{ res: 'GH2O', keep: 1500 }]  // what their labs make (replaces config.industry.roomGoals)
 Memory.war.boost = true                             // the hub's labs hold war boosts, its soldiers take them before they leave
@@ -1179,16 +1205,18 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `chemistAt` | 3000 | units waiting inside a room before it gets a chemist |
 | `labBatch`, `labMin` | 1000, 200 | product per reaction run; reagent stock a reaction needs |
 | `goals` | `[{ res: 'GH', keep: 3000 }]` | what the hub's labs make |
-| `labRooms`, `labRoomsAtOnce` | 6, 3 | [lab rooms](#lab-rooms) picked automatically (0: only those on `Memory.empire.labRooms`); how many build their labs at the same time |
+| `upgradeGoals` | `[{ res: 'G', keep: 5000 }, { res: 'GH', keep: 20000 }]` | what the hub makes before `goals` or the armory's |
+| `reverse` | GO, ZH, ZO, KH, KO, UH, UO, LH, LO | compounds broken back into their reagents when a reaction lacks one (`[]`: never) |
+| `labRooms`, `labRoomsAtOnce` | 6, 3 | [lab rooms](#lab-rooms) below RCL 8 picked automatically (0: only those on `Memory.empire.labRooms`); how many build their labs at the same time |
 | `upgradeWindow` | 3000 | ticks over which the upgrading of a room is measured before it can be picked |
 | `roomLabs`, `roomLabsWork` | 6, 4 | labs in a lab room (0: no labs away from the hub); WORK parts of upgrading it keeps while one is being built |
 | `roomGoals` | `[{ res: 'GH2O', keep: 1500 }]` | what the lab rooms' labs make |
-| `supply`, `supplyLow`, `supplyFloor` | 1500, 500, 10000 | a reagent is topped up to the first when a lab room holds less than the second; what the hub keeps of everything it gives |
+| `supply`, `supplyLow`, `supplyFloor` | 1500, 500, 10000 | a reagent is topped up to the first when a lab room holds less than the second; what the hub keeps of everything it gives (of ghodium and the upgrade boosts only `supply`) |
 | `armoryGoals` | XGHO2, XLHO2, XUH2O, XKHO2, XZHO2: 5000 each, then 20000 each | what the labs make while the hub has an [armory](#armory) |
 | `warBoosts` | ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE | boost per lab in war |
 | `warBoostsTwice` | MOVE, ATTACK, TOUGH, HEAL, RANGED_ATTACK | in war, the boosts that labs left over hold a second load of |
 | `warChemists` | 3 | chemists the hub keeps while `Memory.war.boost` is on |
-| `readyBoosts` | ATTACK, HEAL, TOUGH, RANGED_ATTACK | boosts the hub keeps loaded in one lab each outside war (from six labs; `[]`: none) |
+| `readyBoosts` | `[]` | boosts the hub keeps loaded in one lab each outside war (from six labs), e.g. ATTACK, HEAL, TOUGH, RANGED_ATTACK |
 | `porters`, `porterRange` | 3; 3 | porters emptying another player's stores in a room with no store of ours; how far (rooms by road) they carry it |
 | `salvage`, `salvageRange` | true; 5 | empty stores of players who left in rooms nobody holds; how far from a base (rooms by road around towers) |
 | `salvageMin`, `salvageEnergyMin` | 2000; 10000 | units in a room before porters go; energy pile in one store worth taking |

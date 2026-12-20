@@ -361,6 +361,31 @@ class Structure extends RoomObject {
         W.stats.reactions = W.stats.reactions || {}; W.stats.reactions[product] = (W.stats.reactions[product] || 0) + amount;
         return C.OK;
     }
+    // Like the game: the first pair of reagents (either order) that fits what the two labs
+    // hold already; lab1 takes the first of the pair, lab2 the second.
+    reverseReaction(lab1, lab2) {
+        if (this.structureType !== 'lab' || !this.my) return C.ERR_NOT_OWNER;
+        if (this.cooldown > 0) return C.ERR_TIRED;
+        if (!this.isActive()) return C.ERR_RCL_NOT_ENOUGH;
+        for (const l of [lab1, lab2]) if (!l || l.structureType !== 'lab' || l === this) return C.ERR_INVALID_TARGET;
+        if (this.pos.getRangeTo(lab1) > 2 || this.pos.getRangeTo(lab2) > 2) return C.ERR_NOT_IN_RANGE;
+        if (lab1 === lab2) return C.ERR_INVALID_ARGS;
+        const amount = C.LAB_REACTION_AMOUNT + effectOf(this, C.PWR_OPERATE_LAB);
+        const m = this.mineralType;
+        if (!m || this.store[m] < amount) return C.ERR_NOT_ENOUGH_RESOURCES;
+        let v = null;
+        for (const r1 in C.REACTIONS) for (const r2 in C.REACTIONS[r1]) {
+            if (!v && C.REACTIONS[r1][r2] === m && (!lab1.mineralType || lab1.mineralType === r1) && (!lab2.mineralType || lab2.mineralType === r2)) v = [r1, r2];
+        }
+        if (!v) return C.ERR_INVALID_ARGS;
+        if ((lab1.store[v[0]] || 0) + amount > C.LAB_MINERAL_CAPACITY || (lab2.store[v[1]] || 0) + amount > C.LAB_MINERAL_CAPACITY) return C.ERR_FULL;
+        this.store[m] -= amount;
+        lab1.store[v[0]] = (lab1.store[v[0]] || 0) + amount;
+        lab2.store[v[1]] = (lab2.store[v[1]] || 0) + amount;
+        this.cooldown = C.REACTION_TIME[m];
+        W.stats.reversed = W.stats.reversed || {}; W.stats.reversed[m] = (W.stats.reversed[m] || 0) + amount;
+        return C.OK;
+    }
     boostCreep(creep, count) {
         if (this.structureType !== 'lab' || !this.my) return C.ERR_INVALID_TARGET;
         if (!this.isActive()) return C.ERR_RCL_NOT_ENOUGH;

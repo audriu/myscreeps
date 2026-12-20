@@ -807,7 +807,7 @@ function pickJob(pc, st) {
         for (let i = 0; i < st.labs.length; i++) {
             const lab = st.labs[i];
             const w = want[lab.id];
-            if (w && w.out && stale(lab, PWR_OPERATE_LAB)) return [PWR_OPERATE_LAB, lab];
+            if (w && w.run && stale(lab, PWR_OPERATE_LAB)) return [PWR_OPERATE_LAB, lab];
         }
     }
     if (has(PWR_OPERATE_POWER) && st.powerSpawn && industry.powerProcessing(st) && (st.storage.store[RESOURCE_POWER] || 0) >= 1000 &&

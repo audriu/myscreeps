@@ -208,8 +208,18 @@ the real hub as well when that matters.
 
 Lab rooms (labs away from the hub) need the hub loaded, since their reagents
 come from it by terminal. Read the `Labs: ROOM builds ...` and `ROOM: labs
-make ...` console lines and, in the summary, `built.lab`, `reactions` (units
-made per compound), `boosted` (body parts per compound) and `sent`. A poor
+make ...` / `ROOM: labs break ...` console lines and, in the summary,
+`built.lab`, `reactions` (units made per compound), `reversed` (units broken
+up per compound, `reverseReaction` as in the game: lab1 takes the first
+reagent of the first pair that fits what the two labs hold), `boosted` (body
+parts per compound) and `sent`. The ghodium in the hub's stock against the
+committed script, the six lab rooms from the live list:
+
+```bash
+R=W46N29,W51N26,W47N24,W46N28,W48N33,W49N28,W48N25
+M='--mem=2:empire.labRooms=["W46N28","W47N24","W51N26","W48N33","W49N28","W48N25"]'
+node tools/sim/run.js default $R 16000 --hub=W46N29 --armory=W46N29:25,10 "$M"
+``` A poor
 room takes about 20,000 ticks per lab; `--give=ROOM:energy=600000` shows
 the labs at work within 7,000. `--cfg=industry.roomLabs=0` is the run
 without them to compare with.

@@ -101,6 +101,23 @@ function roomGoals() {
 const UPGRADE_BOOSTS = Object.keys(BOOSTS[WORK]).filter(r => BOOSTS[WORK][r].upgradeController)
     .sort((a, b) => BOOSTS[WORK][b].upgradeController - BOOSTS[WORK][a].upgradeController);
 
+/** The upgrade boosts and the ghodium they are made of: the hub keeps only `supply` of them back from the lab rooms. */
+const UPGRADE_STUFF = { [RESOURCE_GHODIUM]: true };
+for (let i = 0; i < UPGRADE_BOOSTS.length; i++) UPGRADE_STUFF[UPGRADE_BOOSTS[i]] = true;
+
+/** What the hub makes before anything else: Memory.empire.upgradeGoals, else config. */
+function upgradeGoals() {
+    const e = Memory.empire;
+    return e && Array.isArray(e.upgradeGoals) ? e.upgradeGoals : (CFG.upgradeGoals || []);
+}
+
+/** Is `r` one of the products of the lab rooms (roomGoals)? */
+function roomProduct(r) {
+    const goals = roomGoals();
+    for (let i = 0; i < goals.length; i++) if (goals[i] && goals[i].res === r) return true;
+    return false;
+}
+
 /**
  * What the room of the upgrade focus boosts its haulers and workers with (focus.roleBoosts,
  * see roleLabs): the tiers of the carry and of the build boost, strongest first.
@@ -140,6 +157,8 @@ function labKeep(st, r) {
     if (!st.labs.length || !labRoom(st)) return 0;
     // The room of the upgrade focus burns boosts by the thousand: it sends none of them back.
     if (logistics.isFocus(st.name)) return labTree()[r] || ROLE_BOOST[r] ? Infinity : 0;
+    // At RCL 8 the room boosts nobody: the upgrade boost its labs make goes out to the others.
+    if (st.rcl >= 8 && UPGRADE_BOOSTS.indexOf(r) >= 0 && roomProduct(r)) return 0;
     return labTree()[r] ? CFG.supply * 2 : 0;
 }
 
@@ -609,14 +628,15 @@ function boostOrder(st, labs) {
 }
 
 /**
- * What the labs make: in the hub war boosts at the armory, else Memory.empire.labGoals,
- * else config; in any other room the upgrade boost (roomGoals).
+ * What the labs make: in the hub ghodium and the upgrade boost first (upgradeGoals), then
+ * war boosts at the armory, else Memory.empire.labGoals, else config; in any other room the
+ * upgrade boost (roomGoals).
  */
 function labGoals(st) {
     if (!isHub(st.name)) return roomGoals();
     const a = armory(st);
-    const goals = a ? (a.goals || CFG.armoryGoals)
-        : (Memory.empire && Array.isArray(Memory.empire.labGoals)) ? Memory.empire.labGoals : CFG.goals;
+    const goals = upgradeGoals().concat(a ? (a.goals || CFG.armoryGoals)
+        : (Memory.empire && Array.isArray(Memory.empire.labGoals)) ? Memory.empire.labGoals : CFG.goals);
     // Nukers that lack ghodium: it is made first.
     const g = reserved(st, RESOURCE_GHODIUM);
     return g > 0 ? [{ res: RESOURCE_GHODIUM, keep: g }].concat(goals) : goals;
@@ -693,10 +713,37 @@ function pickInputs(labs, lm) {
     lm.n = labs.length;
 }
 
-/** A reaction that can run now on the way to `r`: r itself, or the reagent that is missing. */
-function resolve(st, r, depth) {
+/**
+ * A compound of config.industry.reverse that the room holds and that breaks into `r` (and
+ * its partner): a reverse job (`rev`: the labs in range of the two reagent labs break it,
+ * the reagent labs collect what comes out), or null. Never one on `path`, the compounds the
+ * reaction is on the way to making. The first of the list that the room has enough of.
+ */
+function unlock(st, r, path) {
+    const list = CFG.reverse;
+    if (!Array.isArray(list)) return null;
+    for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        const rc = RECIPE[c];
+        if (!rc || path[c] || (rc[0] !== r && rc[1] !== r)) continue;
+        // Three batches at once: the reagent labs take 3000 each, and every new job costs
+        // the chemist a round of loading.
+        const n = Math.min(avail(st, c) - reserved(st, c), CFG.labBatch * 3);
+        if (n >= CFG.labMin) return { p: c, a: rc[0], b: rc[1], left: n - n % LAB_REACTION_AMOUNT, rev: true };
+    }
+    return null;
+}
+
+/**
+ * A reaction that can run now on the way to `r`: r itself, a compound broken up that gives
+ * r (GO for ghodium: one step instead of three, and no zynthium), or the same for the
+ * reagent that is missing. A base mineral comes only out of a compound (unlock).
+ */
+function resolve(st, r, depth, path) {
+    path = path || {};
     const rc = RECIPE[r];
-    if (!rc || depth > 4) return null;
+    if (!rc) return depth > 0 ? unlock(st, r, path) : null;
+    if (depth > 4) return null;
     // Ghodium kept for nukers is no reagent.
     const a = avail(st, rc[0]) - reserved(st, rc[0]);
     const b = avail(st, rc[1]) - reserved(st, rc[1]);
@@ -704,7 +751,9 @@ function resolve(st, r, depth) {
         const n = Math.min(a, b, CFG.labBatch);
         return { p: r, a: rc[0], b: rc[1], left: n - n % LAB_REACTION_AMOUNT };
     }
-    return (a < CFG.labMin && resolve(st, rc[0], depth + 1)) || (b < CFG.labMin && resolve(st, rc[1], depth + 1)) || null;
+    const on = Object.assign({}, path, { [r]: true });
+    return unlock(st, r, on) || (a < CFG.labMin && resolve(st, rc[0], depth + 1, on)) ||
+        (b < CFG.labMin && resolve(st, rc[1], depth + 1, on)) || null;
 }
 
 /** Next reaction: the first goal the room is short of and can work toward. */
@@ -768,16 +817,25 @@ function planLabs(st) {
         }
     } else {
         let job = A && B ? lm.job : null;
-        // Done, or a reagent ran out half way.
-        if (job && (job.left <= 0 || avail(st, job.a) < LAB_REACTION_AMOUNT || avail(st, job.b) < LAB_REACTION_AMOUNT)) job = null;
+        // Done, or a reagent (the compound that is broken up) ran out half way.
+        if (job && (job.left <= 0 || (job.rev ? avail(st, job.p) < LAB_REACTION_AMOUNT
+            : avail(st, job.a) < LAB_REACTION_AMOUNT || avail(st, job.b) < LAB_REACTION_AMOUNT))) job = null;
         if (!job && A && B) {
             job = pickJob(st);
-            if (job) util.log(st.name + ': labs make ' + job.left + ' ' + job.p + ' from ' + job.a + ' + ' + job.b);
+            // Either way round works in the game: the reagent labs keep what they hold already.
+            if (job && (A.mineralType === job.b || B.mineralType === job.a)) {
+                const t = job.a;
+                job.a = job.b;
+                job.b = t;
+            }
+            if (job) util.log(st.name + ': labs ' + (job.rev ? 'break ' + job.left + ' ' + job.p + ' into ' + job.a + ' + ' + job.b
+                : 'make ' + job.left + ' ' + job.p + ' from ' + job.a + ' + ' + job.b));
         }
         lm.job = job;
         const ready = readyLabs(st, labs, lm);
         // A room that gives to the upgrade focus hardly upgrades: its boost goes there (supplyLabs).
-        const up = logistics.isDonor(st) ? null : bestBoost(st, WORK, null);
+        // At RCL 8 a level is no longer to be made: the boost goes to the rooms below.
+        const up = logistics.isDonor(st) || st.rcl >= 8 ? null : bestBoost(st, WORK, null);
         const makesBoost = !!(job && BOOSTS[WORK][job.p] && BOOSTS[WORK][job.p].upgradeController);
         // A lab to keep the upgrade boost in: one that is not reacting (with four or more labs one is set aside).
         let spare = null;
@@ -788,13 +846,21 @@ function planLabs(st) {
             if (!reacts || (labs.length >= 4 && !makesBoost)) spare = lab.id;
         }
         const held = roleLabs(st, labs.filter(l => !ready[l.id]), lm, job, spare, A, B);
+        // A compound being broken up is shared out among the labs that break it.
+        let fill = 0;
+        if (job && job.rev) {
+            const n = labs.filter(l => l.id !== lm.a && l.id !== lm.b && !ready[l.id] && l.id !== spare && !held[l.id] &&
+                l.pos.inRangeTo(A, 2) && l.pos.inRangeTo(B, 2)).length;
+            fill = Math.min(500, Math.max(100, Math.ceil(job.left / Math.max(1, n) / LAB_REACTION_AMOUNT) * LAB_REACTION_AMOUNT));
+        }
         for (let i = 0; i < labs.length; i++) {
             const lab = labs[i];
             if (ready[lab.id]) {
                 // Same load as in war (planLabs above), so nothing is moved when the war starts.
                 want[lab.id] = { r: ready[lab.id], fill: LAB_MINERAL_CAPACITY, low: LAB_MINERAL_CAPACITY * 2 / 3, energy: LAB_ENERGY_CAPACITY, eLow: LAB_ENERGY_CAPACITY * 2 / 3 };
             } else if (job && (lab.id === lm.a || lab.id === lm.b)) {
-                want[lab.id] = { r: lab.id === lm.a ? job.a : job.b, fill: Math.min(job.left, 1500), low: Math.min(job.left, 300) };
+                const r = lab.id === lm.a ? job.a : job.b;
+                want[lab.id] = job.rev ? { r, out: 1500 } : { r, fill: Math.min(job.left, 1500), low: Math.min(job.left, 300) };
             } else if (lab.id === spare) {
                 // The focus room boosts 29 WORK at a time (870 units, 580 energy): a fuller lab.
                 // Elsewhere one upgrader of 20 WORK (600 units, 400 energy) finds a full load.
@@ -806,7 +872,9 @@ function planLabs(st) {
                 // 32 CARRY take 960 units and 640 energy.
                 want[lab.id] = { r: held[lab.id], fill: 2400, low: 1000, energy: 2000 };
             } else if (job && lab.pos.inRangeTo(A, 2) && lab.pos.inRangeTo(B, 2)) {
-                want[lab.id] = { r: job.p, out: 1500, keep: makesBoost ? 600 : 0, energy: makesBoost ? 1000 : 0 };
+                // `run`: the lab that reacts (or breaks the compound up), which the operator powers.
+                want[lab.id] = job.rev ? { r: job.p, fill, low: fill / 5, run: true }
+                    : { r: job.p, out: 1500, keep: makesBoost ? 600 : 0, energy: makesBoost ? 1000 : 0, run: true };
             }
         }
     }
@@ -843,6 +911,10 @@ function react(st) {
     const A = Game.getObjectById(lm.a);
     const B = Game.getObjectById(lm.b);
     if (!A || !B) return;
+    if (job.rev) {
+        reverse(st, lm, job, A, B);
+        return;
+    }
     let a = A.store[job.a] || 0;
     let b = B.store[job.b] || 0;
     if (a < LAB_REACTION_AMOUNT || b < LAB_REACTION_AMOUNT) return;
@@ -851,7 +923,7 @@ function react(st) {
     for (let i = 0; i < st.labs.length; i++) {
         const lab = st.labs[i];
         const w = want[lab.id];
-        if (!w || !w.out || w.r !== job.p) continue;
+        if (!w || !w.run || w.r !== job.p) continue;
         if (lab.cooldown) {
             cooling = cooling ? Math.min(cooling, lab.cooldown) : lab.cooldown;
             continue;
@@ -867,6 +939,40 @@ function react(st) {
         }
     }
     // Nothing to do until the first lab has cooled down.
+    lm.wake = Game.time + (cooling || 5);
+}
+
+/**
+ * A reverse job: every lab that holds the compound breaks a batch of it into the two reagent
+ * labs (either one may take either reagent), while both have room for it.
+ */
+function reverse(st, lm, job, A, B) {
+    const want = util.roomHeap(st.name).labWant || {};
+    const room = lab => {
+        const m = lab.mineralType;
+        if (!m) return LAB_MINERAL_CAPACITY;
+        return m === job.a || m === job.b ? LAB_MINERAL_CAPACITY - (lab.store[m] || 0) : 0;
+    };
+    let ra = room(A);
+    let rb = room(B);
+    let cooling = 0;
+    for (let i = 0; i < st.labs.length; i++) {
+        const lab = st.labs[i];
+        const w = want[lab.id];
+        if (!w || !w.run || w.r !== job.p || lab.mineralType !== job.p) continue;
+        if (lab.cooldown) {
+            cooling = cooling ? Math.min(cooling, lab.cooldown) : lab.cooldown;
+            continue;
+        }
+        if ((lab.store[job.p] || 0) < LAB_REACTION_AMOUNT) continue;
+        if (ra < LAB_REACTION_AMOUNT || rb < LAB_REACTION_AMOUNT || job.left <= 0) break;
+        if (lab.reverseReaction(A, B) === OK) {
+            job.left -= LAB_REACTION_AMOUNT;
+            ra -= LAB_REACTION_AMOUNT;
+            rb -= LAB_REACTION_AMOUNT;
+            cooling = cooling ? Math.min(cooling, REACTION_TIME[job.p]) : REACTION_TIME[job.p];
+        }
+    }
     lm.wake = Game.time + (cooling || 5);
 }
 
@@ -1413,12 +1519,14 @@ function pickLabRooms(states) {
         const tiles = plan && plan.labs ? plan.labs.length : Infinity;
         if (st.labs.length < Math.min(labsWanted(st), tiles)) building++;
     }
-    if (list.length >= CFG.labRooms || !hubName() || building >= CFG.labRoomsAtOnce) return;
+    // A lab room at RCL 8 stays on the list but no longer counts: a room below 8 takes its turn.
+    const below8 = list.filter(n => !Game.rooms[n] || !Game.rooms[n].controller || Game.rooms[n].controller.level < 8).length;
+    if (below8 >= CFG.labRooms || !hubName() || building >= CFG.labRoomsAtOnce) return;
     let best = null;
     let bestScore = -Infinity;
     for (let i = 0; i < states.length; i++) {
         const st = states[i];
-        if (list.indexOf(st.name) >= 0 || isHub(st.name) || !st.terminal || !st.storageActive || st.bootstrap || st.danger || st.downgrade) continue;
+        if (list.indexOf(st.name) >= 0 || isHub(st.name) || st.rcl >= 8 || !st.terminal || !st.storageActive || st.bootstrap || st.danger || st.downgrade) continue;
         // A level that allows fewer labs than a lab room is to have: its turn comes later.
         if ((CONTROLLER_STRUCTURES[STRUCTURE_LAB][st.rcl] || 0) < CFG.roomLabs || noLabPlace(st)) continue;
         // With the upgrade focus on, the energy of the other rooms goes to that room, not into labs.
@@ -1463,8 +1571,8 @@ function labNeeds(st, give) {
             if (g && RECIPE[g.res] && avail(st, g.res) < g.keep) walk(g.res, 0);
         }
     }
-    // (Not for a room that gives to the upgrade focus: it keeps no boost loaded.)
-    for (let i = 0; i < UPGRADE_BOOSTS.length && !logistics.isDonor(st); i++) {
+    // (Not for a room that gives to the upgrade focus, nor one at RCL 8: it keeps no boost loaded.)
+    for (let i = 0; i < UPGRADE_BOOSTS.length && !logistics.isDonor(st) && st.rcl < 8; i++) {
         if (!give(UPGRADE_BOOSTS[i])) continue;
         out[UPGRADE_BOOSTS[i]] = true;
         break;
@@ -1502,7 +1610,8 @@ function supplyLabs(states, hub) {
     const goals = roomGoals();
     for (let i = 0; i < goals.length; i++) if (goals[i] && goals[i].res) made[goals[i].res] = true;
     const all = (d, r, focus) => focus && made[r] && d !== hub && logistics.isDonor(d);
-    const spare = (d, r, focus) => (d === hub ? stock(d, r) - reserved(d, r) - CFG.supplyFloor
+    // The hub keeps only `supply` of ghodium and the upgrade boosts: the lab rooms burn them.
+    const spare = (d, r, focus) => (d === hub ? stock(d, r) - reserved(d, r) - (UPGRADE_STUFF[r] ? CFG.supply : CFG.supplyFloor)
         : stock(d, r) - nukerNeed(d, r) - (all(d, r, focus) ? 0 : labKeep(d, r)));
     const least = (d, r, focus) => (d === hub || all(d, r, focus) ? TERMINAL_MIN_SEND : CFG.supply);
     const givers = {};

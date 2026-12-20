@@ -213,9 +213,12 @@ module.exports = {
         // XGH2O +100% progress for the same energy). Each makes about 0.25 GH2O a tick from base
         // minerals (0.45 from GH), which keeps 12 WORK parts boosted; six of them use up the
         // ghodium our minerals give (zynthium is what there is least of, 1.4 a tick). More only
-        // pay when zynthium or the boost is bought (Memory.empire.market.buy).
-        // Memory.empire.labRooms holds the rooms (picked automatically, editable).
-        labRooms: 6,            // how many rooms are picked (0: only those put on the list by hand)
+        // pay when zynthium or the boost is bought (Memory.empire.market.buy), or comes out of
+        // compounds we hold (`reverse`). Memory.empire.labRooms holds the rooms (picked
+        // automatically, editable). A lab room at RCL 8 no longer counts: another room below 8
+        // is picked, and the one at 8 boosts nobody (upgrade boosts go where a level is still
+        // to be made) and gives what it makes to the others.
+        labRooms: 6,            // how many rooms below RCL 8 are picked (0: only those put on the list by hand)
         labRoomsAtOnce: 3,      // ... and how many of them build their labs at the same time
         upgradeWindow: 3000,    // ticks over which the upgrading of a room is measured before it can be picked
         roomLabs: 6,            // labs in each (0: no labs away from the hub)
@@ -235,6 +238,14 @@ module.exports = {
         // What the labs make, in this order, until the room holds `keep` of it. Reagents that
         // are missing are made first. Console override: Memory.empire.labGoals = [{ res, keep }].
         goals: [{ res: 'GH', keep: 3000 }],
+        // The hub makes these first, before `goals` or the armory's: ghodium (mostly out of the
+        // GO we hold, see `reverse`) for the lab rooms, then the upgrade boost. Console override:
+        // Memory.empire.upgradeGoals = [{ res, keep }] ([] makes the hub go straight to its goals).
+        upgradeGoals: [{ res: 'G', keep: 5000 }, { res: 'GH', keep: 20000 }],
+        // Compounds the labs break back into their reagents (reverseReaction) when a reaction
+        // lacks one of those: GO gives ghodium in one step, ZH and ZO the zynthium there is
+        // least of. Never one that the reaction is on the way to making. [] turns it off.
+        reverse: ['GO', 'ZH', 'ZO', 'KH', 'KO', 'UH', 'UO', 'LH', 'LO'],
         // The hub with an armory (Memory.rooms[hub].armory = { x, y }: all labs at that spot)
         // makes war boosts instead: the strongest tier for TOUGH, HEAL, ATTACK, RANGED_ATTACK
         // and MOVE, 5000 of each first, then up to 20000. Console override: armory.goals.
@@ -253,8 +264,9 @@ module.exports = {
         warBoostsTwice: [MOVE, ATTACK, TOUGH, HEAL, RANGED_ATTACK],
         warChemists: 3,         // chemists the hub keeps while Memory.war.boost is on (spawned before soldiers)
         // Without a war the hub's labs keep one load of each of these ready (from six labs on;
-        // five stay on the reactions), so Memory.war.boost needs no time to load them. [] turns it off.
-        readyBoosts: [ATTACK, HEAL, TOUGH, RANGED_ATTACK],
+        // five stay on the reactions), so Memory.war.boost needs no time to load them. [] turns it
+        // off: all labs on the upgrade boost.
+        readyBoosts: [],
         // A room with leftovers of another player and no storage or terminal of its own: their
         // stores take no deposits, so `porters` (CARRY/MOVE, spawned there) carry it all, boosts
         // first, to the nearest owned room with a terminal within `porterRange` rooms by road.
