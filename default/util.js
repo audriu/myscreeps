@@ -465,6 +465,7 @@ function travel(creep, target, opts) {
     opts = opts || {};
     const pos = target.pos || target;
     const range = opts.range != null ? opts.range : 1;
+    aim(creep, pos);
     if (creep.pos.roomName === pos.roomName && creep.pos.inRangeTo(pos, range)) return OK;
     if (creep.fatigue > 0) return ERR_TIRED;
 
@@ -508,7 +509,7 @@ function travel(creep, target, opts) {
         maxOps: local ? 2000 : 10000,
         plainCost: opts.plainCost,
         swampCost: opts.swampCost,
-        visualizePathStyle: config.visuals ? (opts.pathStyle || (creep.memory.role === 'soldier' ? config.pathStyleWar : config.pathStyle)) : undefined,
+        visualizePathStyle: config.visuals ? (opts.pathStyle || (fighter(creep) ? config.pathStyleWar : config.pathStyle)) : undefined,
     });
     // Blocked last tick already: idle neighbours (parked creeps, healers shadowing this one) step aside.
     if (stuckFor >= 1) shoveIdleNeighbours(creep);
@@ -534,6 +535,49 @@ function travel(creep, target, opts) {
         heap.noPath[key] = 0;
     }
     return res;
+}
+
+/** A fighting creep (config.trace.roles): its path is drawn in the war colour and its goal is traced. */
+function fighter(creep) {
+    const roles = config.trace && config.trace.roles;
+    return !!(roles && creep.memory && roles.indexOf(creep.memory.role) !== -1);
+}
+
+/** Where the creep is going or what it is hitting this tick (drawn by traces()). */
+function aim(creep, pos) {
+    const g = heap.goals || (heap.goals = {});
+    g[creep.name] = { x: pos.x, y: pos.y, r: pos.roomName, t: Game.time };
+}
+
+/**
+ * Every tick, a line from each fighting creep to its goal (config.trace): in the creep's room
+ * when the goal is in the same room, and on the world map (Game.map.visual) always, so a
+ * squad crossing the map shows where it is headed. A goal not renewed for `keep` ticks (a
+ * creep waiting at the rally point) is still drawn; an older one is dropped.
+ */
+function traces() {
+    const t = config.trace;
+    if (!config.visuals || !t || !t.roles || !heap.goals) return;
+    const mapVisual = t.map && Game.map && Game.map.visual;
+    for (const name in heap.goals) {
+        const g = heap.goals[name];
+        const creep = Game.creeps[name];
+        if (!creep || Game.time - g.t > (t.keep || 50)) {
+            delete heap.goals[name];
+            continue;
+        }
+        if (!fighter(creep) || creep.spawning) continue;
+        const goal = new RoomPosition(g.x, g.y, g.r);
+        if (goal.roomName === creep.pos.roomName) {
+            if (!creep.pos.isEqualTo(goal)) {
+                creep.room.visual.line(creep.pos, goal, t.style);
+                creep.room.visual.circle(goal, t.goalStyle);
+            }
+        } else {
+            creep.room.visual.text('\u2192 ' + goal.roomName, creep.pos.x, creep.pos.y - 0.6, t.textStyle);
+        }
+        if (mapVisual && !creep.pos.isEqualTo(goal)) mapVisual.line(creep.pos, goal, t.mapStyle);
+    }
 }
 
 /**
@@ -610,6 +654,7 @@ function forgetCreep(name) {
     delete heap.noPath[name];
     delete heap.idleAt[name];
     delete heap.way[name];
+    if (heap.goals) delete heap.goals[name];
     if (heap.stood) delete heap.stood[name];
     if (heap.swapped) delete heap.swapped[name];
 }
@@ -656,6 +701,9 @@ module.exports = {
     isKeeperRoom,
     routeMatrix,
     travel,
+    aim,
+    traces,
+    fighter,
     roomRoute,
     settle,
     park,

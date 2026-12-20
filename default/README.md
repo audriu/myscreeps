@@ -327,7 +327,17 @@ RANGED_ATTACK boosts loaded at all times, and `boost: true` adds MOVE and
 second loads within a few hundred ticks. Check the stock first (see
 [Boosted soldiers](#boosted-soldiers-memorywarboost)).
 
-`warStatus()` in the console prints the war at a glance: the switches, the
+**Traces**: every soldier, defender, guard and escort (`config.trace.roles`)
+shows where it is going, every tick: its path in red (`pathStyleWar`) while
+it walks, a thin red line to its goal (the tile it walks to, the creep or
+wall it hits) with a ring on the goal when that is in the same room, a
+`→ ROOM` label over it when the goal is in another room, and on the world
+map a line from every fighter to its goal, so a squad crossing the map shows
+where it is headed. A creep standing at the rally point keeps its last goal
+for `trace.keep` (50) ticks. `config.trace.map = false` leaves the world map
+out; `config.visuals = false` draws nothing.
+
+`warStatus()` (or `warState()`) in the console prints the war at a glance: the switches, the
 phase (mustering, gathering, attacking, holding after safe mode, cleared), the target (owner,
 towers' energy, targets left), soldiers by kind (count, body size, time to
 live) and where they are, and per room what it wants and has of each kind,
@@ -2036,6 +2046,7 @@ Status:
 ```js
 warStatus()                           // war at a glance: switches, phase, target, soldiers by kind and place,
                                       // per room want/have, what is spawning, the next body, last soldiers created
+warState()                            // the same (alias)
 Game.gcl.level                        // room slots; the 100-tick summary shows rooms=owned/GCL
 _.filter(Game.creeps, c => c.memory.role === 'soldier').length
 _.filter(Game.creeps, c => c.memory.role === 'unclaimer').map(c => c.name + ' ' + c.pos)
@@ -2051,4 +2062,4 @@ Game.rooms.E11N36.controller.safeMode // ticks of safe mode left in the target (
 planner intervals, the `nuker` block (see [Nukers](#settings-confignuker)), the `power` block (see [Power](#settings-configpower)), the `market` block (see [Market](#settings-configmarket)), `pixels`, `signature` (written on every controller a
 claimer, reserver, unclaimer or upgrader stands next to, unless it already
 carries ours), path visuals (`pathStyle`,
-`pathStyleWar`) and the `war` block (see [War settings](#settings-configwar)).
+`pathStyleWar`), the traces of fighting creeps (`trace`, below) and the `war` block (see [War settings](#settings-configwar)).

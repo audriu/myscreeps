@@ -21,6 +21,19 @@ module.exports = {
     // Draw each walking creep's path ahead of it (needs visuals). Soldiers use pathStyleWar.
     pathStyle: { stroke: '#ffffff', opacity: 0.25, lineStyle: 'dashed', strokeWidth: 0.1 },
     pathStyleWar: { stroke: '#ff3333', opacity: 0.5, lineStyle: 'dashed', strokeWidth: 0.15 },
+    // Fighting creeps (these roles) get their path in pathStyleWar and, every tick, a line to
+    // their goal (where they walk or what they hit): in their room when the goal is there
+    // (with a ring on it, else a "-> ROOM" label over the creep) and on the world map.
+    // A goal not renewed is still drawn for `keep` ticks (a creep waiting at the rally point).
+    trace: {
+        roles: ['soldier', 'defender', 'guard', 'escort'],
+        keep: 50,
+        map: true,
+        style: { color: '#ff3333', opacity: 0.35, width: 0.08 },
+        goalStyle: { radius: 0.35, fill: 'transparent', stroke: '#ff3333', strokeWidth: 0.08, opacity: 0.5 },
+        textStyle: { color: '#ff6666', font: 0.4, opacity: 0.7 },
+        mapStyle: { color: '#ff3333', opacity: 0.4, width: 0.5 },
+    },
     // Console summary interval (ticks).
     logEvery: 100,
     // Generate pixels when the bucket is full and average CPU is comfortable.

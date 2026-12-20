@@ -1765,6 +1765,7 @@ function fightOnTheWay(creep, healer) {
  * reached or hit.
  */
 function engage(creep, target, noBreach) {
+    util.aim(creep, target.pos);
     const melee = util.countParts(creep, ATTACK) > 0;
     const ranged = util.countParts(creep, RANGED_ATTACK) > 0;
     const range = creep.pos.getRangeTo(target);
@@ -1865,6 +1866,7 @@ function siege(creep, pool) {
     const ranged = creep.getActiveBodyparts(RANGED_ATTACK) > 0;
     const reach = melee ? 1 : 3;
     const aim = w.barrier || w.goal;
+    util.aim(creep, aim.pos);
     const range = creep.pos.getRangeTo(aim);
     // A wall beside a soldier is hit on the way to the one being broken, and by one stuck in a
     // queue: it costs nothing and widens the gap.

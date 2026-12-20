@@ -362,4 +362,5 @@ node tools/sim/run.js default $ROOMS 600 --data=$D --war=W50N21:1 --go --quiet
 
 The summary line reports exceptions, average/max milliseconds per tick,
 Memory size and counters (harvested, upgraded, built, blocked moves, path
-searches).
+searches; `mapLines`: lines drawn on `Game.map.visual`, which draws nothing
+here, e.g. the traces of fighting creeps).

@@ -23,6 +23,7 @@ const market = require('market');
 
 // Console commands (globals survive until the next code reload, so set them on every load).
 global.warStatus = () => war.report();
+global.warState = global.warStatus;
 
 function guard(label, fn) {
     try {
@@ -115,6 +116,7 @@ module.exports.loop = function () {
         }
     }
 
+    guard('traces', () => util.traces());
     guard('power', () => power.run());
     guard('empire', () => empire.run());
     if (Game.time % 5 === 0) guard('observe', () => empire.observe());
