@@ -537,6 +537,8 @@ module.exports = {
         // down with attackController (a tick per CLAIM part every tick), then claims.
         lockClaims: 25,         // CLAIM parts of such a claimer at most (650 energy each with its MOVE)
         lockMargin: 2,          // parts on top of what the reservation needs: the holder's reserver adds a tick per CLAIM part
+        rankEvery: 1000,        // ticks between refreshes of Memory.empire.rank while no GCL slot is free
+        rankShow: 8,            // rooms listed there, best first
     },
 
     // Rooms whose controller was lost while our buildings still stand are
@@ -545,7 +547,11 @@ module.exports = {
         enabled: true,
         minStructures: 5,       // without a surviving spawn, this many owned structures still qualify
         spawnerMinRcl: 3,       // a claimer costs 650 energy
-        maxLinearDistance: 3,   // a CLAIM creep lives 600 ticks
+        // Rooms of road at most from the room that sends the claimer (a CLAIM creep lives 600 ticks,
+        // a room takes it about 50); the ranking takes 40 a room off beyond the first. 3 until
+        // 2026-12-20, which left W42N29 (our spawn, 30 extensions, 2 towers, a storage) out: 6 rooms
+        // from W46N29, its only way in being the highway.
+        maxLinearDistance: 6,
         retry: 20000,           // ticks before a timed-out reclaim is tried again
     },
 

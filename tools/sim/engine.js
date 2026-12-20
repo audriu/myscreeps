@@ -640,6 +640,9 @@ class Creep extends RoomObject {
         if (!this.pos.isNearTo(ctrl)) return C.ERR_NOT_IN_RANGE; if (!this.getActiveBodyparts('claim')) return C.ERR_NO_BODYPART;
         // Owned, or locked by somebody else's reservation: not a controller that can be claimed.
         if (ctrl.owner || (ctrl.reservation && ctrl.reservation.username !== MY_NAME)) return C.ERR_INVALID_TARGET;
+        // Like the game: no more rooms than the GCL level (a claimer already on its way when the
+        // last slot was taken used to claim one more here).
+        if (Object.keys(W.rooms).filter(n => W.rooms[n].controller && W.rooms[n].controller.my).length >= W.gcl) return C.ERR_GCL_NOT_ENOUGH;
         ctrl.reservation = undefined; ctrl.my = true; ctrl.level = 1; ctrl.owner = { username: MY_NAME }; ctrl.ticksToDowngrade = 20000;
         W.logs.push('CLAIMED ' + ctrl.pos.roomName + ' at ' + W.time + ' by ' + this.name);
         return C.OK;

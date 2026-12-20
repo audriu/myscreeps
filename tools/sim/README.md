@@ -155,7 +155,9 @@ claim gets in (the worst case of the game's race; `RESERVED AGAIN` in the
 events, `retaken` in the stats). Killed, it comes back 300 ticks later on a
 free tile next to the controller (`RESERVER of ... died`). `claimController`
 returns `ERR_INVALID_TARGET` on a controller that is owned or reserved by
-somebody else, and a claim is listed in the events (`CLAIMED ROOM at TICK`).
+somebody else, `ERR_GCL_NOT_ENOUGH` when we already own `--gcl` rooms (a
+claimer still on its way when the last slot was taken claimed one more
+until 2026-12-20), and a claim is listed in the events (`CLAIMED ROOM at TICK`).
 
 `--raid=ROOM:TICK:OWNER:BODIES[:X,Y[:GX,GY]]` (repeatable) walks creeps of
 another player into a room at `TICK`, next to `X,Y` when given (else at the

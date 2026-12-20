@@ -203,9 +203,11 @@ modules from the branch first; `main.js` only requires the modules listed below.
   RCL 8 with everybody's spare energy (`Memory.empire.focus`, see
   [Upgrade focus](#upgrade-focus)); owned rooms without a spawn get
   helper workers (three from an RCL4+ room within 3 rooms, otherwise one from
-  any room with a working spawn); lost rooms that still hold our spawn are claimed back first;
-  claiming is gated (all rooms RCL3+, an RCL5+ funder with a working spawn, CPU bucket high)
-  and picks 2-source rooms next to owned ones, our own remotes included;
+  any room with a working spawn); a free GCL slot goes to the best room of one ranking
+  (`Memory.empire.rank`): lost rooms that still hold our buildings and 2-source rooms near
+  ours (our own remotes included), scored alike on sources, what our buildings there are
+  worth, road, neighbours, enemies, free remotes, mineral and ground; new rooms are gated
+  (all rooms RCL3+, an RCL5+ funder with a working spawn, CPU bucket high);
   `Memory.empire.claimNext` names the room the next free slot goes to. When GCL is full a lost room
   cannot be reclaimed: the console warns every 1000 ticks, and
   `Memory.empire.release = 'W1N1'` gives a room up (unclaimed, never retaken)
@@ -2013,8 +2015,9 @@ it:
 
 1. **Target**: either yours (above) or picked automatically every 20 ticks
    (see [Automatic expansion](#automatic-expansion)). A running claim is
-   kept until it ends; when picking a new one, lost rooms that still hold
-   our buildings come before new rooms (reclaim).
+   kept until it ends; a new one is the best room of the ranking, lost rooms
+   with our buildings (reclaim) and new rooms alike (see
+   [The ranking](#the-ranking-memoryempirerank)).
 2. **Claimer**: the `from` room spawns one CLAIM+MOVE creep (650 energy, so
    RCL3+) at priority 510 (reclaims 520), before its upgraders (500); it was
    320 and 450 before 2026-12-20. It signs its home controller with
@@ -2177,16 +2180,60 @@ Every 20 ticks with no claim running, all gates passed and a free slot:
 - **Scouting**: candidates without intel younger than 30000 ticks are queued
   (`Memory.empire.scoutQueue`, up to 12) and a 1-MOVE scout from the first
   funder visits them. Each room is queued at most once per 5000 ticks.
-- **Score**: `sources × 100 − distance × 50 + owned neighbours × 20`, 30
-  more for a room we reserve ourselves (one of our remotes: its roads and
-  containers stand, and its reserver keeps the controller ours to claim);
-  only 2-source rooms with a free controller qualify. The best one becomes
-  `Memory.empire.claim` (`Expansion target: W48N24 (from W49N25)`). Until
-  2026-12-20 our own reservation counted like anybody's and every
-  reserved remote was left out: the 2-source rooms next to ours (W45N28,
-  W47N23, W47N28, W47N34, W53N26) are nearly all our remotes. A funder
-  needed 50k in its storage, which on 2026-12-20 no room had: every room
-  upgrades what it gets. A free slot would have stayed free.
+- **Ranking**: the qualifying rooms (2 sources, a free controller, nobody
+  else's reservation) and the lost rooms with our buildings are scored
+  alike, see [The ranking](#the-ranking-memoryempirerank). The best becomes
+  `Memory.empire.claim` (`Expansion target: W45N28 223 from W46N28 (1 room):
+  src 200, near 20, ...`, or `Reclaiming W47N28 ...`). A lost room needs none
+  of the gates above. Until 2026-12-20 our own reservation counted like
+  anybody's and every reserved remote was left out: the 2-source rooms next
+  to ours (W45N28, W47N23, W47N28, W47N34, W53N26) are nearly all our
+  remotes. A funder needed 50k in its storage, which on 2026-12-20 no room
+  had: every room upgrades what it gets. A free slot would have stayed free.
+
+### The ranking (`Memory.empire.rank`)
+
+Every room the next GCL slot could go to gets one score, about 100 a
+source. Before 2026-12-20 a lost room always came first, whatever it held
+(W47N28: a spawn and 5 extensions), and new rooms were scored on sources,
+distance and our neighbours only; W42N29 (our spawn, 30 extensions, 2
+towers, a storage, 2 links) was not considered at all, being 6 rooms of road
+from W46N29.
+
+| Part | Points |
+|---|---|
+| `src` | 100 a source |
+| `built` | our buildings still standing there (lost rooms): 1 per 1000 energy they cost to build, ramparts not counted, and 60 more for a spawn (the room restarts at once, no helpers walk there) |
+| `road` | −40 a room of road beyond the first from the room that sends the claimer, −60 without a spawn there (helpers walk the same road) |
+| `near` | 20 a room of ours next to it, three at most |
+| `ours` | 20 for our own reservation (its roads and containers stand) |
+| `foes` | another player's room next to it (diagonals too): −(40 + 15 a tower), half that two rooms off; −30 for armed creeps of theirs seen in it or next door |
+| `remotes` | 15 a source in the rooms next to it that nobody mines or holds (60 at most) |
+| `mineral` | 50 for a mineral none of our rooms has, 25 if one room has it, 10 if two |
+| `ground` | −80 × its swamp share, −1 per 3 open exit tiles (40 at most), −60 when under 60 tiles have a 5x5 patch of open ground around them (−20 under 150) |
+
+The list is refreshed every `expansion.rankEvery` (1000) ticks while the
+GCL is full and on every pick; the best `rankShow` (8) are kept in
+`Memory.empire.rank`. On 2026-12-20 it read (live intel, simulator):
+
+```
+W47N28 328 from W46N28 (1 room), reclaim: src 200, built 90, near 40, ours 20, ground -22
+W45N28 223 from W46N28 (1 room): src 200, near 20, ours 20, foes -20, remotes 15, mineral 10, ground -22
+W42N29 165 from W46N28 (5 rooms), reclaim: src 200, built 215, road -160, foes -83, remotes 15, mineral 10, ground -32
+W53N26 120 from W51N26 (2 rooms): src 200, road -60, ours 20, ground -40
+W47N23 73 from W47N24 (1 room): src 200, near 20, ours 20, foes -130, ground -37
+W47N34 -23 from W47N32 (2 rooms): src 200, road -60, ours 20, foes -160, ground -23
+```
+
+```js
+Memory.empire.rank.top.join('\n')      // the ranking, best first, with what each part added
+delete Memory.empire.rank              // refresh it on the next pass (within 20 ticks)
+Memory.empire.claimNext = 'W42N29'     // overrule it for the next slot
+Memory.empire.abandoned.W47N23 = Game.time   // keep a room out of it
+```
+
+The mineral of a room nobody holds comes from its intel (`mt`, recorded
+since 2026-12-20, so older intel scores it 0 until the room is seen again).
 
 Which scouted rooms would qualify:
 
@@ -2196,7 +2243,7 @@ Object.keys(Memory.empire.intel).filter(n => {
     const i = Memory.empire.intel[n];
     return i.ctrl && !i.owner && (!i.reserved || i.reserved === me) && !i.keeper && !i.towers && i.sources >= 2;
 })
-Memory.empire.intel.W48N25            // { t, sources, ctrl, owner, reserved, level, towers, keeper }
+Memory.empire.intel.W48N25            // { t, sources, ctrl, owner, reserved, level, towers, keeper, mt }
 ```
 
 ### Stopping and steering
@@ -2243,8 +2290,9 @@ Email: `Claimed room …`.
 | `expansion.helperMinRcl`, `minHelpers` | 4, 1 | RCL a room needs to send the full team; workers sent otherwise |
 | `expansion.claimTimeout` | 4000 | ticks before a claim is dropped and blacklisted |
 | `expansion.lockClaims`, `lockMargin` | 25, 2 | claimer against somebody else's reservation: CLAIM parts at most; parts on top of what the reservation needs |
+| `expansion.rankEvery`, `rankShow` | 1000, 8 | ticks between refreshes of `Memory.empire.rank` while the GCL is full; rooms kept there |
 | `reclaim.minStructures` | 5 | owned structures that make a spawnless lost room worth reclaiming |
-| `reclaim.spawnerMinRcl`, `maxLinearDistance` | 3, 3 | who sends the reclaim claimer, and from how far |
+| `reclaim.spawnerMinRcl`, `maxLinearDistance` | 3, 6 | who sends the reclaim claimer, and from how many rooms of road at most (3 before 2026-12-20; the ranking's `road` part weighs the distance now) |
 | `reclaim.retry` | 20000 | ticks before a timed-out reclaim is tried again |
 
 ## Files
@@ -2301,6 +2349,7 @@ Memory.empire.focus = 'W46N29'        // push this room to RCL 8 with every room
 delete Memory.empire.focus            // stop the upgrade focus
 Memory.empire.release = 'E11N39'      // give a room up when GCL is full so a lost room can be reclaimed
 delete Memory.empire.abandoned.E11N39 // allow a released room to be taken again
+Memory.empire.rank.top.join('\n')     // where the next free GCL slot goes, best first, with the score's parts
 Memory.empire                         // claim target, scout queue, blacklist, abandoned rooms
 ```
 

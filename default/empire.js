@@ -119,6 +119,8 @@ function record(room, force) {
         if (ctrl.reservation) intel.resTicks = ctrl.reservation.ticksToEnd;
     }
     if (hostile.some(s => s.structureType === STRUCTURE_INVADER_CORE)) intel.core = true;
+    const mineral = room.find(FIND_MINERALS)[0];
+    if (mineral) intel.mt = mineral.mineralType;   // for the expansion ranking (scoreRoom)
     // A keeper room: its mineral and lairs, for keeper mining (keeper.js).
     if (intel.keeper) {
         const min = room.find(FIND_MINERALS)[0];
@@ -395,14 +397,14 @@ function nearestByRoute(target, pred, maxHops) {
  * Rooms whose controller we lost while our buildings still stand. We keep
  * vision through the structures, so no scouting or funding gate applies: a
  * claimer costs 650 energy and the room restarts on its own (re-activated)
- * spawn. pickReclaim returns the best candidate (or null); planReclaim sets
- * e.claim from it and returns true when a target was picked.
+ * spawn. Returned as entries for rankRooms, with what our buildings there cost
+ * to build (`value`).
  */
-function pickReclaim(e) {
+function lostRooms(e) {
     const cfg = config.reclaim;
-    if (!cfg || !cfg.enabled) return null;
+    if (!cfg || !cfg.enabled) return [];
     const me = myUsername();
-    let best = null;
+    const out = [];
     for (const name in Game.rooms) {
         const room = Game.rooms[name];
         const ctrl = room.controller;
@@ -413,7 +415,11 @@ function pickReclaim(e) {
         if (!roomStatusOk(name)) continue;
         const mine = room.find(FIND_MY_STRUCTURES);
         let spawns = 0;
-        for (let i = 0; i < mine.length; i++) if (mine[i].structureType === STRUCTURE_SPAWN) spawns++;
+        let value = 0;
+        for (let i = 0; i < mine.length; i++) {
+            if (mine[i].structureType === STRUCTURE_SPAWN) spawns++;
+            if (mine[i].structureType !== STRUCTURE_RAMPART) value += CONSTRUCTION_COST[mine[i].structureType] || 0;
+        }
         if (!spawns && mine.length < cfg.minStructures) continue;
         if (room.find(FIND_HOSTILE_STRUCTURES, { filter: s => s.structureType === STRUCTURE_INVADER_CORE }).length) continue;
         if (room.find(FIND_HOSTILE_CREEPS).length) continue;
@@ -422,19 +428,195 @@ function pickReclaim(e) {
             return s.activeSpawns.length > 0 && s.rcl >= cfg.spawnerMinRcl && !s.hostiles.length;
         }, cfg.maxLinearDistance);
         if (!from) continue;
-        const score = spawns * 100 + mine.length - from.hops * 50;
-        if (!best || score > best.score) best = { score, name, from: from.room.name, spawns, n: mine.length };
+        const mineral = room.find(FIND_MINERALS)[0];
+        out.push({
+            name, from: from.room.name, hops: from.hops, reclaim: true, spawns, n: mine.length, value,
+            sources: room.find(FIND_SOURCES).length, mineral: mineral ? mineral.mineralType : null, ours: !!ctrl.reservation,
+        });
     }
-    return best;
+    return out;
 }
 
-function planReclaim(e) {
-    const best = pickReclaim(e);
-    if (!best) return false;
-    e.claim = { target: best.name, from: best.from, t: Game.time, reclaim: true, announced: true };
-    util.log('Reclaiming ' + best.name + ' (' + best.spawns + ' spawn(s), ' + best.n + ' structures) from ' + best.from);
-    Game.notify('Reclaiming lost room ' + best.name + ' from ' + best.from);
-    return true;
+/**
+ * Rooms nobody holds near our funders (exits of funders and their exits), as
+ * rank entries; rooms without fresh intel go to `needScout`. Only rooms with
+ * two sources, no owner, no keepers, no armed towers and nobody else's
+ * reservation qualify. Ours does: the 2-source rooms next to ours are nearly
+ * all our own remotes (five on 2026-12-20), and they used to be left out like
+ * anybody's.
+ */
+function newRooms(e, states) {
+    const cfg = config.expansion;
+    const out = { list: [], needScout: [], funders: [] };
+    const funders = out.funders = states.filter(s => s.activeSpawns.length && s.rcl >= cfg.funderMinRcl && !s.bootstrap &&
+        s.storage && (s.storage.store[RESOURCE_ENERGY] || 0) >= cfg.funderMinStorage && !s.hostiles.length);
+    if (!funders.length) return out;
+    const isFunder = {};
+    for (let i = 0; i < funders.length; i++) isFunder[funders[i].name] = true;
+    const candidates = {};
+    for (let i = 0; i < funders.length; i++) {
+        const first = util.exitRooms(funders[i].name);
+        for (let a = 0; a < first.length; a++) {
+            candidates[first[a]] = true;
+            if (cfg.maxLinearDistance >= 2) {
+                const second = util.exitRooms(first[a]);
+                for (let b = 0; b < second.length; b++) candidates[second[b]] = true;
+            }
+        }
+    }
+    const me = util.myName();
+    for (const name in candidates) {
+        if (util.isOwned(name)) continue;
+        if (e.abandoned[name]) continue;
+        if (e.blacklist[name] && Game.time - e.blacklist[name] < 20000) continue;
+        if (!roomStatusOk(name)) continue;
+        const intel = e.intel[name];
+        if (!intel || Game.time - intel.t > 30000) {
+            out.needScout.push(name);
+            continue;
+        }
+        if (!intel.ctrl || intel.owner || intel.keeper || intel.towers || intel.core) continue;
+        const ours = intel.reserved === me;
+        if (intel.reserved && !ours) continue;
+        if (intel.sources < 2) continue;
+        const from = nearestByRoute(name, r => !!isFunder[r.name], cfg.maxLinearDistance + 1);
+        if (!from) continue;
+        out.list.push({ name, from: from.room.name, hops: from.hops, sources: intel.sources, mineral: intel.mt || null, ours });
+    }
+    return out;
+}
+
+/** Wall share, swamp share of the open ground, open exit tiles and room to build, per room (kept on the heap). */
+function groundOf(name) {
+    const h = util.heap.ground || (util.heap.ground = {});
+    if (h[name]) return h[name];
+    const t = util.terrain(name);
+    // Prefix sums of walls, for "no wall within 2 tiles" (a 5x5 patch: room for a spawn and its ring).
+    const S = new Int32Array(51 * 51);
+    let wall = 0;
+    let swamp = 0;
+    for (let y = 0; y < 50; y++) {
+        let row = 0;
+        for (let x = 0; x < 50; x++) {
+            const v = t.get(x, y);
+            const w = v & TERRAIN_MASK_WALL ? 1 : 0;
+            if (w) wall++;
+            else if (v & TERRAIN_MASK_SWAMP) swamp++;
+            row += w;
+            S[(y + 1) * 51 + x + 1] = S[y * 51 + x + 1] + row;
+        }
+    }
+    let exits = 0;
+    for (let i = 1; i < 49; i++) {
+        if (!(t.get(i, 0) & TERRAIN_MASK_WALL)) exits++;
+        if (!(t.get(i, 49) & TERRAIN_MASK_WALL)) exits++;
+        if (!(t.get(0, i) & TERRAIN_MASK_WALL)) exits++;
+        if (!(t.get(49, i) & TERRAIN_MASK_WALL)) exits++;
+    }
+    let open = 0;
+    for (let y = 5; y <= 44; y++) {
+        for (let x = 5; x <= 44; x++) {
+            const walls = S[(y + 3) * 51 + x + 3] - S[(y - 2) * 51 + x + 3] - S[(y + 3) * 51 + x - 2] + S[(y - 2) * 51 + x - 2];
+            if (!walls) open++;
+        }
+    }
+    return (h[name] = { swamp: swamp / Math.max(1, 2500 - wall), exits, open });
+}
+
+/**
+ * Score one rank entry (`c.score`, and `c.parts`: what each thing added). About 100 is a source:
+ *   src     100 per source
+ *   built   our buildings still standing there, a point per 1000 energy they cost to build,
+ *           and 60 for a spawn (the room restarts at once, no helpers walk there)
+ *   road    -40 per room of road beyond the first from the room that sends the claimer, -60
+ *           without a spawn there (helpers walk the same road and build it)
+ *   near    20 per room of ours next to it (help, defence, short haul), three at most
+ *   ours    20 for our own reservation (roads and containers stand, nobody contests it)
+ *   foes    other players' rooms around it: -(40 + 15 a tower) next door, half that two rooms
+ *           off; -30 for armed creeps of theirs seen in it or next door
+ *   remotes 15 per source in rooms next to it that nobody mines yet (60 at most)
+ *   mineral 50 for a mineral none of our rooms has, 25 for one only one room has, 10 for two
+ *   ground  swamp (-80 for all swamp), open exit tiles (-1 per 3, -40 at most) and a cramped
+ *           room (-60 under 60 tiles with a 5x5 patch of open ground around them, -20 under 150)
+ */
+function scoreRoom(e, c, minerals) {
+    const me = util.myName();
+    const p = {};
+    p.src = (c.sources || 0) * 100;
+    p.built = c.reclaim ? Math.round((c.value || 0) / 1000) + (c.spawns ? 60 : 0) : 0;
+    p.road = -Math.max(0, c.hops - 1) * (c.spawns ? 40 : 60);
+    const exits = util.exitRooms(c.name);
+    let near = 0;
+    let free = 0;
+    let armed = (e.intel[c.name] && e.intel[c.name].armed) ? 1 : 0;
+    for (let i = 0; i < exits.length; i++) {
+        const n = exits[i];
+        if (util.isOwned(n)) {
+            near++;
+            continue;
+        }
+        const it = e.intel[n];
+        if (!it) continue;
+        if (it.armed) armed++;
+        if (it.ctrl && !it.owner && !it.reserved && !it.keeper && !it.towers && !it.core && roomStatusOk(n)) free += it.sources || 0;
+    }
+    p.near = 20 * Math.min(3, near);
+    p.ours = c.ours ? 20 : 0;
+    let foes = armed ? -30 : 0;
+    const xy = worldXY(c.name);
+    if (xy) {
+        for (let dx = -2; dx <= 2; dx++) {
+            for (let dy = -2; dy <= 2; dy++) {
+                if (!dx && !dy) continue;
+                const it = e.intel[worldName(xy.x + dx, xy.y + dy)];
+                if (!it || !it.owner || it.owner === me || it.owner === 'Invader' || !it.level) continue;
+                const hit = 40 + 15 * (it.towers || 0);
+                foes -= Math.max(Math.abs(dx), Math.abs(dy)) === 1 ? hit : Math.round(hit / 2);
+            }
+        }
+    }
+    p.foes = foes;
+    p.remotes = 15 * Math.min(4, free);
+    const have = c.mineral ? (minerals[c.mineral] || 0) : 3;
+    p.mineral = have === 0 ? 50 : have === 1 ? 25 : have === 2 ? 10 : 0;
+    const g = groundOf(c.name);
+    p.ground = -Math.round(g.swamp * 80) - Math.min(40, Math.round(g.exits / 3)) - (g.open < 60 ? 60 : g.open < 150 ? 20 : 0);
+    let score = 0;
+    for (const k in p) score += p[k];
+    c.score = score;
+    c.parts = p;
+    return c;
+}
+
+/** 'W1N1 352 from W2N1 (1 room), reclaim: src 200, built 90, ...' (the parts that count). */
+function rankText(c) {
+    const parts = [];
+    for (const k in c.parts) if (c.parts[k]) parts.push(k + ' ' + c.parts[k]);
+    return c.name + ' ' + c.score + ' from ' + c.from + ' (' + c.hops + (c.hops === 1 ? ' room' : ' rooms') + ')' +
+        (c.reclaim ? ', reclaim' : '') + ': ' + parts.join(', ');
+}
+
+/**
+ * Every room the next GCL slot could go to, best first: lost rooms with our buildings
+ * (reclaim) and rooms nobody holds near our funders, scored alike (scoreRoom). The best
+ * few are kept readable in Memory.empire.rank ({ t, top: [text] }).
+ */
+function rankRooms(e, states) {
+    const list = lostRooms(e);
+    const fresh = newRooms(e, states);
+    for (let i = 0; i < fresh.list.length; i++) {
+        if (!list.some(c => c.name === fresh.list[i].name)) list.push(fresh.list[i]);
+    }
+    const minerals = {};
+    const owned = util.ownedRooms();
+    for (let i = 0; i < owned.length; i++) {
+        const m = owned[i].find(FIND_MINERALS)[0];
+        if (m) minerals[m.mineralType] = (minerals[m.mineralType] || 0) + 1;
+    }
+    for (let i = 0; i < list.length; i++) scoreRoom(e, list[i], minerals);
+    list.sort((a, b) => b.score - a.score);
+    e.rank = { t: Game.time, top: list.slice(0, config.expansion.rankShow).map(rankText) };
+    return { list, needScout: fresh.needScout, funders: fresh.funders };
 }
 
 /**
@@ -484,9 +666,10 @@ function planExpansion(wants, states) {
             util.warn('Claim of ' + claimRooms(e.claim) + ' dropped: GCL full (' + owned.length + '/' + Game.gcl.level + ')');
         }
         e.claim = null;
-        // A lost room with our spawn in it stays lost until a slot frees up: say so.
-        if (Game.time % 1000 === 0) {
-            const lost = pickReclaim(e);
+        // The ranking stays readable while no slot is free (Memory.empire.rank), and a lost
+        // room with our spawn in it stays lost until a slot frees up: say so.
+        if (!e.rank || Game.time - e.rank.t >= cfg.rankEvery) {
+            const lost = rankRooms(e, states).list.find(c => c.reclaim);
             if (lost) {
                 util.warn('GCL full (' + owned.length + '/' + Game.gcl.level + '): lost room ' + lost.name + ' (' + lost.spawns +
                     ' spawn(s), ' + lost.n + ' structures) cannot be reclaimed; set Memory.empire.release = \'ROOM\' to give one up');
@@ -506,7 +689,8 @@ function planExpansion(wants, states) {
                 ? 'Reclaimed ' + c.target + '; its spawn restarts the room'
                 : 'Expansion ' + c.target + ' claimed; helpers will build the spawn');
             c.done = (c.done || []).concat(c.target);
-            util.advanceClaim();
+            // The room counts towards the GCL from the next tick on: pick nothing new before then.
+            if (!util.advanceClaim()) return;
         } else if (Game.time - c.t > cfg.claimTimeout) {
             util.warn('Claim of ' + c.target + ' timed out');
             e.blacklist[c.target] = Game.time;
@@ -543,66 +727,20 @@ function planExpansion(wants, states) {
     }
 
     // The room picked from the console for the next free slot (Memory.empire.claimNext) first,
-    // then lost rooms with our buildings; both bypass the gates of the automatic pick.
-    if (claimNext(e, expansionOk) || planReclaim(e)) {
+    // then the best of the ranking (rankRooms): lost rooms with our buildings and rooms nobody
+    // holds, scored alike. Lost rooms bypass the gates of the automatic pick.
+    if (claimNext(e, expansionOk)) {
         wantClaimer(wants, e.claim);
         return;
     }
-
-    if (!expansionOk) {
-        e.claim = null;
-        return;
-    }
-    if (Game.cpu.bucket < cfg.minBucket) return;
-
-    const funders = states.filter(s => s.activeSpawns.length && s.rcl >= cfg.funderMinRcl && !s.bootstrap &&
-        s.storage && (s.storage.store[RESOURCE_ENERGY] || 0) >= cfg.funderMinStorage && !s.hostiles.length);
-    if (!funders.length) return;
-
-    // Candidate rooms: exits of funders (and their exits), not owned, not bad.
-    const candidates = {};
-    for (let i = 0; i < funders.length; i++) {
-        const first = util.exitRooms(funders[i].name);
-        for (let a = 0; a < first.length; a++) {
-            candidates[first[a]] = funders[i].name;
-            if (cfg.maxLinearDistance >= 2) {
-                const second = util.exitRooms(first[a]);
-                for (let b = 0; b < second.length; b++) if (!candidates[second[b]]) candidates[second[b]] = funders[i].name;
-            }
-        }
-    }
-    const scored = [];
-    const needScout = [];
-    const me = util.myName();
-    for (const name in candidates) {
-        if (util.isOwned(name)) continue;
-        if (e.abandoned[name]) continue;
-        if (e.blacklist[name] && Game.time - e.blacklist[name] < 20000) continue;
-        if (!roomStatusOk(name)) continue;
-        const intel = e.intel[name];
-        if (!intel || Game.time - intel.t > 30000) {
-            needScout.push(name);
-            continue;
-        }
-        if (!intel.ctrl || intel.owner || intel.keeper || intel.towers) continue;
-        // Somebody else's reservation keeps the controller locked. Ours does not: the 2-source
-        // rooms next to ours are nearly all our own remotes (five on 2026-12-20), and they
-        // used to be left out like anybody's.
-        const ours = intel.reserved === me;
-        if (intel.reserved && !ours) continue;
-        if (intel.sources < 2) continue;
-        const dist = util.roomDistance(candidates[name], name);
-        let adjacentOwned = 0;
-        const exits = util.exitRooms(name);
-        for (let i = 0; i < exits.length; i++) if (util.isOwned(exits[i])) adjacentOwned++;
-        scored.push({ name, from: candidates[name], score: intel.sources * 100 - dist * 50 + adjacentOwned * 20 + (ours ? 30 : 0) });
-    }
-
-    if (needScout.length) {
+    const ranked = rankRooms(e, states);
+    const newOk = expansionOk && Game.cpu.bucket >= cfg.minBucket;
+    const funders = ranked.funders;
+    if (newOk && ranked.needScout.length && funders.length) {
         e.scoutAt = e.scoutAt || {};
         let queued = 0;
-        for (let i = 0; i < needScout.length; i++) {
-            const name = needScout[i];
+        for (let i = 0; i < ranked.needScout.length; i++) {
+            const name = ranked.needScout[i];
             // One attempt per room per 5000 ticks: unreachable rooms must not eat scouts forever.
             if (e.scoutAt[name] && Game.time - e.scoutAt[name] < 5000) continue;
             if (e.scoutQueue.indexOf(name) === -1 && e.scoutQueue.length < 12) {
@@ -621,10 +759,20 @@ function planExpansion(wants, states) {
             });
         }
     }
-    if (!scored.length) return;
-    scored.sort((a, b) => b.score - a.score);
-    e.claim = { target: scored[0].name, from: scored[0].from, t: Game.time, announced: true };
-    util.log('Expansion target: ' + scored[0].name + ' (from ' + scored[0].from + ')');
+    const pick = ranked.list.find(c => c.reclaim || newOk);
+    if (!pick) {
+        e.claim = null;
+        return;
+    }
+    e.claim = { target: pick.name, from: pick.from, t: Game.time, announced: true };
+    if (pick.reclaim) {
+        e.claim.reclaim = true;
+        util.log('Reclaiming ' + pick.name + ' (' + pick.spawns + ' spawn(s), ' + pick.n + ' structures): ' + rankText(pick));
+        Game.notify('Reclaiming lost room ' + pick.name + ' from ' + pick.from);
+    } else {
+        util.log('Expansion target: ' + rankText(pick));
+    }
+    wantClaimer(wants, e.claim);
 }
 
 /** Map coordinates of a room (W and S negative) and back. */
