@@ -91,7 +91,15 @@ function record(room, force) {
     const prev = e.intel[name];
     if (!force && prev && Game.time - prev.t < 200) return;
     const ctrl = room.controller;
-    const hostile = room.find(FIND_HOSTILE_STRUCTURES, { filter: s => s.structureType === STRUCTURE_TOWER || s.structureType === STRUCTURE_INVADER_CORE });
+    const owner = ctrl && ctrl.owner ? ctrl.owner.username : null;
+    // Invader cores, and towers that can fire: a tower works only while its owner holds the
+    // controller (the Invader's own in a stronghold). The towers a player left behind in a
+    // room nobody owns are dead stone: W49N33 (2 sources, 2 such towers, next to two rooms of
+    // ours) was never mined because of them.
+    const hostile = room.find(FIND_HOSTILE_STRUCTURES, {
+        filter: s => s.structureType === STRUCTURE_INVADER_CORE || (s.structureType === STRUCTURE_TOWER && !!s.owner &&
+            (s.owner.username === owner || s.owner.username === 'Invader')),
+    });
     const sources = room.find(FIND_SOURCES);
     const me = util.myName();
     const intel = e.intel[name] = {
@@ -99,7 +107,7 @@ function record(room, force) {
         sources: sources.length,
         src: sources.map(s => ({ id: s.id, x: s.pos.x, y: s.pos.y })),
         ctrl: !!ctrl,
-        owner: ctrl && ctrl.owner ? ctrl.owner.username : null,
+        owner,
         reserved: ctrl && ctrl.reservation ? ctrl.reservation.username : null,
         level: ctrl ? ctrl.level : 0,
         towers: hostile.length,
@@ -148,6 +156,33 @@ function addWant(wants, w) {
  * no room within reach is developed enough to send the full team, any room
  * with a working spawn sends a single worker so the new room never stalls.
  */
+/**
+ * The room that sends a spawnless room its helpers: of the rooms that pass `pred` and lie
+ * within 5 rooms by road, the one with most energy at hand (storage and spawn energy), one
+ * room further by road for every 20k more. The nearest in a straight line used to be taken:
+ * on a claim of W45N28 in the simulator that was W46N27, which could not pay for its own
+ * miners, and the helpers came 1,900 ticks late while W46N28 next door held 43k. (The hub
+ * W46N29 is next to W45N28 too, but its only exit is to the north: four rooms by road.)
+ */
+function helperRoom(target, pred) {
+    let best = null;
+    let bestScore = -Infinity;
+    const rooms = util.ownedRooms();
+    for (let i = 0; i < rooms.length; i++) {
+        const r = rooms[i];
+        if (!pred(r)) continue;
+        const route = util.roomRoute(r.name, target);
+        if (!route || route.length > 5) continue;
+        const s = roomState.get(r);
+        const score = (s.storage ? (s.storage.store[RESOURCE_ENERGY] || 0) : 0) + r.energyAvailable - route.length * 20000;
+        if (score > bestScore) {
+            bestScore = score;
+            best = r;
+        }
+    }
+    return best;
+}
+
 function planHelpers(wants, states) {
     const cfg = config.expansion;
     for (let i = 0; i < states.length; i++) {
@@ -155,7 +190,7 @@ function planHelpers(wants, states) {
         if (st.spawns.length || st.hostiles.length) continue;
         const inReach = r => roomState.get(r).activeSpawns.length > 0 && util.roomDistance(r.name, st.name) <= 3;
         let count = cfg.helpers;
-        let from = util.nearestOwnedRoom(st.name, r => inReach(r) && roomState.get(r).rcl >= cfg.helperMinRcl);
+        let from = helperRoom(st.name, r => inReach(r) && roomState.get(r).rcl >= cfg.helperMinRcl && !roomState.get(r).bootstrap);
         if (!from) {
             // The best developed room in reach, not merely the nearest: a fresh
             // RCL1 neighbour never gets past its own wants to spawn helpers.
@@ -173,7 +208,9 @@ function planHelpers(wants, states) {
             spawnIn: from.name,
             home: st.name,
             count,
-            priority: 300,
+            // Before the upgraders of the room that sends them (500): a new room is the
+            // expansion itself, and three helpers cost 4,500 energy once.
+            priority: 510,
             energyCap: 1500,
         });
     }
@@ -298,7 +335,8 @@ function wantClaimer(wants, c) {
         spawnIn: c.from,
         home: c.from,
         count: 1,
-        priority: c.reclaim ? 450 : 320,
+        // Before upgraders (500): a free GCL slot is worth more than an upgrader spawned sooner.
+        priority: c.reclaim ? 520 : 510,
         memory: { targetRoom: c.target },
         match: { targetRoom: c.target },
     };
@@ -399,12 +437,50 @@ function planReclaim(e) {
     return true;
 }
 
+/**
+ * Memory.empire.claimNext: the room the next free GCL slot goes to ('W1N1', or
+ * { target, from, reclaim }), set while the GCL is still full. A claim made then is dropped
+ * (no slot), and an automatic pick takes the slot within 20 ticks of the new level. Once a
+ * slot is free it becomes Memory.empire.claim, from the given room or the nearest of ours
+ * by road; true when it did. Like any claim it waits while one of our rooms is below
+ * expansion.allRoomsMinRcl or has no spawn, unless reclaim is set.
+ */
+function claimNext(e, expansionOk) {
+    const next = e.claimNext;
+    if (!next) return false;
+    const want = typeof next === 'string' ? { target: next } : next;
+    if (!expansionOk && !want.reclaim) return false;
+    delete e.claimNext;
+    if (!want.target || typeof want.target !== 'string' || util.isOwned(want.target)) {
+        util.warn('Memory.empire.claimNext = ' + JSON.stringify(next) + ' dropped: not a room we could claim');
+        return false;
+    }
+    let from = want.from;
+    if (!from || !util.isOwned(from)) {
+        const near = nearestByRoute(want.target, r => roomState.get(r).activeSpawns.length > 0 && roomState.get(r).rcl >= 3, 10);
+        from = near ? near.room.name : null;
+    }
+    if (!from) {
+        util.warn('Memory.empire.claimNext = ' + JSON.stringify(next) + ' dropped: no room of ours with a spawn within 10 rooms by road');
+        return false;
+    }
+    e.claim = { target: want.target, from, t: Game.time, announced: true };
+    if (want.reclaim) e.claim.reclaim = true;
+    util.log('Claiming ' + want.target + ' from ' + from + ' (Memory.empire.claimNext)');
+    Game.notify('Claiming ' + want.target + ' from ' + from + ': a GCL slot is free');
+    return true;
+}
+
 function planExpansion(wants, states) {
     const e = ensure();
     const cfg = config.expansion;
     const owned = util.ownedRooms();
     if (Game.gcl.level <= owned.length) {
-        if (e.claim) {
+        if (e.claim && util.isOwned(e.claim.target) && !(e.claim.next && e.claim.next.length)) {
+            // The claim took the last slot: it is done, not dropped.
+            util.log(e.claim.reclaim ? 'Reclaimed ' + e.claim.target + '; its spawn restarts the room'
+                : 'Expansion ' + e.claim.target + ' claimed; helpers will build the spawn');
+        } else if (e.claim) {
             util.warn('Claim of ' + claimRooms(e.claim) + ' dropped: GCL full (' + owned.length + '/' + Game.gcl.level + ')');
         }
         e.claim = null;
@@ -466,8 +542,9 @@ function planExpansion(wants, states) {
         }
     }
 
-    // Lost rooms with our buildings come first and bypass the expansion gates.
-    if (planReclaim(e)) {
+    // The room picked from the console for the next free slot (Memory.empire.claimNext) first,
+    // then lost rooms with our buildings; both bypass the gates of the automatic pick.
+    if (claimNext(e, expansionOk) || planReclaim(e)) {
         wantClaimer(wants, e.claim);
         return;
     }
@@ -478,7 +555,7 @@ function planExpansion(wants, states) {
     }
     if (Game.cpu.bucket < cfg.minBucket) return;
 
-    const funders = states.filter(s => s.activeSpawns.length && s.rcl >= cfg.funderMinRcl &&
+    const funders = states.filter(s => s.activeSpawns.length && s.rcl >= cfg.funderMinRcl && !s.bootstrap &&
         s.storage && (s.storage.store[RESOURCE_ENERGY] || 0) >= cfg.funderMinStorage && !s.hostiles.length);
     if (!funders.length) return;
 
@@ -496,6 +573,7 @@ function planExpansion(wants, states) {
     }
     const scored = [];
     const needScout = [];
+    const me = util.myName();
     for (const name in candidates) {
         if (util.isOwned(name)) continue;
         if (e.abandoned[name]) continue;
@@ -507,13 +585,17 @@ function planExpansion(wants, states) {
             continue;
         }
         if (!intel.ctrl || intel.owner || intel.keeper || intel.towers) continue;
-        if (intel.reserved) continue;
+        // Somebody else's reservation keeps the controller locked. Ours does not: the 2-source
+        // rooms next to ours are nearly all our own remotes (five on 2026-12-20), and they
+        // used to be left out like anybody's.
+        const ours = intel.reserved === me;
+        if (intel.reserved && !ours) continue;
         if (intel.sources < 2) continue;
         const dist = util.roomDistance(candidates[name], name);
         let adjacentOwned = 0;
         const exits = util.exitRooms(name);
         for (let i = 0; i < exits.length; i++) if (util.isOwned(exits[i])) adjacentOwned++;
-        scored.push({ name, from: candidates[name], score: intel.sources * 100 - dist * 50 + adjacentOwned * 20 });
+        scored.push({ name, from: candidates[name], score: intel.sources * 100 - dist * 50 + adjacentOwned * 20 + (ours ? 30 : 0) });
     }
 
     if (needScout.length) {
@@ -627,6 +709,7 @@ function run() {
     e.wants = wants;
     industry.plan(states);
     logistics.feedFocus(states);
+    logistics.shareEnergy(states);
     guardMarket(states);
 
     if (Game.time % config.terminal.interval === 0) {

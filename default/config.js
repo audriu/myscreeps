@@ -95,6 +95,13 @@ module.exports = {
         // A fortifying worker raises the weakest rampart by this many hits, then
         // moves on to whichever is weakest now, so the whole line rises evenly.
         fortifyStep: 10000,
+        // The wall is raised a little at a time, spare energy or not: while the weakest rampart
+        // a room keeps is below wallShareTo (planner.rampartTarget if that is lower), its
+        // upgraders take wallShare fewer WORK parts and its worker puts the energy that leaves
+        // into the weakest rampart instead of the controller. Above that the wall only grows
+        // with spare energy (workerFortify). wallShare 0: never, as before.
+        wallShare: 0.1,
+        wallShareTo: 100000,
         // Safe mode starts on a breach only: a hostile hits one of our buildings behind
         // the perimeter, or breaks one of its ramparts. A rampart counts as breaking once
         // it is losing hits (repairs counted) and has no more left than the hostiles took
@@ -192,7 +199,7 @@ module.exports = {
     remote: {
         enabled: true,
         minRcl: 4,              // homes below this (or without storage) mine no remotes
-        perRoom: 2,             // remote rooms per home (one more with a second spawn)
+        perRoom: 3,             // remote rooms per home (one more with a second spawn)
         depth: 2,               // 2: also rooms behind a highway, a room of ours or an unguarded room; 1: neighbours only
         maxDist: 110,           // path tiles from the home storage to a source
         maxSpawnLoad: 0.75,     // share of a home's spawn time its creeps may take, remotes included
@@ -245,7 +252,7 @@ module.exports = {
         // mineralCap of that mineral and the room less than roomStock.
         mineralCap: 60000,
         roomStock: 30000,
-        minEnergy: 5000,        // storage energy a room needs before it spawns a mineral miner ...
+        minEnergy: 0,           // storage energy a room needs before it spawns a mineral miner ...
         shortBelow: 30000,      // ... unless the empire holds less than this of its mineral: then any room mines it
         shortCalm: 300,         // ... that has not waited for energy for a miner or hauler in this many ticks
         minerEnergy: 1500,      // energy for the miner's body (2 WORK : 1 MOVE)
@@ -386,6 +393,10 @@ module.exports = {
     // console: Game.getObjectById(id).launchNuke(new RoomPosition(x, y, 'W1N1')).
     nuker: {
         enabled: true,
+        // 'hub': only the hub builds and loads one (a room that already has one keeps it loaded);
+        // 'all': every RCL8 room does. Each costs 400k energy and 5000 G that the controllers
+        // and the upgrade boost would otherwise get.
+        rooms: 'hub',
         buildEnergy: 150000,    // energy in the room's storage and terminal before the planner places the nuker (it costs 100k)
         fillAbove: 50000,       // storage energy kept back from the nuker
         fund: true,             // a nuker that lacks energy gets what the terminals hold (its own room's and the others') ...
@@ -445,6 +456,22 @@ module.exports = {
         donorStorage: 400000,
         receiverStorage: 150000,
         amount: 25000,
+        // Energy a room cannot use goes to rooms that can (logistics.shareEnergy). A controller
+        // at RCL8 takes 15 energy a tick at most: what a room at RCL8 holds in its storage above
+        // shareAbove is shared; below 8 the upgraders are at their most from a storage of 150k
+        // on: what it holds above shareRich is. Haulers keep shareLoad of it in the terminal,
+        // which sends it every 20 ticks to a room below 8 within shareRange with less than
+        // shareTo in its storage (the one that holds and got least; a lab room, whose upgraders
+        // are boosted, counts shareLab less). Its upgraders take one WORK part more for each
+        // energy a tick that arrived over the last shareWindow ticks. The hub never shares.
+        share: true,
+        shareAbove: 40000,
+        shareRich: 150000,
+        shareLoad: 20000,
+        shareTo: 50000,
+        shareLab: 20000,
+        shareRange: 5,          // rooms (linear) a shipment goes at most: the fee is 3% of it at 1 room, 15% at 5
+        shareWindow: 3000,
     },
 
     // Upgrade focus (logistics.js): one room is pushed to RCL 8 with the energy of the others.
@@ -479,7 +506,10 @@ module.exports = {
         enabled: true,
         minBucket: 8000,
         funderMinRcl: 5,
-        funderMinStorage: 50000,
+        // Storage energy a funder (it sends the claimer and the scout: 700 energy) needs. Every
+        // room upgrades with what it gets, so storages stand near empty: at 50k no room was a
+        // funder on 2026-12-20 and a free GCL slot would have stayed free.
+        funderMinStorage: 0,
         allRoomsMinRcl: 3,      // never claim while any owned room is weaker than this
         maxLinearDistance: 2,
         helpers: 3,             // workers sent to a claimed room without a spawn

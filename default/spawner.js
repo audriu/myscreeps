@@ -58,11 +58,16 @@ function feedDistance(st) {
 function upgraderWorkWanted(st) {
     const storageEnergy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
     if (st.rcl === 8) {
-        // Saving for its nuker, building or loading it: the controller only gets what holds its level.
+        // Saving for its nuker, building or loading it (config.nuker.rooms: the hub by default):
+        // the controller only gets what holds its level.
         if (industry.nukerPending(st)) return 3;
-        if (storageEnergy > 300000) return 15;
-        if (storageEnergy > 100000) return 8;
-        return 3;
+        // The hub's labs, terminal fees, nuker and power spawn live on its storage.
+        if (industry.isHub(st.name)) return storageEnergy > 300000 ? 15 : storageEnergy > 100000 ? 8 : 3;
+        // Any other room: a controller at RCL8 takes 15 energy a tick, and every one of them
+        // counts toward GCL; the rooms below 8 get what is left (logistics.shareEnergy). It
+        // used to be 3 WORK up to a storage of 100k: W51N26 went from 23 points a tick at
+        // RCL7 to 3 at RCL8.
+        return CONTROLLER_MAX_UPGRADE_PER_TICK;
     }
     // Upgrade focus: the focus room burns what the empire sends it, a donor only holds its level.
     if (logistics.isFocus(st.name)) return logistics.focusWork(st);
@@ -87,11 +92,16 @@ function upgraderWorkWanted(st) {
     if (storageEnergy > 50000) w += 5;
     if (storageEnergy > 150000) w += 5;
     if (storageEnergy > 400000) w += 6;
-    // Energy arriving from outside (couriers, remote mines) or piling up at the controller.
-    w += st.count('courier') * 4 + remote.income(st.name);
+    // Energy arriving from outside (couriers, remote mines, the surplus of rooms at RCL8) or
+    // piling up at the controller.
+    const shipped = logistics.inflowWork(st.name);
+    w += st.count('courier') * 4 + remote.income(st.name) + shipped;
     if (st.ctrlContainer && (st.ctrlContainer.store[RESOURCE_ENERGY] || 0) > 1500) w += 3;
+    w = util.clamp(w, 2, 24 + shipped);
+    // A share of it goes into the wall while that is below its goal (config.defense.wallShare).
+    if (defense.wallShare(st)) w = Math.max(2, Math.round(w * (1 - config.defense.wallShare)));
     if (st.downgrade) w = Math.max(w, 6);
-    return util.clamp(w, 2, 24);
+    return w;
 }
 
 function wants(room, st) {
@@ -286,6 +296,9 @@ function wants(room, st) {
     // A donor of the upgrade focus keeps its ramparts up with the worker it has: no extra one.
     const fortify = !st.sites.length && !logistics.isDonor(st) && defense.spareEnergy(st) && defense.fortifyTargets(st).length > 0;
     if (fortify) workerWant++;
+    // The wall's share of the upgrading (config.defense.wallShare) is spent by a full-size worker
+    // (the one every room keeps).
+    const share = defense.wallShare(st);
     // Costly sites (labs, terminal, factory) and a storage that can pay for them: more hands.
     const bigJob = st.sites.length > 0 && !!st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > 50000;
     if (bigJob) workerWant++;
@@ -300,7 +313,7 @@ function wants(room, st) {
             have: alive(workers, 30),
             priority: st.sites.length && !workers.length ? 600 : 400,
             shrink: false,
-            body: e => bodies.worker(far ? e : Math.min(e, st.sites.length > 6 || fortify || bigJob ? 1500 : 1000)),
+            body: e => bodies.worker(far ? e : Math.min(e, st.sites.length > 6 || fortify || share || bigJob ? 1500 : 1000)),
         });
     }
 

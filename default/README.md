@@ -156,6 +156,47 @@ modules from the branch first; `main.js` only requires the modules listed below.
   the rampart it picked by `defense.fortifyStep` (10k) and then picks the
   weakest again, so the whole line rises evenly. The room spawns one extra worker
   for it. It stops when the reserve drops below half the threshold.
+- **The wall rises a little at a time** (`defense.wallShare`, 0.1): every
+  room upgrades what it gets, so the spare energy above almost never
+  happens (on 2026-12-20 17 of 21 rooms had ramparts of 5k to 20k against a
+  goal of 300k). While the weakest rampart a room below RCL 8 keeps is under
+  `defense.wallShareTo` (100k; the room's `rampartTarget` if that is lower)
+  and the room has no spare energy, its upgraders carry a tenth fewer WORK
+  parts, and its worker (every room keeps one) fortifies as above when it
+  has nothing to build, mend or fill, instead of upgrading. It takes its
+  energy where workers do, and also from the upgraders' container,
+  whatever lies there above 1000: the part the trimmed upgraders leave
+  (most storages stand empty, so it never reached the worker otherwise). Above 100k the
+  wall grows only with spare energy, as before. Not in the rooms of an
+  upgrade focus. `wallShare: 0` turns it off.
+- **Rooms at RCL 8**: their controller takes 15 energy a tick at most, and
+  each of those counts toward GCL as in any other room, so their upgraders
+  carry 15 WORK whatever the storage holds (they had 3 while the storage
+  held under 100k: W51N26 went from 23 points a tick at RCL 7 to 3). Not
+  the hub, whose labs, terminal fees, nuker and power spawn live on its
+  storage (3 WORK under 100k, 8 under 300k, 15 above, as before), and not a
+  room saving for its nuker.
+- **Energy a room cannot use goes where it can** (`logistics.shareEnergy`):
+  a room at RCL 8 with more than `terminal.shareAbove` (40k) in its
+  storage, or a room below 8 with more than `shareRich` (150k; its
+  upgraders are at their 24 WORK from there on), gives the rest away. Its
+  haulers put it into the terminal (`shareLoad`, 20k at a time), and every
+  20 ticks the terminal sends it to a room below RCL 8 within `shareRange`
+  (5) rooms that has a terminal and less than `shareTo` (50k) in its
+  storage: the one that holds and got least, nearer ones first among
+  equals, and a lab room before others (it counts `shareLab`, 20k, less:
+  its upgraders are boosted, so the same energy makes 1.8 times the
+  progress there). That room's upgraders take one more WORK part for each
+  energy a tick it got over the last `shareWindow` (3000) ticks, its
+  haulers take it out of the terminal down to the fee (3000), and the
+  console says `Shared (surplus energy): W51N26>W49N26 48000, ...` every
+  500 ticks. Never the hub, never while an upgrade focus is on (the focus
+  gets everything then). `terminal.share: false` turns it off. The old
+  balancing (storage above `donorStorage`, 400k, to rooms under 150k)
+  still runs every 100 ticks. Minerals and compounds are not spread: they
+  only count where a lab turns them into a boost, so terminals send them to
+  the hub, which supplies the lab rooms and sells the rest
+  ([Minerals](#minerals), [Market](#market)).
 - **Empire**: couriers carry energy from rich storages into weak neighbours;
   terminals balance energy between RCL6+ rooms (a room whose terminal has
   no space for two shipments gets none: a terminal takes only what fits); one room can be pushed to
@@ -163,8 +204,9 @@ modules from the branch first; `main.js` only requires the modules listed below.
   [Upgrade focus](#upgrade-focus)); owned rooms without a spawn get
   helper workers (three from an RCL4+ room within 3 rooms, otherwise one from
   any room with a working spawn); lost rooms that still hold our spawn are claimed back first;
-  claiming is gated (all rooms RCL3+, a healthy RCL5+ funder, CPU bucket high)
-  and picks 2-source rooms next to owned ones. When GCL is full a lost room
+  claiming is gated (all rooms RCL3+, an RCL5+ funder with a working spawn, CPU bucket high)
+  and picks 2-source rooms next to owned ones, our own remotes included;
+  `Memory.empire.claimNext` names the room the next free slot goes to. When GCL is full a lost room
   cannot be reclaimed: the console warns every 1000 ticks, and
   `Memory.empire.release = 'W1N1'` gives a room up (unclaimed, never retaken)
   so the slot goes to the lost room. Every new GCL level is logged and
@@ -187,10 +229,11 @@ modules from the branch first; `main.js` only requires the modules listed below.
   (+80% progress for the same energy). Stores another player
   left in a room of ours are emptied through that network and removed once
   empty. See [Minerals, labs and the factory](#minerals-labs-and-the-factory).
-- **Nukers** (`industry.js`): every RCL8 room builds a nuker and keeps it
-  loaded with 300k energy and 5000 G, ready to launch; the hub makes and
-  sends the ghodium, and the other rooms' terminals send the energy they
-  hold in reserve. Launching is a console command. See [Nukers](#nukers).
+- **Nukers** (`industry.js`): the hub builds a nuker and keeps it loaded
+  with 300k energy and 5000 G, ready to launch (`config.nuker.rooms: 'all'`:
+  every RCL8 room); the hub makes and sends the ghodium, and the other
+  rooms' terminals send the energy they hold in reserve. Launching is a
+  console command. See [Nukers](#nukers).
 - **Power** (`power.js`): RCL8 rooms build an observer and watch the
   highways for power banks; teams of an attacker and a healer break a bank
   and haulers bring the power home; the hub's power spawn burns it with
@@ -416,7 +459,11 @@ target changed or whose `unclaim` switch is off does the same.
       points that is not ours: ramparts, walls, containers, whatever
       the ramparts covered, ownerless leftovers. Never roads (pointless,
       they stay), the controller, portals, keeper lairs or power banks
-      (they hit back), never anything in our own rooms.
+      (they hit back), never the room's terminal node (every room has
+      one, 2,000,000 hits, owned by nobody: until 2026-12-20 the squad
+      stayed after everything else was gone to grind it down, since the
+      room did not count as cleared while it stood), never anything in
+      our own rooms.
    3. **loot is kept** (`spareEnergy`): at every stage, a harmless
       structure that still holds energy or any other resource (storage,
       terminal, container, link, lab, factory) is left standing so it is
@@ -669,7 +716,7 @@ controller neutral.
 | `closestFirst` | true | nearest target first |
 | `breach` | true | "nearest" is counted along the way (walking, or through the weakest wall or rampart when that is quicker); the squad breaks what stands in the way, strongest in front. `false`: straight-line distance |
 | `engageRange` | 5 | on the way: fight armed enemy creeps within this many tiles (0: walk past) |
-| `finalSweep` | true | destroy everything destroyable at the end (roads excepted) |
+| `finalSweep` | true | destroy everything destroyable at the end (roads and terminal nodes excepted) |
 | `razeAll` | true | old ending only: ownerless containers |
 | `spareEnergy` | true | outside our rooms, leave harmless structures holding energy or resources standing (not towers, spawns, extensions, nukers) |
 | `unrestrictedRooms` | `[]` | rooms where nothing is spared from the start |
@@ -689,7 +736,7 @@ Nothing has to be typed: `remote.js` picks the rooms, and
 1. **Candidates**: every exit of an owned room at RCL `minRcl` (4)+ that has
    a storage, a working spawn, a miner on each of its own sources and a
    hauler. Highways, keeper rooms, avoided rooms, rooms owned by anyone,
-   rooms with towers, rooms reserved by another player or holding another
+   rooms with towers that can fire, rooms reserved by another player or holding another
    player's armed creeps are left out (and not looked at again for 3000 to
    20000 ticks). With `depth` 2 (the default) the rooms behind such an exit
    are candidates as well, when the room in between is a highway, a room of
@@ -711,7 +758,7 @@ Nothing has to be typed: `remote.js` picks the rooms, and
    set aside, another one may be nearer. A neighbour beats a room two out
    with the same number of sources. The room is only taken while the CPU bucket is at
    `minBucket` (6000)+, no muster is on, the home has fewer than `perRoom`
-   (2, one more with a second spawn) remotes, its last remote is 600 ticks
+   (3, one more with a second spawn) remotes, its last remote is 600 ticks
    old, and the creeps it keeps alive plus the new ones take at most
    `maxSpawnLoad` (75%) of its spawn time. The log says `Remote W45N28 taken
    on by W46N28: 2 source(s) at 24/38 tiles, spawn load 0.23 + 0.18`, or
@@ -754,6 +801,13 @@ brought in 524,000 energy more, and 3.4% more went into the controllers
 creeps and 19% more CPU. If the CPU bucket runs low, set `depth` to 1: far
 rooms already mined stay until they are given up or deleted.
 
+Towers count only while they can fire: a tower works only for the owner of
+the room's controller, so the towers a player left behind in a room nobody
+owns (W49N33: two sources next to two rooms of ours, two such towers) no
+longer keep the room from being mined, claimed or salvaged. Intel written
+before 2026-12-20 still counts them until the room is scouted again
+(`intelTtl`).
+
 ### Console
 
 ```js
@@ -761,8 +815,7 @@ JSON.stringify(Memory.empire.remotes)       // { W45N28: { home, t, src: [{ id, 
 delete Memory.empire.remotes.W45N28         // give one up now (it may be picked again)
 Memory.empire.remoteSkip.W45N28 = Game.time + 50000   // do not pick it again for 50000 ticks
 delete Memory.empire.remoteSkip.W45N28      // allow a skipped room again
-// Hand-pick a room the picker never looks at (towers a player left behind count as
-// towers, for one). Source id and positions from the room; d and c are rough tiles from
+// Hand-pick a room the picker never looks at. Source id and positions from the room; d and c are rough tiles from
 // home (they set lead times). Two rooms out: add via: 'W50N25', the room to walk through.
 // core: Game.time sends a guard to break an invader core first; reservers then
 // wear the Invader reservation down and reserve the room for us.
@@ -780,7 +833,7 @@ when the remote is two rooms out. The 100-tick summary shows `remotes=N`.
 |---|---|---|
 | `enabled` | true | off: every remote is given up |
 | `minRcl` | 4 | homes below this mine no remotes |
-| `perRoom` | 2 | remote rooms per home (one more with a second spawn) |
+| `perRoom` | 3 | remote rooms per home (one more with a second spawn); 2 until 2026-12-20 |
 | `depth` | 2 | 2: rooms behind a highway, a room of ours, a remote or an unguarded room are mined too; 1: neighbours only |
 | `maxDist` | 110 | path tiles from the home storage to a source |
 | `maxSpawnLoad` | 0.75 | share of its spawn time a home's creeps may take |
@@ -811,13 +864,15 @@ The 100-tick summary shows `hub=ROOM`.
 - **Mining**: an RCL6+ room builds an extractor and a container next to its
   mineral, and spawns a `mineralMiner` (2 WORK per MOVE, `minerEnergy` 1500,
   priority 380) while the empire holds less than `mineralCap` (60000) of
-  that mineral, the room less than `roomStock` (30000), and its storage has
-  `minEnergy` (5000) energy (a poorer room builds no extractor either). A
-  mineral the empire holds less than `shortBelow` (30000) of is mined in
-  any room, poor or not, unless its spawn waited for energy for a miner or
-  hauler in the last `shortCalm` (300) ticks: on 2026-12-20 the empire had
-  7,000 Z, 21,000 K and 28,000 O while the rooms with those minerals had
-  under 3,000 energy in storage and mined none of them. The
+  that mineral and the room less than `roomStock` (30000), in any room,
+  poor or not, unless its spawn waited for energy for a miner or hauler in
+  the last `shortCalm` (300) ticks: on 2026-12-20 the empire had 7,000 Z,
+  21,000 K and 28,000 O while the rooms with those minerals had under 3,000
+  energy in storage and mined none of them. `minEnergy` (0; 5000 before
+  2026-12-20) is the storage energy a room needs to mine a mineral the
+  empire holds `shortBelow` (30000) or more of (a poorer room builds no
+  extractor either); every room upgrades what it gets, so storages stand
+  near empty and 5000 kept most of them from mining at all. The
   extractor and its container stay outside the rampart perimeter. The miner stands on the container and stops
   when it is full; haulers empty it (at 1500 before their next energy
   round). An exhausted mineral (50000 ticks) gets no miner.
@@ -1235,8 +1290,8 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 |---|---|---|
 | `enabled` | true | off: no mining, shipping, reactions or factory work |
 | `mineralCap`, `roomStock` | 60000, 30000 | a mineral is mined while the empire and the room hold less |
-| `minEnergy`, `minerEnergy` | 5000, 1500 | storage energy before a mineral miner is spawned; energy for its body |
-| `shortBelow`, `shortCalm` | 30000, 300 | below this much in the empire a mineral is mined without `minEnergy`, in a room whose spawn has not waited for energy for a miner or hauler in this many ticks |
+| `minEnergy`, `minerEnergy` | 0, 1500 | storage energy before a mineral miner is spawned (5000 before 2026-12-20); energy for its body |
+| `shortBelow`, `shortCalm` | 30000, 300 | below this much in the empire a mineral is mined without `minEnergy`; no mineral is mined in a room whose spawn waited for energy for a miner or hauler in the last `shortCalm` ticks |
 | `hubCap`, `batteryCap` | 60000, 300000 | what the hub takes of each resource, and of batteries |
 | `hubMax` | 800000 | what the hub's storage holds of everything but energy; above it the largest piles go back out |
 | `terminalMax`, `batch`, `feeEnergy` | 100000, 5000, 3000 | non-energy in a terminal away from the hub; largest shipment; energy kept for fees |
@@ -1263,15 +1318,20 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 
 ## Nukers
 
-Automatic, nothing to switch on (`config.nuker.enabled = false` turns it all off):
+Automatic, nothing to switch on (`config.nuker.enabled = false` turns it all off).
+Only the hub builds one (`config.nuker.rooms: 'hub'`, since 2026-12-20); a
+room that has a nuker already keeps it loaded, and `rooms: 'all'` gives one
+to every room at RCL 8 again. Each costs 400k energy and 5000 G, and a room
+saving for one upgrades with 3 WORK instead of 15: W51N26 put 3 a tick into
+GCL for days while it saved.
 
-- **Building**: a room at RCL 8 that holds `buildEnergy` (150k) of energy in
+- **Building**: a nuker room at RCL 8 that holds `buildEnergy` (150k) of energy in
   its storage and terminal together places a nuker 2 to 8 tiles from the
   storage. It costs 100k energy to build; workers build every other site
   first (ramparts included), so it goes up when nothing else is waiting.
   With the storage under 50k they take the energy from the terminal (down to
   its usual reserve, `terminal.keep`).
-- **Saving**: from the moment a room at RCL 8 has no nuker until the nuker
+- **Saving**: from the moment a nuker room at RCL 8 has no nuker until the nuker
   holds its 300k, the room puts nothing but 3 WORK into its controller
   (which gains no level any more) and its workers stand by instead of
   upgrading when they have nothing to build or mend.
@@ -1332,6 +1392,7 @@ Game.rooms.W46N29.find(FIND_MY_STRUCTURES, { filter: { structureType: STRUCTURE_
 | Key | Default | |
 |---|---|---|
 | `enabled` | true | off: no nuker is placed, loaded or sent G |
+| `rooms` | `'hub'` | `'hub'`: the hub and any room that has a nuker already; `'all'`: every room at RCL 8 |
 | `buildEnergy` | 150000 | energy in storage and terminal before the planner places the nuker |
 | `fillAbove` | 50000 | storage energy never loaded into the nuker |
 | `fund`, `fundKeep`, `fundMin` | true, 10000, 2000 | terminals send a nuker that lacks energy what they hold above `fundKeep` (its own room's terminal keeps the same), in shipments of `fundMin` or more |
@@ -1842,7 +1903,34 @@ Memory.empire.claim = { target: 'W48N25', from: 'W49N25', t: Game.time }
 
 // Claim several rooms one after another, all from W49N25
 Memory.empire.claim = { target: ['W48N25', 'W48N24', 'W47N25'], from: 'W49N25', t: Game.time }
+
+// GCL still full: claim W42N29 the moment the next level frees a slot (see below)
+Memory.empire.claimNext = 'W42N29'
 ```
+
+### The next free slot (`Memory.empire.claimNext`)
+
+A claim typed while the GCL is full is dropped at once (`dropped: GCL
+full`), and when the level comes the automatic pick takes the slot within
+20 ticks. `Memory.empire.claimNext` waits instead: once a slot is free it
+becomes `Memory.empire.claim`, before the automatic pick and before a lost
+room is reclaimed (`Claiming W42N29 from W46N29 (Memory.empire.claimNext)`,
+and a mail). The claimer comes from `from`, or from the room of ours with
+a spawn (RCL3+) nearest by road, 10 rooms at most. Like any claim it waits
+while one of our rooms is below RCL3 or has no spawn; `reclaim: true`
+skips that and spawns the claimer at priority 520.
+
+```js
+Memory.empire.claimNext = 'W42N29'                                          // nearest room of ours sends the claimer
+Memory.empire.claimNext = { target: 'W42N29', from: 'W46N29' }              // this room sends it
+Memory.empire.claimNext = { target: 'W42N29', from: 'W46N29', reclaim: true }   // and skip the RCL3 gate
+JSON.stringify(Memory.empire.claimNext)                                     // still waiting? (gone once it became the claim)
+delete Memory.empire.claimNext                                              // changed your mind
+```
+
+One room at a time; a list goes in `Memory.empire.claim` once the slot is
+there. A target that is ours already, or out of reach of every spawn, is
+dropped with a warning.
 
 ### Claim lists
 
@@ -1870,7 +1958,8 @@ it:
    kept until it ends; when picking a new one, lost rooms that still hold
    our buildings come before new rooms (reclaim).
 2. **Claimer**: the `from` room spawns one CLAIM+MOVE creep (650 energy, so
-   RCL3+) at priority 320 (reclaims 450). It signs its home controller with
+   RCL3+) at priority 510 (reclaims 520), before its upgraders (500); it was
+   320 and 450 before 2026-12-20. It signs its home controller with
    `config.signature`, walks to the target (avoided rooms are routed
    around), claims, signs and suicides (or walks on to the next room of a
    [claim list](#claim-lists)). A claimer lives 600 ticks: keep
@@ -1882,11 +1971,17 @@ it:
    [broken first](#a-room-somebody-else-has-reserved).
 4. **First spawn**: the planner of the new room places a spawn site at once
    (RCL1 allows one) and plans the rest of the base around it.
-5. **Helpers**: while the room has no spawn, the nearest owned room at
+5. **Helpers**: while the room has no spawn, an owned room at
    `helperMinRcl` (4)+ with a working spawn and within 3 rooms sends
-   `expansion.helpers` (3) workers (bodies up to 1500 energy, priority 300)
-   to build the spawn. Without such a room, the best developed room in reach
-   (largest energy capacity, then nearest) sends `minHelpers` (1).
+   `expansion.helpers` (3) workers (bodies up to 1500 energy, priority 510,
+   before its upgraders) to build the spawn: the one with most energy at
+   hand (storage and spawn) within 5 rooms by road, a room further by road
+   needing 20k more for each room (the hub W46N29 touches W45N28 but is four
+   rooms from it by road). Until 2026-12-20 it was the nearest at priority 300: in
+   the simulator a claim of W45N28 got its helpers from W46N27, which could
+   not pay for its own miners, 1,900 ticks late, while W46N28 next door held
+   43k. Without such a room, the best developed room in reach (largest
+   energy capacity, then nearest) sends `minHelpers` (1).
 6. **Own feet**: once the spawn stands the room runs its own economy;
    couriers bring energy from storages with 150k+ within 2 rooms until it
    holds 30k.
@@ -1992,8 +2087,8 @@ pass; the rest follows on the next ticks. Set it to 0 to keep them.
 | `expansion.enabled` | yes | yes | – |
 | every owned room RCL3+ with a spawn (`allRoomsMinRcl`) | yes | yes | – |
 | CPU bucket `minBucket` (8000) | – | yes | – |
-| a funder: RCL5+, 50k storage, no hostiles | – | yes | – |
-| 2 sources, no owner, reservation, towers, keepers | – | yes | – |
+| a funder: RCL5+, a working spawn, no hostiles (`funderMinStorage` 0) | – | yes | – |
+| 2 sources, no owner, towers, keepers, nobody else's reservation | – | yes | – |
 | somebody else's reservation on the target | broken first | never picked | broken first |
 
 Within 20 ticks the console says what became of a manual claim: `Claiming
@@ -2006,8 +2101,8 @@ echoes `[object Object]`.
 ### Forcing a claim
 
 `reclaim: true` treats the target like a lost room of ours: it skips the
-`enabled` and RCL gates and spawns the claimer at priority 450 (before
-soldiers and workers). The log then says `Reclaimed W48N25` instead of
+`enabled` and RCL gates and spawns the claimer at priority 520 (before
+soldiers, workers and upgraders). The log then says `Reclaimed W48N25` instead of
 `Expansion W48N25 claimed`.
 
 ```js
@@ -2024,16 +2119,24 @@ Every 20 ticks with no claim running, all gates passed and a free slot:
 - **Scouting**: candidates without intel younger than 30000 ticks are queued
   (`Memory.empire.scoutQueue`, up to 12) and a 1-MOVE scout from the first
   funder visits them. Each room is queued at most once per 5000 ticks.
-- **Score**: `sources × 100 − distance × 50 + owned neighbours × 20`; only
-  2-source rooms with a free controller qualify. The best one becomes
-  `Memory.empire.claim` (`Expansion target: W48N24 (from W49N25)`).
+- **Score**: `sources × 100 − distance × 50 + owned neighbours × 20`, 30
+  more for a room we reserve ourselves (one of our remotes: its roads and
+  containers stand, and its reserver keeps the controller ours to claim);
+  only 2-source rooms with a free controller qualify. The best one becomes
+  `Memory.empire.claim` (`Expansion target: W48N24 (from W49N25)`). Until
+  2026-12-20 our own reservation counted like anybody's and every
+  reserved remote was left out: the 2-source rooms next to ours (W45N28,
+  W47N23, W47N28, W47N34, W53N26) are nearly all our remotes. A funder
+  needed 50k in its storage, which on 2026-12-20 no room had: every room
+  upgrades what it gets. A free slot would have stayed free.
 
 Which scouted rooms would qualify:
 
 ```js
+const me = _.find(Game.spawns).owner.username;
 Object.keys(Memory.empire.intel).filter(n => {
     const i = Memory.empire.intel[n];
-    return i.ctrl && !i.owner && !i.reserved && !i.keeper && !i.towers && i.sources >= 2;
+    return i.ctrl && !i.owner && (!i.reserved || i.reserved === me) && !i.keeper && !i.towers && i.sources >= 2;
 })
 Memory.empire.intel.W48N25            // { t, sources, ctrl, owner, reserved, level, towers, keeper }
 ```
@@ -2075,7 +2178,7 @@ Email: `Claimed room …`.
 |---|---|---|
 | `expansion.enabled` | true | automatic and manual claims (reclaim ignores it) |
 | `expansion.minBucket` | 8000 | CPU bucket for picking a new room |
-| `expansion.funderMinRcl`, `funderMinStorage` | 5, 50000 | rooms that fund and scout an automatic expansion |
+| `expansion.funderMinRcl`, `funderMinStorage` | 5, 0 | rooms that fund and scout an automatic expansion (50000 storage before 2026-12-20) |
 | `expansion.allRoomsMinRcl` | 3 | no claim while any owned room is below this |
 | `expansion.maxLinearDistance` | 2 | candidate reach from a funder |
 | `expansion.helpers` | 3 | workers for a claimed room without a spawn |
@@ -2159,7 +2262,12 @@ Game.rooms.E11N36.controller.safeMode // ticks of safe mode left in the target (
 
 ## Tuning
 
-`config.js`: population caps, courier/terminal thresholds, the `focus` block
+`config.js`: population caps, courier/terminal thresholds (the `terminal`
+block also holds the sharing of energy a room cannot use: `share`,
+`shareAbove`, `shareRich`, `shareLoad`, `shareTo`, `shareLab`,
+`shareRange`, `shareWindow`, see *Energy a room cannot use goes where it
+can* above), the share of upgrading that goes into the wall
+(`defense.wallShare`, `wallShareTo`), the `focus` block
 (see [Upgrade focus](#settings-configfocus)), expansion gating,
 planner intervals, the `nuker` block (see [Nukers](#settings-confignuker)), the `power` block (see [Power](#settings-configpower)), the `market` block (see [Market](#settings-configmarket)), `pixels`, `signature` (written on every controller a
 claimer, reserver, unclaimer or upgrader stands next to, unless it already

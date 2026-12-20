@@ -207,6 +207,28 @@ function fortifyTargets(st) {
 }
 
 /**
+ * Does a share of this room's upgrading go into its wall (config.defense.wallShare): the
+ * weakest rampart it keeps is below wallShareTo, it has a storage, and its storage is not
+ * being spent on the wall already (spareEnergy). Not at RCL8, where the controller takes 15 a
+ * tick and the rest piles up anyway, nor in the rooms of an upgrade focus, which have rules
+ * of their own (logistics.isFocus, isDonor). Every room upgrades with all the energy it gets,
+ * so without this its storage stood near empty and the wall at the 5k to 20k the towers and
+ * the repairs hold (live, 2026-12-20: 17 of 21 rooms).
+ */
+function wallShare(st) {
+    const cfg = config.defense;
+    if (!cfg.wallShare || st.rcl >= 8 || !st.storage || st.downgrade) return false;
+    const logistics = require('logistics');
+    if (logistics.isFocus(st.name) || logistics.isDonor(st)) return false;
+    if (spareEnergy(st)) return false;
+    const list = fortifyTargets(st);
+    // (Ramparts over key structures come first in that list: the weakest of all decides.)
+    let weakest = Infinity;
+    for (let i = 0; i < list.length; i++) if (list[i].hits < weakest) weakest = list[i].hits;
+    return weakest < Math.min(cfg.wallShareTo, config.planner.rampartTarget[st.rcl] || 0);
+}
+
+/**
  * The spawn is waiting for energy to build a miner, a hauler or an emergency
  * creep (set by spawner.js). Peacetime tower repairs wait meanwhile: a tower
  * that repairs stays below the level at which it outranks the spawn, so a poor
@@ -590,4 +612,4 @@ function run(room, st) {
     }
 }
 
-module.exports = { run, spareEnergy, fortifyTargets, starved, kept, wallOnly, underFire, holdWork, holdSpot, beatable, KEY_STRUCTURES };
+module.exports = { run, spareEnergy, wallShare, fortifyTargets, starved, kept, wallOnly, underFire, holdWork, holdSpot, beatable, KEY_STRUCTURES };

@@ -50,10 +50,12 @@ delete Memory.war.hold                                                   // atta
 ## Colonizing
 
 New rooms are claimed automatically once the gates pass (free GCL slot, every
-room RCL3+, an RCL5 funder), or from the console:
+room RCL3+, an RCL5 funder; our own reserved remotes are candidates too), or
+from the console:
 
 ```js
 Memory.empire.claim = { target: 'W48N25', from: 'W49N25', t: Game.time }
+Memory.empire.claimNext = 'W42N29'   // GCL full: claim this room the moment the next level frees a slot
 ```
 
 Gates, forcing, stopping and progress checks are in

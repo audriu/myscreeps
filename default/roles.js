@@ -239,7 +239,10 @@ function pickEnergy(creep, st, opts, near) {
             if (c) consider(c, (c.store[RESOURCE_ENERGY] || 0), 'withdraw', 0);
         }
     }
-    if (opts.ctrlContainer && st.ctrlContainer) consider(st.ctrlContainer, (st.ctrlContainer.store[RESOURCE_ENERGY] || 0), 'withdraw', 10);
+    // opts.ctrlContainer: true, or the energy to leave in it for the upgraders.
+    if (opts.ctrlContainer && st.ctrlContainer) {
+        consider(st.ctrlContainer, (st.ctrlContainer.store[RESOURCE_ENERGY] || 0) - (opts.ctrlContainer === true ? 0 : opts.ctrlContainer), 'withdraw', 10);
+    }
     if (opts.storageLinkDrain && st.storageLink) consider(st.storageLink, (st.storageLink.store[RESOURCE_ENERGY] || 0), 'withdraw', 30);
     if (opts.links) {
         for (let i = 0; i < st.links.length; i++) consider(st.links[i], (st.links[i].store[RESOURCE_ENERGY] || 0), 'withdraw', 0);
@@ -314,7 +317,11 @@ function acquire(creep, st, opts) {
     let res;
     if (m.tk === 'pickup') res = creep.pickup(tgt);
     else if (m.tk === 'harvest') res = creep.harvest(tgt);
-    else res = creep.withdraw(tgt, RESOURCE_ENERGY);
+    else if (tgt === st.ctrlContainer && typeof opts.ctrlContainer === 'number') {
+        // Only what lies above the upgraders' part of it (opts.ctrlContainer).
+        const n = Math.min(creep.store.getFreeCapacity(RESOURCE_ENERGY), (tgt.store[RESOURCE_ENERGY] || 0) - opts.ctrlContainer);
+        res = n > 0 ? creep.withdraw(tgt, RESOURCE_ENERGY, n) : ERR_NOT_ENOUGH_RESOURCES;
+    } else res = creep.withdraw(tgt, RESOURCE_ENERGY);
     // A store we may not touch after all (someone else's rampart, safe mode).
     if (res === ERR_NOT_OWNER || res === ERR_INVALID_TARGET) markBad(tgt.id);
     if (res === OK) m.at = { x: tgt.pos.x, y: tgt.pos.y };
@@ -946,8 +953,9 @@ function hauler(creep, m) {
         const storageEnergy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
         const focus = logistics.isFocus(st.name);
         const linkFeed = feedsStorageLink(st) || relayLinks(st).length > 0;
-        // A donor of the upgrade focus loads its terminal with what the storage holds above its keep.
-        const toTerminal = logistics.isDonor(st) ? logistics.donorSurplus(st) >= creep.store.getCapacity() : storageEnergy > 100000;
+        // A donor of the upgrade focus, or a room at RCL8 sharing its surplus, loads its terminal
+        // with what the storage holds above its keep.
+        const toTerminal = logistics.isDonor(st) || logistics.sharer(st) ? logistics.donorSurplus(st) >= creep.store.getCapacity() : storageEnergy > 100000;
         // The focus room keeps its controller container nearly full: a big load fits sooner.
         const demand = st.refill.length > 0 || st.towersNeedy.length > 0 ||
             (st.ctrlContainer && st.count('upgrader') > 0 && (st.ctrlContainer.store[RESOURCE_ENERGY] || 0) < (focus ? 1400 : 800)) ||
@@ -963,7 +971,9 @@ function hauler(creep, m) {
             // The focus room spends what arrives in its terminal as it does its storage: the
             // terminal first once a few loads have gathered there (so it never fills up and
             // stops what the other rooms send), the storage otherwise.
-            terminal: !!(st.terminal && (st.terminal.store[RESOURCE_ENERGY] || 0) > keep + 2000 && (storageEnergy < 50000 || (focus && demand))) ||
+            // (Not what a room at RCL8 loaded into its terminal to share: that goes out.)
+            terminal: !!(st.terminal && (st.terminal.store[RESOURCE_ENERGY] || 0) > keep + 2000 && (storageEnergy < 50000 || (focus && demand)) &&
+                !logistics.sharer(st)) ||
                 !!(rearm && st.terminal && storageEnergy <= 300),
             terminalBonus: !focus || !st.terminal ? 0 : (storageEnergy < 50000 || (st.terminal.store[RESOURCE_ENERGY] || 0) > keep + 25000) ? 100 : -100,
         };
@@ -1156,7 +1166,8 @@ function chooseTask(creep, st) {
         return 'build';
     }
     if (repairObjects(st).length) return 'repair';
-    if (defense.spareEnergy(st) && defense.fortifyTargets(st).length) return 'fortify';
+    // Spare energy, or the wall's share of the upgrading (its upgraders take fewer WORK parts).
+    if ((defense.spareEnergy(st) || defense.wallShare(st)) && defense.fortifyTargets(st).length) return 'fortify';
     return saving(st) ? 'wait' : 'upgrade';
 }
 
@@ -1189,6 +1200,10 @@ function worker(creep, m) {
     const holding = !!defense.underFire(st);
     // That, or towers to rearm: no detour to the labs, and the storage down to nothing.
     const urgent = holding || workerRearm(st);
+    // The wall's share of the upgrading (config.defense.wallShare): what the upgraders, a tenth
+    // fewer, leave in their container above 1000. Most storages stand empty, so it never got
+    // to the worker otherwise.
+    const share = !holding && defense.wallShare(st);
     if (!m.working && !urgent && boostOnDuty(creep, m, st)) return;
     if (!m.working) {
         const haulers = st.count('hauler');
@@ -1197,7 +1212,7 @@ function worker(creep, m) {
         const ok = acquire(creep, st, {
             dropped: true,
             sourceContainers: true,
-            ctrlContainer: holding,
+            ctrlContainer: holding || (share ? 1000 : false),
             links: holding,
             storage: !!(st.storage && stored > reserve),
             // Something to build and the storage run low: what the terminal holds beyond its

@@ -141,22 +141,135 @@ function nukerFirst(st) {
 
 /**
  * Storage energy of a donor above what it keeps for itself. Nothing while armed hostiles are
- * in the room, and nothing while its nuker comes first (nukerFirst).
+ * in the room, and nothing while its nuker comes first (nukerFirst). A room at RCL8 that
+ * shares its surplus (sharer) gives what it holds above config.terminal.shareAbove.
  */
 function donorSurplus(st) {
-    if (!isDonor(st) || st.danger || nukerFirst(st)) return 0;
+    if (!isDonor(st)) return shareSurplus(st);
+    if (st.danger || nukerFirst(st)) return 0;
     return (st.storage.store[RESOURCE_ENERGY] || 0) - FOCUS.donorKeep;
 }
 
 /**
  * Energy haulers keep in this room's terminal while the focus is on: the
  * load waiting to be sent in a donor, a floor in the focus room (the rest is
- * upgraded away). null in a room the focus does not concern.
+ * upgraded away), the load waiting to be shared in a room that gives its surplus
+ * away (sharer), the fee in a room that got some lately. null in a room none of
+ * that concerns.
  */
 function focusKeep(st) {
     if (isFocus(st.name)) return FOCUS.terminalFloor;
     if (isDonor(st)) return FOCUS.donorLoad;
+    if (sharer(st)) return config.terminal.shareLoad;
+    // A room that energy was shared with spends it: its terminal keeps only the fee.
+    if (received(st.name) > 0) return config.industry.feeEnergy;
     return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Energy a room cannot use                                             */
+/* ------------------------------------------------------------------ */
+
+/** Storage energy a room keeps before it shares the rest: shareAbove at RCL8, shareRich below. */
+function shareFloor(st) {
+    return st.rcl >= 8 ? config.terminal.shareAbove : config.terminal.shareRich;
+}
+
+/**
+ * Does this room give poorer rooms what its storage holds above shareFloor: it holds more
+ * energy than its upgraders can use. At RCL8 the controller takes 15 a tick and the rest would
+ * only pile up; below 8 the upgraders are at their most (24 WORK) from a storage of 150k on.
+ * It needs a storage and a terminal of its own. Not the hub (its labs, terminal fees, nuker
+ * and power spawn live on its energy), and not while an upgrade focus is on: then every
+ * room's surplus goes to the focus room.
+ */
+function sharer(st) {
+    if (!config.terminal.share || !st.terminal || !st.terminal.my || !st.storageActive || st.bootstrap) return false;
+    if (st.rcl < 8 && (st.storage.store[RESOURCE_ENERGY] || 0) <= config.terminal.shareRich) return false;
+    if (require('industry').isHub(st.name)) return false;
+    return !focusName();
+}
+
+/**
+ * Storage energy of a sharer above what it keeps (negative below that); 0 for any other room,
+ * under attack, or while it saves for its nuker (config.nuker.rooms).
+ */
+function shareSurplus(st) {
+    if (!sharer(st) || st.danger || require('industry').nukerPending(st)) return 0;
+    return (st.storage.store[RESOURCE_ENERGY] || 0) - shareFloor(st);
+}
+
+/** Energy shared with this room within the last shareWindow ticks (Memory.rooms[r].got: [[tick, amount], ...]). */
+function received(name) {
+    const got = Memory.rooms[name] && Memory.rooms[name].got;
+    if (!got || !got.length) return 0;
+    const since = Game.time - config.terminal.shareWindow;
+    let n = 0;
+    for (let i = 0; i < got.length; i++) if (got[i][0] >= since) n += got[i][1];
+    return n;
+}
+
+/** WORK parts of upgrading that the shared energy pays for: one per energy a tick of the window. */
+function inflowWork(name) {
+    return Math.round(received(name) / config.terminal.shareWindow);
+}
+
+function noteReceived(name, n) {
+    const m = Memory.rooms[name] || (Memory.rooms[name] = {});
+    const since = Game.time - config.terminal.shareWindow;
+    m.got = (m.got || []).filter(e => e[0] >= since);
+    m.got.push([Game.time, n]);
+}
+
+/**
+ * Empire pass: every sharer's terminal sends what it holds above its fee to a room below 8
+ * within shareRange rooms that has a terminal and less than shareTo in its storage: the one
+ * that holds and got least (the nearest of equals), so the energy spreads over the rooms
+ * near it. A lab room counts shareLab less: its upgraders are boosted, and the same energy
+ * makes 1.8 times the progress there. Its upgraders take the shipments on (inflowWork), its
+ * haulers take them out of the terminal down to the fee (focusKeep).
+ */
+function shareEnergy(states) {
+    const cfg = config.terminal;
+    if (!cfg.share) return;
+    const industry = require('industry');
+    const takers = states.filter(t => t.rcl < 8 && t.terminal && t.terminal.my && t.storageActive && !t.danger && !t.bootstrap &&
+        (t.storage.store[RESOURCE_ENERGY] || 0) < cfg.shareTo && t.terminal.store.getFreeCapacity() >= cfg.amount + 10000);
+    if (!takers.length) return;
+    const log = util.heap.shareLog || (util.heap.shareLog = {});
+    for (let i = 0; i < states.length; i++) {
+        const g = states[i];
+        if (!sharer(g) || g.danger || g.terminal.cooldown || terminalUsed(g.terminal)) continue;
+        // The fee for whatever else the terminal ships stays in it.
+        const spare = (g.terminal.store[RESOURCE_ENERGY] || 0) - config.industry.feeEnergy;
+        if (spare < FOCUS.minSend) continue;
+        let best = null;
+        let bestScore = Infinity;
+        for (let j = 0; j < takers.length; j++) {
+            const t = takers[j];
+            const d = util.roomDistance(g.name, t.name);
+            if (d > cfg.shareRange) continue;
+            const score = (t.storage.store[RESOURCE_ENERGY] || 0) + received(t.name) + d * 1000 - (industry.labRoom(t) ? cfg.shareLab : 0);
+            if (score < bestScore) {
+                bestScore = score;
+                best = t;
+            }
+        }
+        if (!best) continue;
+        const rate = Game.market.calcTransactionCost(1000, g.name, best.name) / 1000;
+        const n = Math.min(cfg.amount, Math.floor(spare / (1 + rate)));
+        if (n < FOCUS.minSend) continue;
+        if (g.terminal.send(RESOURCE_ENERGY, n, best.name, 'share') === OK) {
+            useTerminal(g.terminal);
+            noteReceived(best.name, n);
+            const key = g.name + '>' + best.name;
+            log[key] = (log[key] || 0) + n;
+        }
+    }
+    if (Game.time % 500 < 20 && Object.keys(log).length) {
+        util.log('Shared (surplus energy): ' + Object.keys(log).map(k => k + ' ' + log[k]).join(', '));
+        util.heap.shareLog = null;
+    }
 }
 
 /** Energy the focus room can spend on its controller: storage and terminal above the reserve. */
@@ -248,4 +361,5 @@ function feedFocus(states) {
 module.exports = {
     runLinks, balanceTerminals, useTerminal, terminalUsed,
     focusName, isFocus, isDonor, donorSurplus, focusKeep, focusStock, focusWork, feedFocus,
+    sharer, shareSurplus, inflowWork, shareEnergy,
 };

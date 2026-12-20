@@ -335,6 +335,9 @@ const SWEEP_SKIP = {
     [STRUCTURE_PORTAL]: true,
     [STRUCTURE_KEEPER_LAIR]: true,
     [STRUCTURE_POWER_BANK]: true,
+    // Every room has one, 2,000,000 hits, owned by nobody: breaking it takes nothing from the
+    // enemy, and while it stood the war was not over, so the squad stayed to grind it down.
+    terminalNode: true,
 };
 
 /**

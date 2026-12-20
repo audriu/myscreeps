@@ -186,12 +186,22 @@ function nukerSite(st) {
 }
 
 /**
+ * Does this room build and load a nuker: every room at RCL8 with config.nuker.rooms 'all',
+ * otherwise the hub and a room that has one already. A nuker costs 400k energy and 5000 G
+ * that its controller and the upgrade boost of the rooms below 8 would otherwise get.
+ */
+function nukerRoom(st) {
+    if (!NUKE.enabled) return false;
+    return NUKE.rooms === 'all' || isHub(st.name) || !!st.nuker;
+}
+
+/**
  * What this room's nuker still lacks of a resource (energy or G); 0 without a nuker.
  * One that is being built lacks all its ghodium already: it is kept, made and sent
  * while the workers build, so it is there when the nuker stands.
  */
 function nukerNeed(st, r) {
-    if (!NUKE.enabled || (r !== RESOURCE_ENERGY && r !== RESOURCE_GHODIUM)) return 0;
+    if (!nukerRoom(st) || (r !== RESOURCE_ENERGY && r !== RESOURCE_GHODIUM)) return 0;
     const n = st.nuker;
     if (!n) return r === RESOURCE_GHODIUM && nukerSite(st) ? NUKER_GHODIUM_CAPACITY : 0;
     return Math.max(0, n.store.getFreeCapacity(r) || 0);
@@ -1248,7 +1258,7 @@ function powerProcessing(st) {
  * that comes before its power spawn. (The ghodium is another matter: it costs no energy.)
  */
 function nukerPending(st) {
-    if (!NUKE.enabled || st.rcl < 8 || !st.storage) return false;
+    if (!nukerRoom(st) || st.rcl < 8 || !st.storage) return false;
     if (st.nuker) return nukerNeed(st, RESOURCE_ENERGY) > 0;
     // Not built: the room is saving up for it or building it. With the energy there and no
     // site for 500 ticks, the planner found no place for one, and nothing waits for that.
@@ -1331,15 +1341,13 @@ function wantsMineral(st) {
     const totals = util.heap.stockTotals;
     if (!totals) return false;
     const r = st.mineral.mineralType;
-    // A mineral the empire is short of is mined in a poor room too: its miner costs about one
-    // energy a tick and spawns after the upgraders and workers. Only a room whose spawn waited
-    // for energy for a miner or hauler lately (spawner.js) leaves it.
-    if ((totals[r] || 0) < CFG.shortBelow) {
-        const at = util.roomHeap(st.name).starvedAt;
-        if (at != null && Game.time - at < CFG.shortCalm) return false;
-    } else if ((st.storage.store[RESOURCE_ENERGY] || 0) < CFG.minEnergy) {
-        return false;
-    }
+    // A mineral miner costs about one energy a tick and spawns after the upgraders and workers,
+    // so a poor room mines too (minEnergy 0 since 2026-12-20; a mineral the empire is short
+    // of was mined in any room before that already). Only a room whose spawn waited for energy
+    // for a miner or hauler lately (spawner.js) leaves it.
+    const at = util.roomHeap(st.name).starvedAt;
+    if (at != null && Game.time - at < CFG.shortCalm) return false;
+    if ((totals[r] || 0) >= CFG.shortBelow && (st.storage.store[RESOURCE_ENERGY] || 0) < CFG.minEnergy) return false;
     // A mineral the market pays well for is mined beyond the cap, for sale (market.js).
     const cap = Math.max(CFG.mineralCap, (util.heap.marketPays && util.heap.marketPays[r]) || 0);
     return (totals[r] || 0) < cap && stock(st, r) < CFG.roomStock;
@@ -1839,5 +1847,5 @@ function wantsFactory() {
 module.exports = {
     run, plan, moves, destination, energySink, chemistWanted, terminalFee, wantsMineral, wantsFactory,
     hubName, isHub, hubState, boostLab, nukerNeed, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
-    armory, leaving, powerProcessing, nukerPending, nukerFunds, labRoom, labsWanted,
+    armory, leaving, powerProcessing, nukerRoom, nukerPending, nukerFunds, labRoom, labsWanted,
 };
