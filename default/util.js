@@ -382,7 +382,7 @@ function planExit(origin, pos, range, route, look, self) {
     });
     let prev = origin;
     for (let i = 0; i < res.path.length; i++) {
-        if (res.path[i].roomName !== from) return { exit: prev, ops: res.ops };
+        if (res.path[i].roomName !== from) return { exit: prev, ops: res.ops, path: res.path };
         prev = res.path[i];
     }
     return { exit: null, ops: res.ops };
@@ -414,13 +414,15 @@ function exitWaypoint(creep, pos, range, avoid, replan, safe, via) {
     if (budget.n >= PLANS_PER_TICK || Game.cpu.getUsed() > Game.cpu.tickLimit * 0.7) return known;
     budget.n++;
     let exit = null;
+    let plan = null;
+    let route = null;
     for (let attempt = 0; attempt < 3 && !exit; attempt++) {
-        const route = roomRoute(from, pos.roomName, avoid, safe, via);
+        route = roomRoute(from, pos.roomName, avoid, safe, via);
         if (!route) break;
         // Jammed: first try around the creeps in the way, then the plain plan again.
-        if (replan) exit = planExit(creep.pos, pos, range, route, LOOKAHEAD, creep).exit;
+        if (replan) exit = (plan = planExit(creep.pos, pos, range, route, LOOKAHEAD, creep)).exit;
         if (exit) break;
-        exit = planExit(creep.pos, pos, range, route, LOOKAHEAD, null).exit;
+        exit = (plan = planExit(creep.pos, pos, range, route, LOOKAHEAD, null)).exit;
         if (exit) break;
         // Which edge has no way through? The first one the plan cannot get past.
         let bad = 0;
@@ -447,6 +449,12 @@ function exitWaypoint(creep, pos, range, avoid, replan, safe, via) {
     if (keep) at[keep] = way.at[keep];
     at[from] = exit ? { x: exit.x, y: exit.y, t: Game.time } : { t: Game.time };
     way.at = at;
+    // The plan as it stands, for the traces on the world map: the tiles through the next
+    // rooms and the rooms after them.
+    if (exit && plan && plan.path && route) {
+        way.path = plan.path;
+        way.route = route.map(r => r.room);
+    }
     return exit;
 }
 
@@ -576,8 +584,72 @@ function traces() {
         } else {
             creep.room.visual.text('\u2192 ' + goal.roomName, creep.pos.x, creep.pos.y - 0.6, t.textStyle);
         }
-        if (mapVisual && !creep.pos.isEqualTo(goal)) mapVisual.line(creep.pos, goal, t.mapStyle);
+        if (mapVisual && !creep.pos.isEqualTo(goal)) {
+            mapVisual.line(creep.pos, goal, t.mapStyle);
+            if (t.mapPath) {
+                const pts = plannedPath(creep, goal, t.mapPathStep || 3);
+                if (pts.length > 1) mapVisual.poly(pts, t.mapPathStyle);
+            }
+        }
     }
+}
+
+/**
+ * Index of the step of `path` the creep stands on or nearest to in its room (-1: none there).
+ * Steps are RoomPositions or {x, y} of the creep's room.
+ */
+function nearestStep(creep, path, roomName) {
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < path.length; i++) {
+        const p = path[i];
+        if ((p.roomName || roomName) !== creep.pos.roomName) continue;
+        const d = Math.max(Math.abs(p.x - creep.pos.x), Math.abs(p.y - creep.pos.y));
+        if (d <= bestD) {
+            bestD = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+/**
+ * The way a creep means to go, as world-map points from where it stands: its path in this room
+ * (the game keeps moveTo's in creep.memory._move) or the planned tiles through the next rooms
+ * (exitWaypoint), every `step`th tile and every room change, then the centres of the rooms the
+ * route crosses after them, then the goal. Empty when nothing is planned.
+ */
+function plannedPath(creep, goal, step) {
+    const pts = [creep.pos];
+    const add = (p, force) => {
+        const last = pts[pts.length - 1];
+        if (force || last.roomName !== p.roomName || Math.max(Math.abs(last.x - p.x), Math.abs(last.y - p.y)) >= step) pts.push(p);
+    };
+    if (goal.roomName === creep.pos.roomName) {
+        const mv = creep.memory && creep.memory._move;
+        if (!mv || mv.room !== creep.pos.roomName || typeof mv.path !== 'string' || typeof Room.deserializePath !== 'function') return [];
+        const steps = Room.deserializePath(mv.path);
+        const i = nearestStep(creep, steps, creep.pos.roomName);
+        if (i < 0) return [];
+        for (let k = i + 1; k < steps.length; k++) add(new RoomPosition(steps[k].x, steps[k].y, creep.pos.roomName), k === steps.length - 1);
+        return pts;
+    }
+    const way = heap.way[creep.name];
+    if (!way || !way.path || !way.path.length || way.dest.split('|')[0] !== goal.roomName) return [];
+    const path = way.path;
+    const i = nearestStep(creep, path);
+    if (i < 0) return [];
+    for (let k = i + 1; k < path.length; k++) {
+        const p = path[k];
+        add(p, k === path.length - 1 || p.roomName !== path[k - 1].roomName);
+    }
+    const route = way.route || [];
+    for (let k = route.indexOf(path[path.length - 1].roomName) + 1; k > 0 && k < route.length; k++) {
+        add(route[k] === goal.roomName ? goal : roomCenter(route[k]), true);
+    }
+    const last = pts[pts.length - 1];
+    if (last.roomName === goal.roomName && (last.x !== goal.x || last.y !== goal.y)) pts.push(goal);
+    return pts;
 }
 
 /**

@@ -333,9 +333,12 @@ it walks, a thin red line to its goal (the tile it walks to, the creep or
 wall it hits) with a ring on the goal when that is in the same room, a
 `→ ROOM` label over it when the goal is in another room, and on the world
 map a line from every fighter to its goal, so a squad crossing the map shows
-where it is headed. A creep standing at the rally point keeps its last goal
+where it is headed. Beside that line the world map shows the way it plans
+to go, dashed (`trace.mapPath`): its path in its own room, the tiles planned
+through the next rooms (three ahead) and then the rooms of its route, every
+third tile (`mapPathStep`). A creep standing at the rally point keeps its last goal
 for `trace.keep` (50) ticks. `config.trace.map = false` leaves the world map
-out; `config.visuals = false` draws nothing.
+out, `config.trace.mapPath = false` only the planned way on it; `config.visuals = false` draws nothing.
 
 `warStatus()` (or `warState()`) in the console prints the war at a glance: the switches, the
 phase (mustering, gathering, attacking, holding after safe mode, cleared), the target (owner,

@@ -1852,8 +1852,13 @@ function makeGame() {
         },
         getObjectById(id) { const o = W.objects[id]; if (!o) return null; if (W.fog && o.pos && W.rooms[o.pos.roomName] && !visible(W.rooms[o.pos.roomName])) return null; return o; },
         map: {
-            // Map visuals draw nothing here; lines are counted (stats.mapLines), e.g. the war traces.
-            visual: { line() { W.stats.mapLines = (W.stats.mapLines || 0) + 1; }, circle() { }, text() { }, rect() { }, poly() { } },
+            // Map visuals draw nothing here; lines and polylines are counted (stats.mapLines,
+            // stats.mapPaths), e.g. the war traces.
+            visual: {
+                line() { W.stats.mapLines = (W.stats.mapLines || 0) + 1; },
+                poly() { W.stats.mapPaths = (W.stats.mapPaths || 0) + 1; },
+                circle() { }, text() { }, rect() { },
+            },
             describeExits(name) {
                 const room = W.rooms[name]; const out = {}; const w = worldXY(name);
                 const edge = (dir, check) => { if (check()) out[dir] = roomNameFromWorld(w.x + (dir === 3 ? 1 : dir === 7 ? -1 : 0), w.y + (dir === 1 ? 1 : dir === 5 ? -1 : 0)); };

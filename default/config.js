@@ -32,7 +32,12 @@ module.exports = {
         style: { color: '#ff3333', opacity: 0.35, width: 0.08 },
         goalStyle: { radius: 0.35, fill: 'transparent', stroke: '#ff3333', strokeWidth: 0.08, opacity: 0.5 },
         textStyle: { color: '#ff6666', font: 0.4, opacity: 0.7 },
-        mapStyle: { color: '#ff3333', opacity: 0.4, width: 0.5 },
+        mapStyle: { color: '#ff3333', opacity: 0.25, width: 0.5 },
+        // On the world map also the way it plans to go (its path in this room, the tiles
+        // through the next rooms, then the rooms of its route), every mapPathStep-th tile.
+        mapPath: true,
+        mapPathStep: 3,
+        mapPathStyle: { color: '#ff3333', opacity: 0.6, width: 0.8, lineStyle: 'dashed' },
     },
     // Console summary interval (ticks).
     logEvery: 100,
