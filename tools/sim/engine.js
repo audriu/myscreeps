@@ -2089,6 +2089,12 @@ function installGlobals() {
     global.Creep = Creep; global.Structure = Structure; global.Room = Room; global.Source = Source; global.Mineral = Mineral;
     global.StructureSpawn = Structure; global.ConstructionSite = ConstructionSite; global.Resource = Resource;
     global.PowerCreep = PowerCreep; global.Ruin = Ruin; global.Tombstone = Tombstone;
+    // Room visuals of any room, as in the game; they draw nothing here, polylines are counted (stats.roomPaths).
+    global.RoomVisual = class RoomVisual {
+        constructor(roomName) { this.roomName = roomName; }
+        poly() { W.stats.roomPaths = (W.stats.roomPaths || 0) + 1; return this; }
+        line() { return this; } circle() { return this; } text() { return this; } rect() { return this; }
+    };
     global._ = undefined;
 }
 

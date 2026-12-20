@@ -505,6 +505,7 @@ function travel(creep, target, opts) {
     // is only on each side every other tick, so there it is creep-aware every time.
     const ignoreCreeps = !stuck || (!bouncing && stuckFor % 2 === 1);
 
+    if (config.visuals) (heap.pathDrawn || (heap.pathDrawn = {}))[creep.name] = Game.time;
     heap.pathingFrom = creep.pos.roomName;
     heap.pathingTo = pos.roomName;
     heap.pathingAvoid = opts.avoidRoom || null;
@@ -587,11 +588,32 @@ function traces() {
         if (mapVisual && !creep.pos.isEqualTo(goal)) {
             mapVisual.line(creep.pos, goal, t.mapStyle);
             if (t.mapPath) {
-                const pts = plannedPath(creep, goal, t.mapPathStep || 3);
+                const pts = plannedPath(creep, goal, t.mapPathStep || 3, true);
                 if (pts.length > 1) mapVisual.poly(pts, t.mapPathStyle);
             }
         }
+        if (t.roomPath && !creep.pos.isEqualTo(goal)) roomPath(creep, goal, t.roomPathStyle || config.pathStyleWar);
     }
+}
+
+/**
+ * The planned way in the room view, tile by tile, in every room it crosses. In the creep's own
+ * room moveTo draws it already on the ticks the creep walks; there it is drawn only when not.
+ */
+function roomPath(creep, goal, style) {
+    const pts = plannedPath(creep, goal, 1, false);
+    const drawn = heap.pathDrawn && heap.pathDrawn[creep.name] === Game.time;
+    let seg = [];
+    const flush = () => {
+        const r = seg.length && seg[0].roomName;
+        if (seg.length > 1 && !(drawn && r === creep.pos.roomName)) new RoomVisual(r).poly(seg, style);
+        seg = [];
+    };
+    for (let i = 0; i < pts.length; i++) {
+        if (seg.length && seg[0].roomName !== pts[i].roomName) flush();
+        seg.push(pts[i]);
+    }
+    flush();
 }
 
 /**
@@ -616,10 +638,10 @@ function nearestStep(creep, path, roomName) {
 /**
  * The way a creep means to go, as world-map points from where it stands: its path in this room
  * (the game keeps moveTo's in creep.memory._move) or the planned tiles through the next rooms
- * (exitWaypoint), every `step`th tile and every room change, then the centres of the rooms the
- * route crosses after them, then the goal. Empty when nothing is planned.
+ * (exitWaypoint), every `step`th tile and every room change, then (`tail`) the centres of the
+ * rooms the route crosses after them and the goal. Empty when nothing is planned.
  */
-function plannedPath(creep, goal, step) {
+function plannedPath(creep, goal, step, tail) {
     const pts = [creep.pos];
     const add = (p, force) => {
         const last = pts[pts.length - 1];
@@ -643,6 +665,7 @@ function plannedPath(creep, goal, step) {
         const p = path[k];
         add(p, k === path.length - 1 || p.roomName !== path[k - 1].roomName);
     }
+    if (!tail) return pts;
     const route = way.route || [];
     for (let k = route.indexOf(path[path.length - 1].roomName) + 1; k > 0 && k < route.length; k++) {
         add(route[k] === goal.roomName ? goal : roomCenter(route[k]), true);
@@ -727,6 +750,7 @@ function forgetCreep(name) {
     delete heap.idleAt[name];
     delete heap.way[name];
     if (heap.goals) delete heap.goals[name];
+    if (heap.pathDrawn) delete heap.pathDrawn[name];
     if (heap.stood) delete heap.stood[name];
     if (heap.swapped) delete heap.swapped[name];
 }

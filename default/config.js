@@ -38,6 +38,10 @@ module.exports = {
         mapPath: true,
         mapPathStep: 3,
         mapPathStyle: { color: '#ff3333', opacity: 0.6, width: 0.8, lineStyle: 'dashed' },
+        // The same planned way in the room view, tile by tile, in every room it crosses
+        // (pathStyleWar unless roomPathStyle is set).
+        roomPath: true,
+        roomPathStyle: null,
     },
     // Console summary interval (ticks).
     logEvery: 100,

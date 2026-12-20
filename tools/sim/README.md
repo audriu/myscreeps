@@ -363,7 +363,8 @@ node tools/sim/run.js default $ROOMS 600 --data=$D --war=W50N21:1 --go --quiet
 The summary line reports exceptions, average/max milliseconds per tick,
 Memory size and counters (harvested, upgraded, built, blocked moves, path
 searches; `mapLines` and `mapPaths`: lines and polylines drawn on
-`Game.map.visual`, which draws nothing here, e.g. the traces of fighting
-creeps and their planned way. A planned way in the creep's own room comes
+`Game.map.visual`, `roomPaths`: polylines drawn by `RoomVisual`s, none of
+which draw anything here, e.g. the traces of fighting creeps and their
+planned way. A planned way in the creep's own room comes
 from the game's `creep.memory._move`, which the simulator does not keep, so
 only the way across rooms is counted).
