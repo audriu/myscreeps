@@ -142,7 +142,7 @@ function start(states) {
                 scouts.push({ home: st.name, name });
                 continue;
             }
-            if (!short(it.min.t) || (it.min.a === 0 && !(it.min.r && Game.time >= it.min.r))) continue;
+            if (it.core || !short(it.min.t) || (it.min.a === 0 && !(it.min.r && Game.time >= it.min.r))) continue;
             const where = layout(name, it);
             if (!where) {
                 skip[name] = Game.time + CFG.skip;
@@ -180,6 +180,10 @@ function plan(wants, states) {
         const totals = util.heap.stockTotals;
         if (totals && (totals[mine.t] || 0) >= CFG.stopAbove) {
             stop(name, 'the empire holds ' + totals[mine.t] + ' ' + mine.t, 0);
+            continue;
+        }
+        if (mine.core) {
+            stop(name, 'an invader core stands there', CFG.skip);
             continue;
         }
         countLosses(name, mine);
@@ -233,16 +237,71 @@ function foes(room) {
     return room.find(FIND_HOSTILE_CREEPS, { filter: c => c.owner && (c.owner.username === KEEPER || c.owner.username === 'Invader') });
 }
 
+/** What a creep's live parts do in a tick, boosts counted: damage (hand to hand and at range together) and healing. */
+function strength(c) {
+    let dmg = 0;
+    let heal = 0;
+    for (let i = 0; i < c.body.length; i++) {
+        const p = c.body[i];
+        if (p.hits <= 0) continue;
+        const b = p.boost && BOOSTS[p.type] && BOOSTS[p.type][p.boost];
+        if (p.type === ATTACK) dmg += ATTACK_POWER * ((b && b.attack) || 1);
+        else if (p.type === RANGED_ATTACK) dmg += RANGED_ATTACK_POWER * ((b && b.rangedAttack) || 1);
+        else if (p.type === HEAL) heal += HEAL_POWER * ((b && b.heal) || 1);
+    }
+    return { dmg, heal };
+}
+
+const seen = {};
+
+/**
+ * NPC invaders in the mine room, once a tick by whoever sees it. More than a killer can take
+ * (they hit harder than it heals, or heal half of what it shoots) and everyone waits in the
+ * home room until the last of them dies of age (mine.away); the killer shoots smaller ones.
+ * An invader core (a stronghold: towers, ramparts, its own defenders) stops the mine.
+ */
+function assess(mine, name, room) {
+    if (seen[name] === Game.time) return;
+    seen[name] = Game.time;
+    if (room.find(FIND_HOSTILE_STRUCTURES, { filter: s => s.structureType === STRUCTURE_INVADER_CORE }).length) {
+        mine.core = true;
+        return;
+    }
+    const list = room.find(FIND_HOSTILE_CREEPS, { filter: c => c.owner && c.owner.username === 'Invader' });
+    if (!list.length) return;
+    let dmg = 0;
+    let heal = 0;
+    let ttl = 0;
+    for (let i = 0; i < list.length; i++) {
+        const p = strength(list[i]);
+        dmg += p.dmg;
+        heal += p.heal;
+        ttl = Math.max(ttl, list[i].ticksToLive || CREEP_LIFE_TIME);
+    }
+    if (dmg <= CFG.killerHeal && heal * 2 < CFG.killerDamage) return;
+    if (!(mine.away > Game.time)) {
+        util.warn('Keeper mine ' + name + ': invaders (' + dmg + ' damage and ' + heal + ' healing a tick) are more than the killer can take; ' +
+            'everyone waits in ' + mine.from + ' for ' + ttl + ' ticks');
+    }
+    mine.away = Game.time + ttl + 5;
+}
+
 /**
  * Is the mine a place to work right now: the room in sight (the killer gives it), no armed
- * keeper or invader near the miner's tile, and the lair not about to make one.
+ * invader in it and no keeper near the miner's tile, the lair not about to make one, and
+ * nobody waiting out invaders or a stronghold.
  */
 function safe(mine, name) {
     const room = Game.rooms[name];
     if (!room) return false;
+    assess(mine, name, room);
+    if (mine.core || mine.away > Game.time) return false;
     const spot = at(mine.spot, name);
     const list = foes(room);
-    for (let i = 0; i < list.length; i++) if (armed(list[i]) && list[i].pos.getRangeTo(spot) <= CFG.reach) return false;
+    for (let i = 0; i < list.length; i++) {
+        if (!armed(list[i])) continue;
+        if (list[i].owner.username !== KEEPER || list[i].pos.getRangeTo(spot) <= CFG.reach) return false;
+    }
     const lair = room.lookForAt(LOOK_STRUCTURES, mine.lair[0], mine.lair[1]).find(s => s.structureType === STRUCTURE_KEEPER_LAIR);
     return !(lair && lair.ticksToSpawn != null && lair.ticksToSpawn <= CFG.leave);
 }
@@ -289,6 +348,14 @@ function keeperKiller(creep, m, h) {
     if (creep.hits < creep.hitsMax) creep.heal(creep);
     const name = m.mine;
     const guard = at(mine.guard, name);
+    if (Game.rooms[name]) assess(mine, name, Game.rooms[name]);
+    if (mine.core || mine.away > Game.time) {
+        // Invaders it cannot take, or a stronghold: home, shooting what comes in reach on the way.
+        const near = creep.pos.findInRange(FIND_HOSTILE_CREEPS, 3, { filter: c => c.owner && (c.owner.username === KEEPER || c.owner.username === 'Invader') })[0];
+        if (near) creep.rangedAttack(near);
+        retreat(creep, name, st);
+        return;
+    }
     if (creep.room.name !== name) {
         util.travel(creep, guard, { range: 0 });
         return;

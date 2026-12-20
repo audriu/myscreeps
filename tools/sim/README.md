@@ -291,6 +291,7 @@ killed in ROOM` among the events.
 
 ```bash
 node tools/sim/run.js default W47N24,W46N24 3000   # keeper mining of W46N24's Z from W47N24: about 10,600 Z
+node tools/sim/run.js default W47N24,W46N24 3000 --raid=W46N24:700:Invader:boosted:2,20   # NPC invaders in the mine: everyone waits at home, about 4,600 Z
 ```
 
 ### Enemy rooms

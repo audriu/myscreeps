@@ -1366,6 +1366,20 @@ that). The first such room was W46N24 (70,000 Z beside W47N24) on
   invader is within 5 tiles of the miner's tile, while the lair is 25 ticks
   or less from making a keeper, and while the room is out of sight (no
   killer there). A hauler sent out with something aboard takes it home.
+- **NPC invaders**: the killer shoots those it can take. A group that
+  hits harder than it heals (`killerHeal`, 72 a tick) or heals half of
+  what it shoots (`killerDamage`, 180) sends killer, miner and hauler home
+  until the last of them has died of age (`mine.away`; invaders do not
+  leave the room they came for, and the home's towers take any that follow).
+  Simulator, invaders let into W46N24 at the miner's way out: the old rule
+  lost two killers to each group and gave the room up for 20,000 ticks; now
+  nobody fights them, the mine waits 1,500 ticks and goes on (4,600 Z in
+  3,000 ticks instead of 10,600). A strong melee pair can still catch the
+  slow miner on its way out. Invaders come for rooms whose sources are
+  harvested, which we do not do there.
+- **A stronghold** (an invader core in the room, with its towers and
+  defenders) stops the mine and keeps the room skipped for 20,000 ticks;
+  a scout's record of a core keeps it from starting.
 - **When it stops**: the mineral is exhausted (the room is left alone until
   it regrows), the empire holds `stopAbove`, the home cannot field a killer
   any more, or two killers died young (`maxLost`; the room is left alone for
@@ -1397,6 +1411,7 @@ worked.
 |---|---|---|
 | `enabled` | true | off: no mines |
 | `minRcl`, `killerEnergy`, `minEnergy` | 7, 5400, 20000 | a home: its level, energy capacity, storage energy to start |
+| `killerHeal`, `killerDamage` | 72, 180 | NPC invaders that hit harder than the first or heal half the second a tick send everyone home until they die |
 | `startBelow`, `stopAbove` | 50000, 60000 | the empire's stock of the mineral at which a mine starts and stops |
 | `max` | 2 | mines at once, one per home |
 | `lairReach`, `otherLair` | 6, 8 | the mineral's lair at most this far from it; no other lair this close |
