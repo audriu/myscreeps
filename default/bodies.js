@@ -1,24 +1,41 @@
 /**
- * Body plans scaled to an energy budget. Every plan returns parts ordered so
- * that TOUGH is hit first and MOVE survives longest.
+ * Body plans scaled to an energy budget. Every plan returns TOUGH in front and the
+ * other parts mixed with MOVE (assemble).
  */
 const config = require('config');
 const util = require('util');
 
+/**
+ * Lay out a body. Damage empties a body from its first part on (and healing fills it back
+ * from the last), so the order decides what a creep loses first:
+ * - TOUGH goes in front, where it takes the hits (a boosted TOUGH only cuts damage on the
+ *   parts it is: anywhere else the boost is wasted until the parts before it are gone);
+ * - the other parts follow in the order WORK, CARRY, ATTACK, RANGED_ATTACK, CLAIM, HEAL
+ *   (HEAL near the back, so a creep keeps mending itself), with the MOVE parts spread
+ *   evenly between them and the last part a MOVE. A creep under fire loses its working
+ *   parts and its MOVE parts together: it keeps walking and fighting at a falling rate
+ *   instead of standing still with its weapons intact or running with none left.
+ * config.mixBody false: blocks of each part, TOUGH first and MOVE last.
+ */
 function assemble(counts) {
-    const order = [TOUGH, WORK, CARRY, ATTACK, RANGED_ATTACK, CLAIM, HEAL, MOVE];
     const body = [];
+    for (let n = counts[TOUGH] || 0; n > 0; n--) body.push(TOUGH);
+    const order = [WORK, CARRY, ATTACK, RANGED_ATTACK, CLAIM, HEAL];
+    const rest = [];
     for (let i = 0; i < order.length; i++) {
-        const part = order[i];
-        for (let n = counts[part] || 0; n > 0; n--) body.push(part);
+        for (let n = counts[order[i]] || 0; n > 0; n--) rest.push(order[i]);
     }
-    if (config.shuffleBody) {
-        for (let i = body.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            const t = body[i];
-            body[i] = body[j];
-            body[j] = t;
-        }
+    const moves = counts[MOVE] || 0;
+    if (config.mixBody === false || !rest.length) {
+        for (let i = 0; i < rest.length; i++) body.push(rest[i]);
+        for (let n = moves; n > 0; n--) body.push(MOVE);
+        return body;
+    }
+    let placed = 0;
+    for (let i = 0; i < rest.length; i++) {
+        body.push(rest[i]);
+        const due = Math.floor((i + 1) * moves / rest.length);
+        for (; placed < due; placed++) body.push(MOVE);
     }
     return body;
 }

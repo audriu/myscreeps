@@ -228,8 +228,16 @@ modules from the branch first; `main.js` only requires the modules listed below.
   destruction ending in a sweep of everything destroyable, an optional
   low-energy muster and CLAIM teams that run the enemy controller down to
   neutral. See [War](#war) below.
-- **Bodies**: `config.shuffleBody` randomises body part order on spawn;
-  off, TOUGH goes first and MOVE last so damage eats MOVE parts last.
+- **Bodies**: damage empties a body from its first part on, so every body
+  is laid out the same way: TOUGH in front (a boosted TOUGH only cuts damage
+  where it stands first), then WORK, CARRY, ATTACK, RANGED_ATTACK, CLAIM and
+  HEAL with the MOVE parts spread evenly between them, the last part a MOVE
+  (a soldier of 8 TOUGH, 17 ATTACK and 25 MOVE: `8×TOUGH, A M A M M A M ...
+  A M M`). A creep under fire loses its weapons and its legs together and
+  keeps walking and fighting at a falling rate. `config.mixBody = false`
+  lays the parts out in blocks instead (TOUGH first, MOVE last). Bodies used
+  to be shuffled at random (`config.shuffleBody`, gone), which left boosted
+  TOUGH parts anywhere in the body.
 - **Avoided rooms**: `config.avoidRooms` lists rooms creeps must not enter,
   path through, scout, claim or reclaim (empty by default; soldiers heading
   for `Memory.war.target` ignore it). `Memory.avoidRooms = [...]` overrides

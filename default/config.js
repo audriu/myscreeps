@@ -12,8 +12,9 @@ module.exports = {
     // Bump to re-run the one-time Memory migration (old branch data is dropped).
     version: 3,
     signature: '🐸',
-    // Shuffle body part order on spawn. Off: TOUGH first, MOVE last (damage eats parts front to back).
-    shuffleBody: true,
+    // Body layout (bodies.assemble): TOUGH in front, the other parts mixed evenly with MOVE,
+    // ending on a MOVE, so a creep under fire keeps walking and fighting. false: blocks, MOVE last.
+    mixBody: true,
     // Speech bubbles cost CPU; keep off unless debugging.
     say: false,
     visuals: true,
