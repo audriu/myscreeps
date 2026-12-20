@@ -218,7 +218,9 @@ module.exports = {
         // mineralCap of that mineral and the room less than roomStock.
         mineralCap: 60000,
         roomStock: 30000,
-        minEnergy: 5000,        // storage energy a room needs before it spawns a mineral miner
+        minEnergy: 5000,        // storage energy a room needs before it spawns a mineral miner ...
+        shortBelow: 30000,      // ... unless the empire holds less than this of its mineral: then any room mines it
+        shortCalm: 300,         // ... that has not waited for energy for a miner or hauler in this many ticks
         minerEnergy: 1500,      // energy for the miner's body (2 WORK : 1 MOVE)
         // Terminal network.
         hubCap: 60000,          // the hub takes each resource up to this much (storage + terminal)

@@ -1323,14 +1323,23 @@ function terminalFee(st) {
 /**
  * Is this room's mineral worth mining now: the empire holds less than the
  * cap, the room less than its own, and the storage has the energy to keep a
- * miner (no extractor is built for a room that could not use it).
+ * miner (no extractor is built for a room that could not use it), unless the
+ * empire is short of that mineral.
  */
 function wantsMineral(st) {
     if (!CFG.enabled || !st.mineral || !st.storage || st.bootstrap) return false;
-    if ((st.storage.store[RESOURCE_ENERGY] || 0) < CFG.minEnergy) return false;
     const totals = util.heap.stockTotals;
     if (!totals) return false;
     const r = st.mineral.mineralType;
+    // A mineral the empire is short of is mined in a poor room too: its miner costs about one
+    // energy a tick and spawns after the upgraders and workers. Only a room whose spawn waited
+    // for energy for a miner or hauler lately (spawner.js) leaves it.
+    if ((totals[r] || 0) < CFG.shortBelow) {
+        const at = util.roomHeap(st.name).starvedAt;
+        if (at != null && Game.time - at < CFG.shortCalm) return false;
+    } else if ((st.storage.store[RESOURCE_ENERGY] || 0) < CFG.minEnergy) {
+        return false;
+    }
     // A mineral the market pays well for is mined beyond the cap, for sale (market.js).
     const cap = Math.max(CFG.mineralCap, (util.heap.marketPays && util.heap.marketPays[r]) || 0);
     return (totals[r] || 0) < cap && stock(st, r) < CFG.roomStock;

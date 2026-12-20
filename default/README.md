@@ -812,7 +812,12 @@ The 100-tick summary shows `hub=ROOM`.
   mineral, and spawns a `mineralMiner` (2 WORK per MOVE, `minerEnergy` 1500,
   priority 380) while the empire holds less than `mineralCap` (60000) of
   that mineral, the room less than `roomStock` (30000), and its storage has
-  `minEnergy` (5000) energy (a poorer room builds no extractor either). The
+  `minEnergy` (5000) energy (a poorer room builds no extractor either). A
+  mineral the empire holds less than `shortBelow` (30000) of is mined in
+  any room, poor or not, unless its spawn waited for energy for a miner or
+  hauler in the last `shortCalm` (300) ticks: on 2026-12-20 the empire had
+  7,000 Z, 21,000 K and 28,000 O while the rooms with those minerals had
+  under 3,000 energy in storage and mined none of them. The
   extractor and its container stay outside the rampart perimeter. The miner stands on the container and stops
   when it is full; haulers empty it (at 1500 before their next energy
   round). An exhausted mineral (50000 ticks) gets no miner.
@@ -1231,6 +1236,7 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `enabled` | true | off: no mining, shipping, reactions or factory work |
 | `mineralCap`, `roomStock` | 60000, 30000 | a mineral is mined while the empire and the room hold less |
 | `minEnergy`, `minerEnergy` | 5000, 1500 | storage energy before a mineral miner is spawned; energy for its body |
+| `shortBelow`, `shortCalm` | 30000, 300 | below this much in the empire a mineral is mined without `minEnergy`, in a room whose spawn has not waited for energy for a miner or hauler in this many ticks |
 | `hubCap`, `batteryCap` | 60000, 300000 | what the hub takes of each resource, and of batteries |
 | `hubMax` | 800000 | what the hub's storage holds of everything but energy; above it the largest piles go back out |
 | `terminalMax`, `batch`, `feeEnergy` | 100000, 5000, 3000 | non-energy in a terminal away from the hub; largest shipment; energy kept for fees |
