@@ -118,6 +118,9 @@ Object.assign(C, {
     ERR_NOT_ENOUGH_POWER: -6, ERR_INVALID_LEVEL: -14,
     // Market.
     ORDER_SELL: 'sell', ORDER_BUY: 'buy', MARKET_FEE: 0.05, MARKET_MAX_ORDERS: 300,
+    // Account-bound (intershard) resources: Game.resources, traded without a terminal.
+    PIXEL: 'pixel', CPU_UNLOCK: 'cpuUnlock', ACCESS_KEY: 'accessKey', SUBSCRIPTION_TOKEN: 'token', PIXEL_CPU_COST: 10000,
+    INTERSHARD_RESOURCES: ['token', 'cpuUnlock', 'pixel', 'accessKey'],
 });
 const L = [0, 2, 7, 14, 22];
 C.POWER_INFO = {

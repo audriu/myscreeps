@@ -1,4 +1,4 @@
-/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--raid=ROOM:TICK:OWNER:BODIES[:X,Y[:GX,GY]]] [--safe=ROOM[:N]] [--unowned=ROOM] [--reserved=ROOM[:TICKS[:RATE]]] [--lost=ROOM] [--gcl=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--memfile=FILE] [--dump=path] [--bank=ROOM:X,Y:POWER[:TICK[:DECAY]]] [--fog] [--power=N] [--cfg=path=JSON] [--data=DIR]
+/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--raid=ROOM:TICK:OWNER:BODIES[:X,Y[:GX,GY]]] [--safe=ROOM[:N]] [--unowned=ROOM] [--reserved=ROOM[:TICKS[:RATE]]] [--lost=ROOM] [--gcl=N] [--pixels=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--memfile=FILE] [--dump=path] [--bank=ROOM:X,Y:POWER[:TICK[:DECAY]]] [--fog] [--power=N] [--cfg=path=JSON] [--data=DIR]
  * Room data comes from tools/sim/data (see fetch.js). */
 const fs = require('fs');
 const path = require('path');
@@ -55,6 +55,9 @@ if (reservedArg) { const p = reservedArg.split('=')[1].split(':'); E.makeReserve
 if (lostArg) E.makeLost(lostArg.split('=')[1]);
 if (hostileArg) E.makeHostile(hostileArg.split('=')[1]);
 if (gclArg) W.gcl = +gclArg.split('=')[1];
+// --pixels=N: the account holds N pixels (Game.resources.pixel).
+const pixelsArg = args.find(a => a.startsWith('--pixels='));
+if (pixelsArg) W.pixels = +pixelsArg.split('=')[1];
 // --safe=ROOM[:N]: that controller starts with no safe mode running and no cooldown, and with N charges when given
 // (a snapshot keeps what the room had: a room in safe mode stays in it, and no other room can start one meanwhile).
 for (const a of args.filter(a => a.startsWith('--safe='))) {
@@ -248,7 +251,7 @@ for (let i = 0; i < ticks; i++) {
 }
 snapshot('end');
 if (W.power || Object.keys(W.powerCreeps).length) console.log('power: gpl=' + JSON.stringify(E.gplInfo()) + ' creeps=' + Object.values(W.powerCreeps).map(p => `${p.name} L${p.level} ${JSON.stringify(Object.fromEntries(Object.entries(p.powers).map(([k, v]) => [k, v.level])))} ${p.pos ? '@' + p.pos.roomName + ':' + p.pos.x + ',' + p.pos.y + ' ttl=' + p.ticksToLive + ' ops=' + (p.store.ops || 0) : 'unspawned'}`).join('; '));
-if (W.market) console.log('market: credits=' + Math.round(W.credits) + ' orders=' + (Object.values(W.orders).map(o => `${o.type} ${o.resourceType} ${o.remainingAmount}/${o.totalAmount}@${o.price} ${o.roomName}`).join(', ') || 'none'));
+if (W.market) console.log('market: credits=' + Math.round(W.credits) + ' pixels=' + W.pixels + ' orders=' + (Object.values(W.orders).map(o => `${o.type} ${o.resourceType} ${o.remainingAmount}/${o.totalAmount}@${o.price} ${o.roomName}`).join(', ') || 'none'));
 // --dump=path.to.key: print that part of Memory at the end (repeat the flag for several).
 for (const a of args.filter(a => a.startsWith('--dump='))) {
     let o = JSON.parse(memoryJson); for (const k of a.slice(7).split('.')) o = o == null ? o : o[k];

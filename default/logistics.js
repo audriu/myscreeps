@@ -361,5 +361,5 @@ function feedFocus(states) {
 module.exports = {
     runLinks, balanceTerminals, useTerminal, terminalUsed,
     focusName, isFocus, isDonor, donorSurplus, focusKeep, focusStock, focusWork, feedFocus,
-    sharer, shareSurplus, inflowWork, shareEnergy,
+    sharer, shareSurplus, inflowWork, noteReceived, shareEnergy,
 };

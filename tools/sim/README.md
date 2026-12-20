@@ -95,7 +95,10 @@ crossroads, and a better pair (104% and 97%) on the far side of the map,
 too far to be worth the energy. An order of ours is filled 1500 units
 every fifth tick while it asks no more than 3% above the price (or bids no
 less than 3% below it). A filled order stays among ours, inactive with 0 left, as in the
-game. `--order=buy|sell:RES:PRICE:AMOUNT:ROOM` adds an
+game. Pixels (`Game.resources.pixel`, `--pixels=N` to start with; 40,000
+unless `--price=pixel:P`) have three bids of other players, at 105%, 98%
+and 60% of their price, and are sold without a terminal.
+`--order=buy|sell:RES:PRICE:AMOUNT:ROOM` adds an
 order of another player. It tests the script's rules, not what the real
 market would pay. Without the flag `Game.market` only calculates transfer
 costs and `market.js` does nothing.

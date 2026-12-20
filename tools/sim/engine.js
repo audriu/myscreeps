@@ -1921,6 +1921,8 @@ function makeGame() {
         constructionSites: Object.assign({}, W.sites),
         structures: {},
         gcl: { level: W.gcl, progress: 0, progressTotal: 1 },
+        // Account-bound resources: the pixels (generated, --pixels=N, less what was sold).
+        resources: { pixel: W.pixels },
         cpu: {
             limit: W.cpuLimit, bucket: W.bucket, tickLimit: 500,
             getUsed() { return Number(process.hrtime.bigint() - W.tickStart) / 1e6; },
@@ -1983,10 +1985,11 @@ function makeGame() {
 /* ------------------------------------------------------------------ */
 
 // Made-up reference prices (credits a unit) for the scenario market: what things "usually" trade at.
-const MARKET_PRICES = { energy: 10, power: 150, ops: 5, battery: 60, H: 30, O: 20, U: 15, L: 15, K: 15, Z: 15, X: 60, G: 150, OH: 60, ZK: 40, UL: 40 };
+const MARKET_PRICES = { energy: 10, power: 150, ops: 5, battery: 60, H: 30, O: 20, U: 15, L: 15, K: 15, Z: 15, X: 60, G: 150, OH: 60, ZK: 40, UL: 40, pixel: 40000 };
 function refPrice(res) {
     const m = W.market;
     if (m.ref[res] != null) return m.ref[res];
+    if (C.INTERSHARD_RESOURCES.includes(res)) return null;
     if (!C.RESOURCES_ALL.includes(res) || !/^[A-Z0-9]+$/.test(res)) return null;
     // Compounds: first tier 40, second 120, third 300.
     return res.length <= 2 ? 40 : res[0] === 'X' ? 300 : 120;
@@ -2021,6 +2024,14 @@ function seedMarket() {
         addOrder('buy', res, +(p * 1.04).toFixed(3), 30000, m.far);
         addOrder('sell', res, +(p * 0.97).toFixed(3), 30000, m.far);
     }
+    // Pixels are bound to the account: their orders have no room, a deal needs no terminal.
+    const px = m.ref.pixel;
+    if (px) {
+        addOrder('buy', 'pixel', +(px * 1.05).toFixed(3), 1000, undefined);
+        addOrder('buy', 'pixel', +(px * 0.98).toFixed(3), 20000, undefined);
+        addOrder('buy', 'pixel', +(px * 0.6).toFixed(3), 50000, undefined);
+        addOrder('sell', 'pixel', +(px * 1.15).toFixed(3), 5000, undefined);
+    }
 }
 function ourOrderView(o) {
     const term = myTerminal(o.roomName);
@@ -2054,7 +2065,7 @@ function makeMarket() {
         getOrderById(id) { const o = m.book.find(x => x.id === id); return o ? Object.assign({}, o) : mine[id] || null; },
         getHistory(res) {
             const out = [];
-            const list = res ? [res] : C.RESOURCES_ALL;
+            const list = res ? [res] : C.RESOURCES_ALL.concat(['pixel']);
             for (const r of list) {
                 const p = refPrice(r);
                 if (p == null || m.ref[r] === 0) continue;
@@ -2066,6 +2077,24 @@ function makeMarket() {
         deal(id, amount, roomName) {
             const o = m.book.find(x => x.id === id);
             if (!o || !(amount > 0) || amount > o.amount) return C.ERR_INVALID_ARGS;
+            if (m.dealTick !== W.time) { m.dealTick = W.time; m.dealCount = 0; }
+            if (C.INTERSHARD_RESOURCES.includes(o.resourceType)) {
+                // Account-bound: no terminal, no energy for the way.
+                if (m.dealCount >= 10) return C.ERR_FULL;
+                if (o.resourceType !== 'pixel') return C.ERR_INVALID_ARGS;
+                if (o.type === 'buy') {
+                    if (W.pixels < amount) return C.ERR_NOT_ENOUGH_RESOURCES;
+                    W.pixels -= amount; W.credits += amount * o.price;
+                    tx(m.txOut, o.resourceType, amount, undefined, undefined, { id: o.id, type: 'buy', price: o.price });
+                } else {
+                    if (W.credits < amount * o.price) return C.ERR_NOT_ENOUGH_RESOURCES;
+                    W.pixels += amount; W.credits -= amount * o.price;
+                    tx(m.txIn, o.resourceType, amount, undefined, undefined, { id: o.id, type: 'sell', price: o.price });
+                }
+                o.amount -= amount; o.remainingAmount -= amount; m.dealCount++;
+                W.stats.pixelsSold = (W.stats.pixelsSold || 0) + (o.type === 'buy' ? amount : 0);
+                return C.OK;
+            }
             const term = myTerminal(roomName);
             if (!term) return C.ERR_NOT_OWNER;
             if (m.dealTick !== W.time) { m.dealTick = W.time; m.dealCount = 0; }

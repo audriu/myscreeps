@@ -16,6 +16,13 @@
  *
  * A few resources are looked at per empire pass; Game.market.getAllOrders is asked by
  * resource, which is cheap.
+ *
+ * Growth (config.market.growth; Memory.empire.market.growth = false stops it): credits and
+ * pixels are turned into GCL. The account's pixels are sold to the best bids; every room
+ * below RCL8 with a storage and a terminal gets a buy order of energy at the top of the market
+ * (the seller pays for the way), and its upgraders take on what arrives; the upgrade boosts
+ * are bought for the lab rooms while a point of progress costs less through them than
+ * through bought energy.
  */
 const config = require('config');
 const util = require('util');
@@ -499,6 +506,9 @@ function account() {
             const value = t.amount * t.order.price;
             const book = sold ? (m.sold || (m.sold = {})) : (m.bought || (m.bought = {}));
             book[t.resourceType] = (book[t.resourceType] || 0) + t.amount;
+            // Bought energy is upgraded away: the room's upgraders take it on (logistics.inflowWork)
+            // and its haulers carry it out of the terminal.
+            if (!sold && t.resourceType === RESOURCE_ENERGY && t.to) logistics.noteReceived(t.to, t.amount);
             if (sold) m.earned = Math.round(((m.earned || 0) + value) * 1000) / 1000;
             else m.spent = Math.round(((m.spent || 0) + value) * 1000) / 1000;
             // Somebody took an order of ours (our own deals are logged when they are made).
@@ -535,6 +545,183 @@ function mining(selling) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Growth: credits and pixels into GCL                                  */
+/* ------------------------------------------------------------------ */
+
+const GROW = CFG.growth || {};
+const UPGRADE_BOOSTS = Object.keys(BOOSTS[WORK]).filter(r => BOOSTS[WORK][r].upgradeController);
+
+function growing(part) {
+    return !!(GROW.enabled && mem().growth !== false && GROW[part]);
+}
+
+function pixelsHeld() {
+    return (Game.resources && Game.resources[PIXEL]) || 0;
+}
+
+/**
+ * The account's pixels go to the best bids, never below pixelAt of their usual price (nor
+ * pixelMin, nor Memory.empire.market.min.pixel). Pixels are bound to the account: a deal
+ * needs no terminal and no energy. Memory.empire.market.keepPixels keeps some back.
+ */
+function sellPixels() {
+    const m = mem();
+    const keep = m.keepPixels != null && +m.keepPixels >= 0 ? +m.keepPixels : (GROW.pixelKeep || 0);
+    let left = pixelsHeld() - keep;
+    if (left < 1) return;
+    const ref = reference(PIXEL);
+    const floor = Math.max(GROW.pixelMin || 0, m.min && +m.min[PIXEL] > 0 ? +m.min[PIXEL] : 0, ref ? ref.price * GROW.pixelAt : 0);
+    const all = ours();
+    const bids = Game.market.getAllOrders({ type: ORDER_BUY, resourceType: PIXEL })
+        .filter(o => !all[o.id] && o.amount >= 1 && o.price >= floor)
+        .sort((a, b) => b.price - a.price);
+    if (!bids.length) {
+        note('pixels', left + ' pixels wait: no bid of ' + Math.round(floor) + ' Cr or more');
+        return;
+    }
+    let sold = 0;
+    let worth = 0;
+    for (let i = 0; i < bids.length && i < GROW.pixelDeals && left >= 1; i++) {
+        const n = Math.min(bids[i].amount, left);
+        const res = Game.market.deal(bids[i].id, n);
+        if (res !== OK) {
+            note('pixelDeal', 'pixel deal failed (' + res + ')');
+            continue;
+        }
+        left -= n;
+        sold += n;
+        worth += n * bids[i].price;
+    }
+    if (sold) {
+        util.log('Market: sold ' + sold + ' pixels for ' + Math.round(worth) + ' Cr (' + Math.round(worth / sold) + ' each, usual ' +
+            (ref ? Math.round(ref.price) : '?') + '); ' + left + ' left');
+    }
+}
+
+/**
+ * Rooms that burn bought energy: below RCL8 (a controller at 8 takes 15 a tick), a storage
+ * and a terminal of their own, not starting out. name -> { st, want }: what it may still be
+ * sent, up to energyTo in storage and terminal and while its terminal keeps 20k free.
+ */
+function energyTakers(states) {
+    const out = {};
+    for (let i = 0; i < states.length; i++) {
+        const st = states[i];
+        if (st.rcl >= 8 || !st.terminal || !st.terminal.my || !st.storageActive || st.bootstrap) continue;
+        const free = st.terminal.store.getFreeCapacity() - 20000;
+        out[st.name] = { st, free, want: Math.min(GROW.energyTo - stockOf(st, RESOURCE_ENERGY), free) };
+    }
+    return out;
+}
+
+/**
+ * One buy order of energy per taker, a cent above the best bid of the others (never above
+ * energyMax of the usual price): the seller pays for the way. Outbid: raised; well above
+ * the others: lowered. A room under attack gets no new order; one at RCL8, without its
+ * terminal or with a full terminal has its order withdrawn. The neediest rooms first.
+ */
+function growEnergy(states) {
+    const m = mem();
+    const ref = reference(RESOURCE_ENERGY);
+    if (!ref) {
+        note('growEnergy', 'energy is not bought: too little of it was traded lately to know its price');
+        return;
+    }
+    const all = ours();
+    const mine = m.mine || (m.mine = {});
+    const byRoom = {};
+    for (const id in mine) {
+        const o = all[id];
+        if (!o || o.type !== ORDER_BUY || o.resourceType !== RESOURCE_ENERGY) continue;
+        if (!(o.remainingAmount > 0) || byRoom[o.roomName]) {
+            Game.market.cancelOrder(id);
+            delete mine[id];
+            continue;
+        }
+        byRoom[o.roomName] = o;
+    }
+    const bids = Game.market.getAllOrders({ type: ORDER_BUY, resourceType: RESOURCE_ENERGY });
+    let high = 0;
+    for (let i = 0; i < bids.length; i++) {
+        const o = bids[i];
+        if (!all[o.id] && o.amount >= CFG.bookMin && o.price > high) high = o.price;
+    }
+    const cap = ref.price * GROW.energyMax;
+    const price = round3(Math.min(cap, high > 0 ? high + 0.01 : ref.price));
+    const takers = energyTakers(states);
+    let acts = 0;
+    for (const name in byRoom) {
+        const o = byRoom[name];
+        const t = takers[name];
+        if (!t || t.free < 0) {
+            withdraw(o, !t ? 'the room takes no bought energy' : 'its terminal is full');
+            continue;
+        }
+        if (acts >= GROW.perPass) continue;
+        if ((o.price < high && o.price < price) || o.price > price * 1.02) {
+            const cost = price > o.price ? (price - o.price) * o.remainingAmount * MARKET_FEE : 0;
+            if (cost <= spendable(true) && Game.market.changeOrderPrice(o.id, price) === OK) acts++;
+        }
+    }
+    let spend = spendable(true);
+    const list = Object.keys(takers).map(k => takers[k])
+        .filter(t => !byRoom[t.st.name] && !pendingOrderIn(ORDER_BUY, RESOURCE_ENERGY, t.st.name) && !t.st.danger && t.want >= CFG.orderMin)
+        .sort((a, b) => stockOf(a.st, RESOURCE_ENERGY) - stockOf(b.st, RESOURCE_ENERGY));
+    for (let i = 0; i < list.length && acts < GROW.perPass; i++) {
+        let n = Math.min(GROW.energyLot, list[i].want);
+        const each = price * (1 + MARKET_FEE);
+        if (n * each > spend) n = Math.floor(spend / each);
+        if (n < CFG.orderMin) {
+            note('growCredits', 'no credits left for more energy (' + Math.floor(Math.max(0, spend)) + ' Cr free of open orders)');
+            break;
+        }
+        if (create(ORDER_BUY, RESOURCE_ENERGY, price, n, list[i].st.name)) {
+            spend -= n * each;
+            acts++;
+        }
+    }
+    if (Game.time % 1000 < 20) {
+        let open = 0;
+        let owed = 0;
+        for (const name in byRoom) {
+            open += byRoom[name].remainingAmount;
+            owed += byRoom[name].remainingAmount * byRoom[name].price;
+        }
+        util.log('Growth: ' + Object.keys(byRoom).length + ' energy orders at ' + price + ' (best other bid ' + high + ', usual ' + round3(ref.price) +
+            ', cap ' + round3(cap) + '), ' + open + ' energy still to come for ' + Math.round(owed) + ' Cr; ' + Math.floor(Game.market.credits) + ' Cr' +
+            (pixelsHeld() ? ', ' + pixelsHeld() + ' pixels' : ''));
+    }
+}
+
+function pendingOrderIn(type, r, room) {
+    const p = mem().pending;
+    if (p) for (let i = 0; i < p.length; i++) if (p[i].y === type && p[i].r === r && p[i].room === room) return true;
+    return false;
+}
+
+/**
+ * What is bought: Memory.empire.market.buy, less energy while growth buys it room by room,
+ * and with each upgrade boost added while growth buys those: at most the price at which the
+ * points it adds cost what they would in bought energy. A WORK part boosted with LAB_BOOST_MINERAL
+ * of it upgrades boostUse of its CREEP_LIFE_TIME ticks, each with `upgradeController - 1` more.
+ */
+function buyList() {
+    const m = mem();
+    const out = Object.assign({}, m.buy && typeof m.buy === 'object' ? m.buy : {});
+    if (growing('energy')) delete out[RESOURCE_ENERGY];
+    const energy = growing('boosts') ? reference(RESOURCE_ENERGY) : null;
+    if (!energy) return out;
+    const point = energy.price * (1 + MARKET_FEE);
+    for (let i = 0; i < UPGRADE_BOOSTS.length; i++) {
+        const r = UPGRADE_BOOSTS[i];
+        if (out[r]) continue;
+        const gain = BOOSTS[WORK][r].upgradeController - 1;
+        out[r] = { price: round3(point * CREEP_LIFE_TIME * GROW.boostUse * gain / LAB_BOOST_MINERAL), stock: GROW.boostStock };
+    }
+    return out;
+}
+
+/* ------------------------------------------------------------------ */
 /* Empire pass                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -557,6 +744,8 @@ function run(states) {
     mining(selling);
     const byName = {};
     for (let i = 0; i < states.length; i++) byName[states[i].name] = states[i];
+    if (growing('pixels')) sellPixels();
+    if (growing('energy')) growEnergy(states);
     // The work list: everything that is for sale somewhere, then what is to be bought.
     const jobs = [];
     const seen = {};
@@ -576,11 +765,14 @@ function run(states) {
             jobs.push({ r: o.resourceType, sell: true });
         }
     }
-    const buys = m.buy && typeof m.buy === 'object' ? m.buy : {};
+    const buys = buyList();
     for (const r in buys) jobs.push({ r, sell: false });
+    // (Energy orders of growth are its own: growEnergy looks after them.)
+    const growthEnergy = growing('energy');
     for (const id in m.mine) {
         const o = all[id];
-        if (o && o.type === ORDER_BUY && !buys[o.resourceType]) jobs.push({ r: o.resourceType, sell: false });
+        if (o && o.type === ORDER_BUY && !buys[o.resourceType] && !(growthEnergy && o.resourceType === RESOURCE_ENERGY) &&
+            !jobs.some(j => !j.sell && j.r === o.resourceType)) jobs.push({ r: o.resourceType, sell: false });
     }
     if (!jobs.length) return;
     jobs.sort((a, b) => (a.sell === b.sell ? (a.r < b.r ? -1 : a.r > b.r ? 1 : 0) : a.sell ? -1 : 1));
@@ -597,7 +789,8 @@ function status() {
     const m = Memory.empire && Memory.empire.market;
     if (!m || m.keep == null || !Game.market) return '';
     const c = Game.market.credits;
-    return ' credits=' + (c >= 1e6 ? (c / 1e6).toFixed(2) + 'M' : c >= 1e4 ? Math.round(c / 1000) + 'k' : Math.floor(c));
+    const px = pixelsHeld();
+    return ' credits=' + (c >= 1e6 ? (c / 1e6).toFixed(2) + 'M' : c >= 1e4 ? Math.round(c / 1000) + 'k' : Math.floor(c)) + (px ? ' pixels=' + px : '');
 }
 
 module.exports = { run, status, sellable, kept, reference };

@@ -1642,8 +1642,10 @@ _.filter(Game.creeps, c => c.memory.bank).map(c => c.name + ' ' + c.pos + ' ' + 
 
 ## Market
 
-`market.js`. Selling starts by itself; buying happens only for what you
-list in `Memory.empire.market.buy`, each with a price cap
+`market.js`. Selling starts by itself, and so does [growth](#growth-credits-and-pixels-into-gcl):
+the account's pixels are sold and every credit goes into energy and upgrade
+boosts for the controllers. Anything else is bought only when you list it in
+`Memory.empire.market.buy`, each with a price cap
 (`config.market.enabled = false` turns all of it off; the console switches
 are at the end of this section). A few resources are looked at every 20
 ticks, so a change shows within a few hundred ticks, not at once.
@@ -1740,7 +1742,58 @@ a tick more with a full storage, so bought energy pays best with
 Buying uses only what is above `keep` and above the 50,000 held back for
 order fees, so it cannot stop the selling that pays for it. Look at the
 market page for the going prices before you set a cap; the script cannot
-show them to you.
+show them to you. While [growth](#growth-credits-and-pixels-into-gcl) buys
+energy, `energy` on this list is ignored.
+
+### Growth: credits and pixels into GCL
+
+On by default (`config.market.growth`); `Memory.empire.market.growth = false`
+stops it. GCL grows only by upgrading, so credits are worth only the
+upgrading they buy:
+
+- **Pixels** (`Game.resources.pixel`, made from a full CPU bucket, see
+  `config.pixels`) are sold to the best bids of other players, four deals
+  every 20 ticks, never below 90% of their usual price (`pixelAt`) nor
+  below 30,000 (`pixelMin`). Pixels belong to the account: a deal needs no
+  terminal and no energy. `Market: sold 21000 pixels for 908600000 Cr (43267 each, usual 43937); 2071 left`.
+  On 2026-12-20 the account held 23,071 and buyers paid 42,000 to 44,236.
+- **Energy**: every room below RCL 8 with a storage and a terminal of its
+  own gets a buy order of 50,000 energy (`energyLot`) a cent above the
+  best bid of the others, never above 1.5 times the usual price
+  (`energyMax`); the seller pays the energy for the way. A filled order is
+  replaced while the room's storage and terminal hold less than 200,000
+  (`energyTo`); the neediest rooms get theirs first, a room under attack
+  gets none, and a room that reaches RCL 8 (its controller takes 15 a tick)
+  or whose terminal is full has its order withdrawn. Outbid, an order is
+  raised (the 5% fee on the difference); far above the others it is
+  lowered. What arrives counts as shared energy: the room's upgraders take
+  one WORK part more per energy a tick of the last 3,000 ticks
+  (`logistics.inflowWork`) and its haulers carry it out of the terminal.
+  `Market: asking for 50000 energy at 100.024 in W45N32 (fee 250060 Cr)`;
+  every 1000 ticks `Growth: 20 energy orders at 100.024 (best other bid 100.014, usual 93.1, cap 139.65), 640000 energy still to come for 64015360 Cr; ...`.
+- **Upgrade boosts** (`GH` +50%, `GH2O` +80%, `XGH2O` +100% progress for the
+  same energy) are bought into the hub, which sends them to the lab rooms,
+  while they make a point of progress for less than bought energy does: a
+  WORK part boosted with 30 of them upgrades for 70% of its 1500 ticks
+  (`boostUse`), so the cap is the energy price × 1.05 × 1500 × 0.7 × the
+  gain / 30 (with energy at 93: about 1,700 for GH, 2,700 for GH2O, 3,400
+  for XGH2O), up to 15,000 of each (`boostStock`). An entry of your own in
+  `Memory.empire.market.buy` for one of them wins.
+
+Credits go down to `Memory.empire.market.keep` (set when trading first
+started; 0 on this account on 2026-12-20) and the 50,000 held back for
+order fees. In the whole-empire simulation (3000
+ticks, the credits of 2026-12-20 scaled to its prices) the rooms upgraded
+1,445,000 instead of 694,000: 1,160,000 energy and 26,000 boosts were bought
+and the credits spent; the extra upgraders cost about 15% more CPU.
+
+```js
+Memory.empire.market.growth = false        // stop: no pixels sold, no energy bought; open energy orders are withdrawn as their turn comes
+delete Memory.empire.market.growth         // on again
+Memory.empire.market.keepPixels = 1000     // keep 1,000 pixels
+Memory.empire.market.min = { pixel: 45000 } // never sell a pixel below 45,000
+Memory.empire.market.keep = 50000000       // keep 50M credits back from buying
+```
 
 ### Console
 
@@ -1782,6 +1835,11 @@ Game.market.getHistory('U').slice(-7).map(d => d.date + ' ' + d.avgPrice + ' x' 
 | `mineAt`, `mineAhead` | 2, 20000 | a mineral at this many times the price of energy is mined for sale, this far beyond `stock` |
 | `bidAt`, `takeAt` | 0.95, 1.05 | our bid when nobody else bids; a sell order is taken up to this share of the usual price |
 | `energyStock`, `energyOrder` | 100000, 50000 | bought energy goes to a room holding less than this; units per energy order |
+| `growth.enabled` | true | credits and pixels into GCL (`Memory.empire.market.growth = false` stops it) |
+| `growth.pixels`, `pixelAt`, `pixelMin`, `pixelKeep`, `pixelDeals` | true, 0.9, 30000, 0, 4 | sell the pixels; the least taken (share of the usual price, and at all); pixels kept; deals per pass |
+| `growth.energy`, `energyTo`, `energyLot`, `energyMax` | true, 200000, 50000, 1.5 | an energy order per room below RCL 8 while it holds less than `energyTo`; units per order; the most bid, as a share of the usual price |
+| `growth.perPass` | 6 | energy orders placed or repriced per pass |
+| `growth.boosts`, `boostUse`, `boostStock` | true, 0.7, 15000 | buy upgrade boosts while cheaper per point than energy; share of a boosted part's life spent upgrading; of each held at most |
 
 ## Upgrade focus
 

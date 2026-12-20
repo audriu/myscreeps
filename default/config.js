@@ -45,7 +45,7 @@ module.exports = {
     },
     // Console summary interval (ticks).
     logEvery: 100,
-    // Generate pixels when the bucket is full and average CPU is comfortable.
+    // Generate pixels when the bucket is full and average CPU is comfortable (market.growth sells them).
     pixels: true,
 
     planner: {
@@ -383,6 +383,23 @@ module.exports = {
         takeAt: 1.05,           // a sell order is taken when it costs no more than this share of the usual price (and the cap)
         energyStock: 100000,    // bought energy goes to the room with the least, while that holds less than this
         energyOrder: 50000,     // units per energy order
+        // Growth: every credit and pixel goes into GCL (Memory.empire.market.growth = false stops it).
+        growth: {
+            enabled: true,
+            pixels: true,           // the account's pixels are sold to the best bids ...
+            pixelAt: 0.9,           // ... never below this share of their usual price
+            pixelMin: 30000,        // ... nor below this (Memory.empire.market.min.pixel raises it)
+            pixelKeep: 0,           // pixels kept (Memory.empire.market.keepPixels)
+            pixelDeals: 4,          // deals per pass (the game allows 10 a tick)
+            energy: true,           // a buy order of energy for every room below RCL8 with a storage and a terminal ...
+            energyTo: 200000,       // ... while its storage and terminal hold less than this
+            energyLot: 50000,       // units per order
+            energyMax: 1.5,         // the most we bid, as a share of the usual price (a cent over the best other bid)
+            perPass: 6,             // orders placed or repriced per pass
+            boosts: true,           // GH, GH2O, XGH2O bought for the lab rooms while their points cost less than bought energy's
+            boostUse: 0.7,          // share of its life a boosted WORK part upgrades (what a boost is worth)
+            boostStock: 15000,      // of each the empire holds at most
+        },
     },
 
     // Nukers (industry.js): every RCL8 room builds one and keeps it loaded (300k energy, 5000 G),
