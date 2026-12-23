@@ -491,6 +491,12 @@ module.exports = {
         // 2026-12-23 6117 waited, burnt at 129 in 1500 ticks, and no bank had been touched for weeks.
         bankStock: 8000,
         bankMinEnergy: 50000,   // storage energy a base needs to send a team (three pairs and their haulers cost 40k)
+        // Ticks between two teams from one base. The hub spares about 7 energy a tick; a team
+        // takes 50,000 of it, and what is left above processAbove burns power at 50 a unit.
+        // With a bank in range all the time and no rest every spare unit went to teams
+        // (2026-12-23: the storage fell from 60k to 23k and the power spawn stood still).
+        // 10000: about a third of what the hub spares is burnt, the rest breaks banks. 0: no rest.
+        bankEvery: 10000,
         // Only RCL8 rooms send teams: there a pair deals 600 a tick and three pairs break a bank
         // in one lifetime. An RCL7 room (420 a tick, 5400 energy for one healer) may be let in
         // with 7; it needs replacements and takes much longer to fill its extensions for them.

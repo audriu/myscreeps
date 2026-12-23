@@ -1616,6 +1616,13 @@ hit to whoever dealt it. A team is sent when all of this holds:
   `bankRange` (5) rooms away by a road that keeps out of other players'
   rooms, and the bank lives long enough for the spawning, the walk and the
   work plus `bankMargin` (300) ticks;
+- the base sent its last team `bankEvery` (10000) ticks ago or longer
+  (`Memory.empire.bankSent`). A team costs the hub 50,000 energy, about
+  what it spares in 7,000 ticks, and the power spawn only burns what the
+  storage holds above `processAbove` (60000): with a bank in range all
+  the time and no rest, every spare unit went into teams and no power was
+  burnt. With the rest about a third of it burns power (some 500 a
+  round), the rest breaks banks. `bankEvery: 0`: no rest, banks first;
 - no other team is out (`bankRaids` 1) and less than `bankStock` (8000)
   power is in stock, what a team that is out will bring included.
 
@@ -1731,6 +1738,7 @@ _.filter(Game.creeps, c => c.memory.bank).map(c => c.name + ' ' + c.pos + ' ' + 
 | `bankMinPower` | 3000 | smaller banks are left alone |
 | `bankStock` | 8000 | no new team while this much power is in stock (the market sells above 4,000) |
 | `bankMinEnergy` | 50000 | storage energy a base needs to send a team |
+| `bankEvery` | 10000 | ticks between two teams from one base, so that its power spawn gets energy too (0: no rest) |
 | `bankMinRcl` | 8 | bases are RCL8 rooms; 7 lets RCL7 rooms in (pairs of 14 ATTACK and 18 HEAL, replacements needed, a healer takes nearly all the extensions hold) |
 | `bankTeams`, `bankRaids` | 3, 1 | pairs at one bank at most; banks worked at the same time |
 | `bankMargin`, `haulerSlack` | 300, 50 | ticks of the bank's life the plan leaves unused; ticks the haulers are sent ahead |

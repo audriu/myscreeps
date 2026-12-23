@@ -300,10 +300,38 @@ function haulersThere(name, b) {
     return n >= Math.max(1, (b.haulers || 1) - 1);
 }
 
-/** Can this room send a team: developed, rich enough, at peace, and not mustering for a war. */
+/**
+ * When each base last sent a team (Memory.empire.bankSent[room] = tick). A base whose team is
+ * out without a note of it (sent before this was kept) counts from now.
+ */
+function lastTeam(name) {
+    const e = Memory.empire || (Memory.empire = {});
+    const sent = e.bankSent || (e.bankSent = {});
+    if (sent[name] == null) {
+        const out = util.cache('bankHomes', () => {
+            const homes = {};
+            for (const cn in Game.creeps) {
+                const m = Game.creeps[cn].memory;
+                if (m.bank && (m.role === 'bankAttacker' || m.role === 'bankHealer' || m.role === 'bankHauler')) homes[m.home] = true;
+            }
+            return homes;
+        });
+        if (out[name]) sent[name] = Game.time;
+    }
+    return sent[name];
+}
+
+/**
+ * Can this room send a team: developed, rich enough, at peace, not mustering for a war, and
+ * bankEvery ticks after its last one. A team takes the energy the power spawn would burn
+ * (bankMinEnergy is below processAbove): without the rest the hub sent one whenever a bank
+ * stood within range and never burnt power again.
+ */
 function baseOk(st) {
     if (st.rcl < CFG.bankMinRcl || !st.storageActive || !st.activeSpawns.length || st.bootstrap || st.danger || st.downgrade) return false;
     if (Memory.war && Memory.war.muster) return false;
+    const last = lastTeam(st.name);
+    if (CFG.bankEvery > 0 && last != null && Game.time - last < CFG.bankEvery) return false;
     return storageEnergy(st) >= CFG.bankMinEnergy;
 }
 
@@ -371,6 +399,7 @@ function start(states) {
         b.n = best.a.n;
         b.dist = best.a.dist;
         b.at = Game.time;
+        (Memory.empire.bankSent || (Memory.empire.bankSent = {}))[b.from] = Game.time;
         busy[b.from] = true;
         running++;
         util.log('Power bank ' + name + ' (' + b.power + ' power, ' + (b.decay - Game.time) + ' ticks left): ' + b.from + ' sends ' + b.n +
@@ -396,6 +425,8 @@ function plan(wants, states) {
             delete all[name];
         }
     }
+    // (A team that is out with no note of when it was sent counts from now: lastTeam.)
+    for (let i = 0; i < states.length; i++) if (states[i].rcl >= CFG.bankMinRcl) lastTeam(states[i].name);
     start(states);
     const byName = {};
     for (let i = 0; i < states.length; i++) byName[states[i].name] = states[i];
