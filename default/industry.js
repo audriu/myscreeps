@@ -50,6 +50,14 @@ function avail(st, r) {
     return n;
 }
 
+/** What the room's chemists are carrying of a resource. */
+function inHand(st, r) {
+    const list = st.creeps.chemist || [];
+    let n = 0;
+    for (let i = 0; i < list.length; i++) n += list[i].store[r] || 0;
+    return n;
+}
+
 /** A store in the room to take a resource from: storage, terminal, then leftovers. */
 function source(st, r) {
     if (amount(st.storage, r) > 0) return st.storage;
@@ -857,9 +865,12 @@ function planLabs(st) {
         }
     } else {
         let job = A && B ? lm.job : null;
-        // Done, or a reagent (the compound that is broken up) ran out half way.
-        if (job && (job.left <= 0 || (job.rev ? avail(st, job.p) < LAB_REACTION_AMOUNT
-            : avail(st, job.a) < LAB_REACTION_AMOUNT || avail(st, job.b) < LAB_REACTION_AMOUNT))) job = null;
+        // Done, or a reagent (the compound that is broken up) ran out half way. What a chemist
+        // has in its hands has not run out: the hub's carried all the ZK there was (675) to the
+        // labs forty tiles off, the job was dropped on the way and the ZK carried back.
+        const left = r => avail(st, r) + inHand(st, r);
+        if (job && (job.left <= 0 || (job.rev ? left(job.p) < LAB_REACTION_AMOUNT
+            : left(job.a) < LAB_REACTION_AMOUNT || left(job.b) < LAB_REACTION_AMOUNT))) job = null;
         // In the hub ghodium and the upgrade boost cut in on anything else (an XGHO2 job of
         // 150 ticks a run would hold the labs for thousands of ticks): the other job is dropped
         // and its reagents go back to the storage.

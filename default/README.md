@@ -1016,7 +1016,10 @@ energy and is not kept waiting for 50,000.
   and refilled below `reagentLow` (1000). The chemist empties several
   product labs in one trip, and a product that is the next run's reagent
   (ZK and UL for G, G for GH) goes straight from its lab into the reagent
-  lab. Until 2026-12-23 a run was 1000 and each one ended with the labs
+  lab. A run ends when it is done or a reagent has run out; what a
+  chemist is carrying counts as still there (the hub's carried its last
+  675 ZK to the labs forty tiles off, the run was dropped on the way and
+  the ZK carried back, every round). Until 2026-12-23 a run was 1000 and each one ended with the labs
   idle while ten of them were emptied one trip each: the hub's labs stood
   still 760 of 1,500 ticks and made 875 G in that time; in the simulator
   the hub alone now makes 3000 G and 1600 GH in 3000 ticks, 1765 G before.
