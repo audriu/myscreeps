@@ -119,10 +119,14 @@ Memory.empire.noBurn = true     // keep the energy: the power waits in the stora
 ## Market
 
 Automatic: base minerals and first-tier boosts beyond 60,000 of each are
-sold, never below 85% of the week's usual price, and minerals that sell well
-are mined for sale. Your credit balance at the first run (less 50,000 for
-order fees) is never touched. Buying needs a list with price caps. Details:
-[default/README.md#market](default/README.md#market).
+sold (150,000 of H and 100,000 of O are kept for the upgrade boosts), power
+beyond 4,000, never below 85% of the week's usual price, and minerals that
+sell well are mined for sale. Your credit balance at the first run (less
+50,000 for order fees) is never touched. Growth turns pixels and credits
+into upgrading: energy for the rooms below RCL 8, what ghodium is made of
+(ZK and UL) for the hub's labs, upgrade boosts while they are cheaper per
+point than energy. Anything else is bought from a list with price caps.
+Details: [default/README.md#market](default/README.md#market).
 
 ```js
 Memory.empire.market.buy = { energy: { price: 12 } }   // buy energy at 12 Cr a unit at most

@@ -1,15 +1,23 @@
 /**
- * Keeper mining: the mineral of a source keeper room next to one of ours, while the empire
- * is short of it (config.keeper). A `keeperKiller` (ranged and heal) waits three tiles from
- * the lair and shoots each new keeper dead from there; the keeper's 100 a tick at that range
- * is less than the killer heals. Between keepers (a lair makes the next one 300 ticks after
- * the last is gone) a `keeperMiner` works the mineral and hands each harvest to a
- * `keeperHauler` beside it, which carries the loads to the home room. Both step out of the
- * room, into the home room, while a keeper is about or its lair is about to make one.
+ * Keeper mining: a source keeper room next to one of ours (config.keeper). A `keeperKiller`
+ * (ranged and heal) shoots each keeper dead from three tiles off; the keeper's 100 a tick at
+ * that range is less than the killer heals. A lair makes its next keeper 300 ticks after the
+ * last is gone, and the killer is at the lair that is next by then.
  *
- * Memory.empire.keeperMines = { ROOM: { from, t, mineral: [x, y], lair: [x, y], spot: [x, y],
- *   guard: [x, y], at, lost, k } }: the mines being worked. Memory.empire.keeperSkip = { ROOM:
- *   tick }: rooms left alone until then (mineral exhausted, killers lost).
+ * The sources (three of 4000 each): a `keeperMiner` stands on a container at each, which it
+ * builds and mends itself, and `keeperHauler`s carry the energy to the home's storage. With a
+ * keeper at their source, or its lair about to make one, they wait a few tiles off (`rest`).
+ *
+ * The mineral, while the empire is short of it: a `keeperMiner` works it and hands each
+ * harvest to a `keeperHauler` beside it; both step out of the room, into the home room, while
+ * a keeper is about or its lair is about to make one.
+ *
+ * Memory.empire.keeperMines = { ROOM: { from, at, lost, k, t, dig, mineral: [x, y], lair: [x, y],
+ *   spot: [x, y], guard: [x, y], src: [{ id, x, y, lair, spot, guard, rest, w, d }] } }: the
+ *   mines being worked (`dig`: the mineral too; `src`: the sources, each with the miner's tile,
+ *   the killer's, where to wait, the walk there from the miner's tile and from the home's
+ *   storage). Memory.empire.keeperSkip = { ROOM: tick }: rooms left alone until then (nothing
+ *   there can be worked, killers lost).
  * Memory.empire.keeper = false stops it all (the creeps go home and are recycled).
  */
 const config = require('config');
@@ -47,13 +55,13 @@ function range(a, b) {
 /* ------------------------------------------------------------------ */
 
 /**
- * Where the work is done, from the room's terrain and what the scouts saw: the tile beside
- * the mineral the miner stands on, the lair whose keeper guards it, and the killer's tile
- * (three from that lair, as near the miner's tile as that allows). Null when the mineral
- * cannot be worked: no free tile beside it, no lair near it, or a second lair close by.
+ * Where the work on the thing at `m` (a mineral or a source) is done, from the room's terrain
+ * and what the scouts saw: the tile beside it the miner stands on, the lair whose keeper
+ * guards it, and the killer's tile (three from that lair, as near the miner's tile as that
+ * allows). Null when it cannot be worked: no free tile beside it, no lair near it, or a
+ * second lair close by.
  */
-function layout(name, intel) {
-    const m = [intel.min.x, intel.min.y];
+function layoutAt(name, intel, m) {
     const lairs = intel.lairs || [];
     let lair = null;
     for (let i = 0; i < lairs.length; i++) if (!lair || range(lairs[i], m) < range(lair, m)) lair = lairs[i];
@@ -82,7 +90,114 @@ function layout(name, intel) {
         }
     }
     if (!guard) return null;
-    return { mineral: m, lair, spot, guard };
+    return { lair, spot, guard };
+}
+
+/** The mineral's layout: { mineral, lair, spot, guard }, or null. */
+function layout(name, intel) {
+    if (!intel || !intel.min) return null;
+    const m = [intel.min.x, intel.min.y];
+    const where = layoutAt(name, intel, m);
+    return where ? { mineral: m, lair: where.lair, spot: where.spot, guard: where.guard } : null;
+}
+
+/**
+ * Where the creeps of a source wait while its keeper is about: the tile nearest the miner's
+ * by the walk (swamp counts five) that no keeper of the room reaches, `rest` tiles from every
+ * lair and from what each guards. { rest: [x, y], w: ticks to walk there }, or null.
+ */
+function restFor(name, intel, spot) {
+    const terrain = Game.map.getRoomTerrain(name);
+    const centres = util.keeperCentres(intel);
+    const far = (x, y) => {
+        for (let i = 0; i < centres.length; i++) if (Math.max(Math.abs(centres[i][0] - x), Math.abs(centres[i][1] - y)) < CFG.rest) return false;
+        return true;
+    };
+    const dist = new Uint16Array(2500).fill(65535);
+    const buckets = [[spot[0] * 50 + spot[1]]];
+    dist[spot[0] * 50 + spot[1]] = 0;
+    for (let d = 0; d < buckets.length && d <= 80; d++) {
+        const list = buckets[d];
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+            const k = list[i];
+            if (dist[k] !== d) continue;
+            const x = Math.floor(k / 50);
+            const y = k % 50;
+            if (x >= 2 && x <= 47 && y >= 2 && y <= 47 && far(x, y)) return { rest: [x, y], w: d };
+            for (let j = 0; j < DIRS.length; j++) {
+                const nx = x + DIRS[j][0];
+                const ny = y + DIRS[j][1];
+                if (nx < 1 || nx > 48 || ny < 1 || ny > 48) continue;
+                const t = terrain.get(nx, ny);
+                if (t === TERRAIN_MASK_WALL) continue;
+                const nd = d + (t === TERRAIN_MASK_SWAMP ? 5 : 1);
+                const nk = nx * 50 + ny;
+                if (nd < dist[nk]) {
+                    dist[nk] = nd;
+                    (buckets[nd] || (buckets[nd] = [])).push(nk);
+                }
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * The way from the home's storage to a miner's tile: { d: ticks a creep with a MOVE a part
+ * walks it (no roads; swamp counts five), rest: the last tile of it no keeper of the room
+ * reaches, w: ticks from the miner's tile back to that }, or null. The creeps of a source wait
+ * on the way in, not beyond the keeper: a miner sent to a rest tile on the far side walked
+ * past the lair as it made one.
+ */
+function approach(st, name, intel, spot) {
+    const res = PathFinder.search(st.storage.pos, { pos: at(spot, name), range: 0 }, {
+        plainCost: 2,
+        swampCost: 10,
+        maxRooms: 2,
+        maxOps: 8000,
+        roomCallback: rn => (rn === st.name || rn === name ? util.routeMatrix(rn) : false),
+    });
+    if (res.incomplete || !res.path.length) return null;
+    const centres = util.keeperCentres(intel);
+    const far = p => {
+        if (p.roomName !== name || p.x < 2 || p.x > 47 || p.y < 2 || p.y > 47) return false;
+        for (let i = 0; i < centres.length; i++) if (Math.max(Math.abs(centres[i][0] - p.x), Math.abs(centres[i][1] - p.y)) < CFG.rest) return false;
+        return true;
+    };
+    let d = 0;
+    let w = 0;
+    let rest = null;
+    for (let i = res.path.length - 1; i >= 0; i--) {
+        const p = res.path[i];
+        const ticks = Game.map.getRoomTerrain(p.roomName).get(p.x, p.y) === TERRAIN_MASK_SWAMP ? 5 : 1;
+        d += ticks;
+        if (rest) continue;
+        if (far(p)) rest = [p.x, p.y];
+        else w += ticks;
+    }
+    if (!rest) {
+        // The whole way lies in some keeper's reach: the nearest tile that does not.
+        const other = restFor(name, intel, spot);
+        if (!other) return null;
+        rest = other.rest;
+        w = other.w;
+    }
+    return { d, rest, w };
+}
+
+/** The sources of a keeper room that can be worked from `st`: [{ id, x, y, lair, spot, guard, rest, w, d }]. */
+function sourceSites(st, name, intel) {
+    const out = [];
+    const src = (intel && intel.src) || [];
+    for (let i = 0; i < src.length; i++) {
+        const m = [src[i].x, src[i].y];
+        const where = layoutAt(name, intel, m);
+        const way = where && approach(st, name, intel, where.spot);
+        if (!way) continue;
+        out.push({ id: src[i].id, x: m[0], y: m[1], lair: where.lair, spot: where.spot, guard: where.guard, rest: way.rest, w: way.w, d: way.d });
+    }
+    return out;
 }
 
 /** A home that can field a killer: level, a full set of extensions for it, energy to spare. */
@@ -95,6 +210,15 @@ function homeOk(st) {
 function short(type) {
     const totals = util.heap.stockTotals;
     return !!totals && (totals[type] || 0) < CFG.startBelow;
+}
+
+/** Is the mineral the scouts saw there to be dug (not empty, or grown back since)? */
+function grown(intel) {
+    return !!intel && !!intel.min && !(intel.min.a === 0 && !(intel.min.r && Game.time >= intel.min.r));
+}
+
+function sourcesOf(mine) {
+    return CFG.sources && mine.src && mine.src.length ? mine.src : [];
 }
 
 /** Killers that die young are counted (mine.lost); two and the room is left alone for a while. */
@@ -142,15 +266,21 @@ function start(states) {
                 scouts.push({ home: st.name, name });
                 continue;
             }
-            if (it.core || !short(it.min.t) || (it.min.a === 0 && !(it.min.r && Game.time >= it.min.r))) continue;
-            const where = layout(name, it);
-            if (!where) {
+            if (it.core) continue;
+            const dig = short(it.min.t) && grown(it);
+            if (!dig && !CFG.sources) continue;
+            const where = dig ? layout(name, it) : null;
+            const src = CFG.sources ? sourceSites(st, name, it) : [];
+            if (!where && !src.length) {
                 skip[name] = Game.time + CFG.skip;
                 continue;
             }
-            all[name] = Object.assign({ from: st.name, t: it.min.t, at: Game.time, lost: 0 }, where);
-            util.log('Keeper mine ' + name + ': ' + st.name + ' takes its ' + it.min.t + ' (the empire holds ' +
-                ((util.heap.stockTotals && util.heap.stockTotals[it.min.t]) || 0) + ')');
+            all[name] = Object.assign({ from: st.name, t: it.min.t, at: Game.time, lost: 0, dig: !!where }, where || {});
+            if (CFG.sources) all[name].src = src;
+            util.log('Keeper mine ' + name + ': ' + st.name + ' takes ' + [
+                where ? 'its ' + it.min.t + ' (the empire holds ' + ((util.heap.stockTotals && util.heap.stockTotals[it.min.t]) || 0) + ')' : null,
+                src.length ? src.length + ' of its sources (' + src.map(s => s.d).join(', ') + ' ticks from the storage)' : null,
+            ].filter(Boolean).join(' and '));
             busy[st.name] = true;
             n++;
             break;
@@ -159,11 +289,23 @@ function start(states) {
     return scouts;
 }
 
+/**
+ * Energy haulers a mine's sources need: what the sources make over the round trips, in
+ * loads. A source gives srcShare of its 4000 (its miner is away while a keeper lives).
+ */
+function haulersWanted(st, src) {
+    const load = util.clamp(Math.floor(Math.min(st.cap, CFG.srcHaulerEnergy) / 100), 1, 25) * CARRY_CAPACITY;
+    let need = 0;
+    for (let i = 0; i < src.length; i++) need += CFG.srcShare * (SOURCE_ENERGY_KEEPER_CAPACITY / ENERGY_REGEN_TIME) * (2 * (src[i].d || CFG.walk) + 20);
+    return util.clamp(Math.ceil(need / load), 1, CFG.srcHaulers);
+}
+
 function plan(wants, states) {
     const all = mines();
     if (off()) return;
     const byName = {};
     for (let i = 0; i < states.length; i++) byName[states[i].name] = states[i];
+    const intel = (Memory.empire && Memory.empire.intel) || {};
     for (const name in all) {
         const mine = all[name];
         const st = byName[mine.from];
@@ -171,20 +313,47 @@ function plan(wants, states) {
             stop(name, mine.from + ' cannot field a killer any more', CFG.skip);
             continue;
         }
-        const room = Game.rooms[name];
-        const mineral = room ? room.lookForAt(LOOK_MINERALS, mine.mineral[0], mine.mineral[1])[0] : null;
-        if (mineral && mineral.mineralAmount === 0) {
-            stop(name, 'its ' + mine.t + ' is exhausted for ' + mineral.ticksToRegeneration + ' ticks', mineral.ticksToRegeneration || CFG.skip);
-            continue;
-        }
-        const totals = util.heap.stockTotals;
-        if (totals && (totals[mine.t] || 0) >= CFG.stopAbove) {
-            stop(name, 'the empire holds ' + totals[mine.t] + ' ' + mine.t, 0);
-            continue;
-        }
         if (mine.core) {
             stop(name, 'an invader core stands there', CFG.skip);
             continue;
+        }
+        // The sources of a mine that began with the mineral alone.
+        if (CFG.sources && !mine.src) {
+            mine.src = sourceSites(st, name, intel[name]);
+            if (mine.src.length) util.log('Keeper mine ' + name + ': ' + mine.src.length + ' of its sources are mined as well');
+        }
+        const src = sourcesOf(mine);
+        if (mine.mineral && mine.dig !== false) {
+            // The mineral: until it is exhausted or the empire holds enough of it.
+            const room = Game.rooms[name];
+            const mineral = room ? room.lookForAt(LOOK_MINERALS, mine.mineral[0], mine.mineral[1])[0] : null;
+            const totals = util.heap.stockTotals;
+            let why = null;
+            let wait = 0;
+            if (mineral && mineral.mineralAmount === 0) {
+                why = 'its ' + mine.t + ' is exhausted for ' + mineral.ticksToRegeneration + ' ticks';
+                wait = mineral.ticksToRegeneration || CFG.skip;
+            } else if (totals && (totals[mine.t] || 0) >= CFG.stopAbove) why = 'the empire holds ' + totals[mine.t] + ' ' + mine.t;
+            if (why && !src.length) {
+                stop(name, why, wait);
+                continue;
+            }
+            if (why) {
+                mine.dig = false;
+                mine.digAt = Game.time + wait;
+                util.log('Keeper mine ' + name + ': the mineral is left alone, ' + why);
+            }
+        } else if (!src.length) {
+            stop(name, 'nothing there to work', CFG.skip);
+            continue;
+        } else if (mine.t && short(mine.t) && !(mine.digAt > Game.time)) {
+            // Short of its mineral again: that is dug as well.
+            const where = mine.mineral ? mine : (grown(intel[name]) ? layout(name, intel[name]) : null);
+            if (where) {
+                Object.assign(mine, { mineral: where.mineral, lair: where.lair, spot: where.spot, guard: where.guard, dig: true });
+                util.log('Keeper mine ' + name + ': its ' + mine.t + ' is dug as well (the empire holds ' +
+                    ((util.heap.stockTotals && util.heap.stockTotals[mine.t]) || 0) + ')');
+            } else mine.digAt = Game.time + CFG.skip;
         }
         countLosses(name, mine);
         if ((mine.lost || 0) >= CFG.maxLost) {
@@ -201,20 +370,36 @@ function plan(wants, states) {
     }
     for (const name in all) {
         const mine = all[name];
-        const want = (role, count, priority, lead) => wants.push({
-            role, spawnIn: mine.from, home: mine.from, count, priority, lead, bodyKey: role, memory: { mine: name }, match: { mine: name },
+        const want = (role, count, priority, lead, tag, bodyKey) => wants.push({
+            role, spawnIn: mine.from, home: mine.from, count, priority, lead, bodyKey: bodyKey || role,
+            memory: Object.assign({ mine: name }, tag), match: Object.assign({ mine: name }, tag),
         });
+        const lead = CREEP_SPAWN_TIME * MAX_CREEP_SIZE + CFG.walk;
+        const src = sourcesOf(mine);
+        // The next killer is there before this one dies: the walk to the farthest source, and a wait for a free spawn.
+        const far = src.reduce((n, s) => Math.max(n, (s.d || 0) + CFG.spawnWait), CFG.walk);
         // In this order: a miner without its killer only waits, a hauler without its miner too.
-        want('keeperKiller', 1, CFG.priority + 2, CREEP_SPAWN_TIME * MAX_CREEP_SIZE + CFG.walk);
-        want('keeperMiner', 1, CFG.priority + 1, CREEP_SPAWN_TIME * MAX_CREEP_SIZE + CFG.walk);
-        want('keeperHauler', CFG.haulers, CFG.priority, 0);
+        want('keeperKiller', 1, CFG.priority + 2, CREEP_SPAWN_TIME * MAX_CREEP_SIZE + far, {});
+        if (mine.mineral && mine.dig !== false) {
+            want('keeperMiner', 1, CFG.priority + 1, lead, { src: -1 });
+            want('keeperHauler', CFG.haulers, CFG.priority, 0, { load: 'm' });
+        }
+        for (let i = 0; i < src.length; i++) {
+            want('keeperMiner', 1, CFG.priority + 1, CREEP_SPAWN_TIME * (2 * CFG.srcWork + 4) + (src[i].d || CFG.walk), { src: i }, 'keeperSrcMiner');
+        }
+        if (src.length) want('keeperHauler', haulersWanted(byName[mine.from], src), CFG.priority, 0, { load: 'e' }, 'keeperEnergyHauler');
     }
 }
 
 function status() {
     if (off()) return '';
-    const names = Object.keys(mines());
-    return names.length ? ' keeper=' + names.map(n => n + ':' + mines()[n].t).join(',') : '';
+    const all = mines();
+    const names = Object.keys(all);
+    if (!names.length) return '';
+    return ' keeper=' + names.map(n => n + ':' + [
+        all[n].mineral && all[n].dig !== false ? all[n].t : null,
+        sourcesOf(all[n]).length ? sourcesOf(all[n]).length + 'src' : null,
+    ].filter(Boolean).join('+')).join(',');
 }
 
 /* ------------------------------------------------------------------ */
@@ -226,6 +411,28 @@ function mineOf(creep, m, h) {
     const mine = off() ? null : mines()[m.mine];
     if (!mine) h.recycle(creep);
     return mine || null;
+}
+
+/** The mineral as a place of work (while it is dug), or null. */
+function mineralSite(mine) {
+    if (!mine.mineral || mine.dig === false) return null;
+    return { i: -1, at: mine.mineral, lair: mine.lair, spot: mine.spot, guard: mine.guard };
+}
+
+/** Source `i` as a place of work, or null. */
+function sourceSite(mine, i) {
+    const s = sourcesOf(mine)[i];
+    return s ? { i, id: s.id, at: [s.x, s.y], lair: s.lair, spot: s.spot, guard: s.guard, rest: s.rest, w: s.w } : null;
+}
+
+/** Every place of the mine that is worked: the killer keeps their keepers down. */
+function sites(mine) {
+    const out = [];
+    const m = mineralSite(mine);
+    if (m) out.push(m);
+    const src = sourcesOf(mine);
+    for (let i = 0; i < src.length; i++) out.push(sourceSite(mine, i));
+    return out;
 }
 
 function armed(c) {
@@ -255,9 +462,11 @@ function strength(c) {
 const seen = {};
 
 /**
- * NPC invaders in the mine room, once a tick by whoever sees it. More than a killer can take
- * (they hit harder than it heals, or heal half of what it shoots) and everyone waits in the
- * home room until the last of them dies of age (mine.away); the killer shoots smaller ones.
+ * NPC invaders in the mine room, once a tick by whoever sees it. The killer takes those it
+ * can shoot dead at a loss of killerSpare hits at most (their damage beyond its healing,
+ * over the ticks its shots need against their hits and healing). More than that and everyone
+ * waits in the home room (mine.away) until they are gone: the last of them dead of age, or
+ * the killer, which looks in now and then (mine.peek), finding the room empty.
  * An invader core (a stronghold: towers, ramparts, its own defenders) stops the mine.
  */
 function assess(mine, name, room) {
@@ -268,42 +477,87 @@ function assess(mine, name, room) {
         return;
     }
     const list = room.find(FIND_HOSTILE_CREEPS, { filter: c => c.owner && c.owner.username === 'Invader' });
-    if (!list.length) return;
+    if (!list.length) {
+        if (mine.away > Game.time) {
+            util.log('Keeper mine ' + name + ': the invaders are gone; back to work');
+            delete mine.away;
+            delete mine.peek;
+        }
+        return;
+    }
     let dmg = 0;
     let heal = 0;
+    let hits = 0;
     let ttl = 0;
     for (let i = 0; i < list.length; i++) {
         const p = strength(list[i]);
         dmg += p.dmg;
         heal += p.heal;
+        hits += list[i].hits;
         ttl = Math.max(ttl, list[i].ticksToLive || CREEP_LIFE_TIME);
     }
-    if (dmg <= CFG.killerHeal && heal * 2 < CFG.killerDamage) return;
+    if (heal < CFG.killerDamage && Math.max(0, dmg - CFG.killerHeal) * hits / (CFG.killerDamage - heal) <= CFG.killerSpare) return;
     if (!(mine.away > Game.time)) {
-        util.warn('Keeper mine ' + name + ': invaders (' + dmg + ' damage and ' + heal + ' healing a tick) are more than the killer can take; ' +
-            'everyone waits in ' + mine.from + ' for ' + ttl + ' ticks');
+        util.warn('Keeper mine ' + name + ': invaders (' + dmg + ' damage and ' + heal + ' healing a tick, ' + hits + ' hits) are more than the killer can take; ' +
+            'everyone waits in ' + mine.from + ' for ' + ttl + ' ticks at most');
     }
     mine.away = Game.time + ttl + 5;
+    mine.peek = Game.time + CFG.peek;
 }
 
+const WORK_ON = 0;      // the place can be worked
+const WAIT = 1;         // a keeper is there or about to be: wait at the site's rest tile
+const OUT = 2;          // out of the room: invaders, a stronghold, or no place in it to wait
+const judged = {};
+
 /**
- * Is the mine a place to work right now: the room in sight (the killer gives it), no armed
- * invader in it and no keeper near the miner's tile, the lair not about to make one, and
- * nobody waiting out invaders or a stronghold.
+ * Is a place of the mine one to work at right now. The mineral (no rest tile): only with the
+ * room in sight (the killer gives it), and out of the room otherwise. A source: its creeps
+ * wait at its rest tile for the keeper to be shot, and walk there without sight of the room.
  */
-function safe(mine, name) {
+function state(mine, name, s, creep) {
+    const key = name + ':' + s.i;
+    let hit = judged[key];
+    if (!hit || hit.t !== Game.time) hit = judged[key] = judge(mine, name, s);
+    // A creep on its way to a source does not go in shortly before the lair makes a keeper:
+    // it would turn round in the keeper's reach, on a swamp tile if it has no luck.
+    if (creep && hit.v === WORK_ON && s.rest && hit.left <= hit.leave + CFG.enter &&
+        !(creep.pos.roomName === name && creep.pos.inRangeTo(s.spot[0], s.spot[1], 1))) return WAIT;
+    return hit.v;
+}
+
+function judge(mine, name, s) {
+    const wait = s.rest ? WAIT : OUT;
+    const leave = s.rest ? (s.w || 0) + CFG.margin : CFG.leave;
+    const out = { t: Game.time, v: wait, left: Infinity, leave };
     const room = Game.rooms[name];
-    if (!room) return false;
+    if (mine.core || mine.away > Game.time) out.v = OUT;
+    if (!room) return out;
     assess(mine, name, room);
-    if (mine.core || mine.away > Game.time) return false;
-    const spot = at(mine.spot, name);
+    if (mine.core || mine.away > Game.time) {
+        out.v = OUT;
+        return out;
+    }
+    const spot = at(s.spot, name);
+    const lairAt = at(s.lair, name);
+    // (Its keeper walks from the lair to what it guards: no farther from the lair than that is.)
+    const span = range(s.lair, s.at);
     const list = foes(room);
+    let near = false;
     for (let i = 0; i < list.length; i++) {
         if (!armed(list[i])) continue;
-        if (list[i].owner.username !== KEEPER || list[i].pos.getRangeTo(spot) <= CFG.reach) return false;
+        // An armed invader goes for whoever it finds: out of the room.
+        if (list[i].owner.username !== KEEPER) {
+            out.v = OUT;
+            return out;
+        }
+        if (list[i].pos.getRangeTo(spot) <= CFG.reach || list[i].pos.getRangeTo(lairAt) <= span) near = true;
     }
-    const lair = room.lookForAt(LOOK_STRUCTURES, mine.lair[0], mine.lair[1]).find(s => s.structureType === STRUCTURE_KEEPER_LAIR);
-    return !(lair && lair.ticksToSpawn != null && lair.ticksToSpawn <= CFG.leave);
+    if (near) return out;
+    const lair = room.lookForAt(LOOK_STRUCTURES, s.lair[0], s.lair[1]).find(x => x.structureType === STRUCTURE_KEEPER_LAIR);
+    if (lair && lair.ticksToSpawn != null) out.left = lair.ticksToSpawn;
+    if (out.left > leave) out.v = WORK_ON;
+    return out;
 }
 
 /** Out of the mine room and off the edge, then wait (the home room is next door). */
@@ -313,6 +567,26 @@ function retreat(creep, name, st) {
         return;
     }
     util.travel(creep, st.storage || st.anchor, { range: 3 });
+}
+
+/**
+ * Wounded below a share of its hits: home, where the towers mend it, and back when it is
+ * whole. A creep with dead MOVE parts does not get away from the next keeper (a miner an
+ * invader had shot stood on a swamp tile with 94 fatigue when its lair made one).
+ */
+function mending(creep, m, st) {
+    if (creep.hits >= creep.hitsMax) delete m.hurt;
+    else if (creep.hits < creep.hitsMax * CFG.hurt) m.hurt = 1;
+    if (!m.hurt) return false;
+    util.travel(creep, st.storage || st.anchor, { range: 3 });
+    return true;
+}
+
+/** To the site's rest tile, and wait there. */
+function rest(creep, name, s, reach) {
+    const p = at(s.rest, name);
+    if (creep.pos.roomName === name && creep.pos.inRangeTo(p, reach)) util.markIdle(creep);
+    else util.travel(creep, p, { range: reach });
 }
 
 /** One step that keeps the creep `want` tiles from `foe` (or as near to that as the ground allows). */
@@ -347,25 +621,36 @@ function keeperKiller(creep, m, h) {
     }
     if (creep.hits < creep.hitsMax) creep.heal(creep);
     const name = m.mine;
-    const guard = at(mine.guard, name);
     if (Game.rooms[name]) assess(mine, name, Game.rooms[name]);
     if (mine.core || mine.away > Game.time) {
         // Invaders it cannot take, or a stronghold: home, shooting what comes in reach on the way.
         const near = creep.pos.findInRange(FIND_HOSTILE_CREEPS, 3, { filter: c => c.owner && (c.owner.username === KEEPER || c.owner.username === 'Invader') })[0];
         if (near) creep.rangedAttack(near);
+        // Now and then, in full health, a look into the room from its edge: are they still there?
+        // (What it sees there sets the next look, or ends the wait: assess.)
+        if (!mine.core && creep.room.name !== name && Game.time >= (mine.peek || 0) && creep.hits === creep.hitsMax && sites(mine).length) {
+            util.travel(creep, at(sites(mine)[0].guard, name), { range: 0 });
+            return;
+        }
+        retreat(creep, name, st);
+        return;
+    }
+    const places = sites(mine);
+    if (!places.length) {
         retreat(creep, name, st);
         return;
     }
     if (creep.room.name !== name) {
-        util.travel(creep, guard, { range: 0 });
+        util.travel(creep, at(places[0].guard, name), { range: 0 });
         return;
     }
-    const spot = at(mine.spot, name);
+    // A keeper at a place that is worked, an invader anywhere, or whatever is in reach: the nearest.
     let foe = null;
     const list = foes(creep.room);
     for (let i = 0; i < list.length; i++) {
         const c = list[i];
-        if (c.pos.getRangeTo(spot) > CFG.reach * 2 && creep.pos.getRangeTo(c) > 3) continue;
+        if (c.owner.username === KEEPER && creep.pos.getRangeTo(c) > 3 &&
+            !places.some(s => c.pos.getRangeTo(s.spot[0], s.spot[1]) <= CFG.reach * 2)) continue;
         if (!foe || creep.pos.getRangeTo(c) < creep.pos.getRangeTo(foe)) foe = c;
     }
     if (foe) {
@@ -379,6 +664,19 @@ function keeperKiller(creep, m, h) {
         }
         return;
     }
+    // Nobody about: to the lair that makes the next keeper.
+    let next = null;
+    let soon = Infinity;
+    for (let i = 0; i < places.length; i++) {
+        const s = places[i];
+        const lair = creep.room.lookForAt(LOOK_STRUCTURES, s.lair[0], s.lair[1]).find(x => x.structureType === STRUCTURE_KEEPER_LAIR);
+        const t = lair && lair.ticksToSpawn != null ? lair.ticksToSpawn : 0;
+        if (t < soon) {
+            soon = t;
+            next = s;
+        }
+    }
+    const guard = at(next.guard, name);
     if (!creep.pos.isEqualTo(guard)) util.travel(creep, guard, { range: 0 });
     else util.park(creep);
 }
@@ -391,8 +689,18 @@ function keeperMiner(creep, m, h) {
         h.recycle(creep);
         return;
     }
+    if (mending(creep, m, st)) return;
+    if (m.src >= 0) {
+        sourceMiner(creep, m, h, mine, st);
+        return;
+    }
+    const s = mineralSite(mine);
+    if (!s) {
+        h.recycle(creep);
+        return;
+    }
     const name = m.mine;
-    if (!safe(mine, name)) {
+    if (state(mine, name, s) !== WORK_ON) {
         retreat(creep, name, st);
         return;
     }
@@ -404,15 +712,64 @@ function keeperMiner(creep, m, h) {
     util.park(creep);
     const room = creep.room;
     const mineral = room.lookForAt(LOOK_MINERALS, mine.mineral[0], mine.mineral[1])[0];
-    const ex = room.lookForAt(LOOK_STRUCTURES, mine.mineral[0], mine.mineral[1]).find(s => s.structureType === STRUCTURE_EXTRACTOR);
+    const ex = room.lookForAt(LOOK_STRUCTURES, mine.mineral[0], mine.mineral[1]).find(x => x.structureType === STRUCTURE_EXTRACTOR);
     if (!mineral || !ex) return;
     if (!ex.cooldown && mineral.mineralAmount > 0 && creep.store.getFreeCapacity() >= creep.getActiveBodyparts(WORK)) creep.harvest(mineral);
     // Each harvest goes to a hauler beside the miner.
     const type = mine.t;
     if ((creep.store[type] || 0) > 0) {
-        const near = creep.pos.findInRange(FIND_MY_CREEPS, 1, { filter: c => c.memory.role === 'keeperHauler' && c.memory.mine === name && c.store.getFreeCapacity() > 0 });
+        const near = creep.pos.findInRange(FIND_MY_CREEPS, 1, {
+            filter: c => c.memory.role === 'keeperHauler' && c.memory.mine === name && c.memory.load !== 'e' && c.store.getFreeCapacity() > 0,
+        });
         if (near.length) creep.transfer(near[0], type);
     }
+}
+
+/**
+ * A source's miner: on the container's tile, which it builds first and mends when it has
+ * worn (in a room nobody owns a container loses 5000 hits every 100 ticks). What it harvests
+ * beyond its own 100 falls into the container.
+ */
+function sourceMiner(creep, m, h, mine, st) {
+    const name = m.mine;
+    const s = sourceSite(mine, m.src);
+    if (!s) {
+        h.recycle(creep);
+        return;
+    }
+    const what = state(mine, name, s, creep);
+    if (what === OUT) {
+        retreat(creep, name, st);
+        return;
+    }
+    if (what === WAIT) {
+        rest(creep, name, s, 1);
+        return;
+    }
+    const spot = at(s.spot, name);
+    if (!creep.pos.isEqualTo(spot)) {
+        util.travel(creep, spot, { range: 0 });
+        return;
+    }
+    util.park(creep);
+    const room = creep.room;
+    const source = room.lookForAt(LOOK_SOURCES, s.at[0], s.at[1])[0];
+    if (!source) return;
+    const carried = creep.store[RESOURCE_ENERGY] || 0;
+    const work = creep.getActiveBodyparts(WORK);
+    const box = room.lookForAt(LOOK_STRUCTURES, spot.x, spot.y).find(x => x.structureType === STRUCTURE_CONTAINER);
+    if (!box) {
+        const site = room.lookForAt(LOOK_CONSTRUCTION_SITES, spot.x, spot.y)[0];
+        if (!site) room.createConstructionSite(spot.x, spot.y, STRUCTURE_CONTAINER);
+        else if (carried >= Math.min(creep.store.getCapacity(), work * BUILD_POWER) || (carried > 0 && source.energy === 0)) {
+            creep.build(site);
+            return;
+        }
+    } else if (box.hits < box.hitsMax * CFG.boxRepair && carried >= work) {
+        creep.repair(box);
+        return;
+    }
+    if (source.energy > 0) creep.harvest(source);
 }
 
 function keeperHauler(creep, m, h) {
@@ -423,15 +780,24 @@ function keeperHauler(creep, m, h) {
         return;
     }
     if (!mine) return;
+    if (m.load === 'e') {
+        energyHauler(creep, m, h, mine, st);
+        return;
+    }
     const name = m.mine;
     const used = creep.store.getUsedCapacity();
     if (used === 0) m.full = false;
     else if (creep.store.getFreeCapacity() === 0) m.full = true;
-    const ok = safe(mine, name);
+    const s = mineralSite(mine);
+    const ok = !!s && state(mine, name, s) === WORK_ON;
     // Sent off by a keeper with something aboard: that load goes home now.
     if (!ok && used > 0) m.full = true;
     if (m.full) {
         unload(creep, st);
+        return;
+    }
+    if (!s) {
+        h.recycle(creep);
         return;
     }
     if (!ok) {
@@ -459,6 +825,112 @@ function keeperHauler(creep, m, h) {
         return;
     }
     util.park(creep);
+}
+
+const claimed = {};
+
+/** Room the energy haulers on their way to each source of a mine still have: { index: capacity }. */
+function claims(name) {
+    const hit = claimed[name];
+    if (hit && hit.t === Game.time) return hit.by;
+    const by = {};
+    for (const n in Game.creeps) {
+        const c = Game.creeps[n];
+        const cm = c.memory;
+        if (cm.role === 'keeperHauler' && cm.mine === name && cm.load === 'e' && cm.s != null && !cm.full) by[cm.s] = (by[cm.s] || 0) + c.store.getFreeCapacity();
+    }
+    claimed[name] = { t: Game.time, by };
+    return by;
+}
+
+/** Energy waiting at a source: in its container and on the ground at the miner's tile. */
+function waiting(room, s) {
+    let n = 0;
+    const box = room.lookForAt(LOOK_STRUCTURES, s.spot[0], s.spot[1]).find(x => x.structureType === STRUCTURE_CONTAINER);
+    if (box) n += box.store[RESOURCE_ENERGY] || 0;
+    const drops = room.lookForAt(LOOK_RESOURCES, s.spot[0], s.spot[1]);
+    for (let i = 0; i < drops.length; i++) if (drops[i].resourceType === RESOURCE_ENERGY) n += drops[i].amount;
+    return n;
+}
+
+/** The source an empty hauler goes to: the one with the most waiting that no other hauler is on its way for, one that can be worked first. */
+function pickSource(creep, mine, name) {
+    const room = Game.rooms[name];
+    const by = claims(name);
+    const src = sourcesOf(mine);
+    let best = null;
+    let bestScore = -Infinity;
+    for (let i = 0; i < src.length; i++) {
+        const s = sourceSite(mine, i);
+        const mineClaim = creep.memory.s === i && !creep.memory.full ? creep.store.getFreeCapacity() : 0;
+        const score = (room ? waiting(room, s) : 0) - ((by[i] || 0) - mineClaim) - (state(mine, name, s) === WORK_ON ? 0 : 100000);
+        if (score > bestScore) {
+            bestScore = score;
+            best = i;
+        }
+    }
+    return best;
+}
+
+/**
+ * A hauler of the sources' energy: to the container with the most waiting, home when it is
+ * full, or with what it has when a keeper sends it off. It waits beside the container for a
+ * load worth the walk, at the rest tile while a keeper is about.
+ */
+function energyHauler(creep, m, h, mine, st) {
+    const name = m.mine;
+    const used = creep.store.getUsedCapacity();
+    const cap = creep.store.getCapacity();
+    if (used === 0) m.full = false;
+    // (Wounded with something aboard: that load goes home with it.)
+    else if (creep.store.getFreeCapacity() === 0 || creep.hits < creep.hitsMax * CFG.hurt) m.full = true;
+    if (!sourcesOf(mine).length) {
+        if (used > 0) unload(creep, st);
+        else h.recycle(creep);
+        return;
+    }
+    if (m.full) {
+        unload(creep, st);
+        return;
+    }
+    if (mending(creep, m, st)) return;
+    let s = m.s != null ? sourceSite(mine, m.s) : null;
+    let what = s ? state(mine, name, s, creep) : WAIT;
+    // Chosen on the way out, and again when a keeper holds the place it was going to.
+    if (!s || (what !== WORK_ON && used === 0 && Game.time % 5 === 0) || (creep.room.name !== name && used === 0 && Game.time % 10 === 0)) {
+        m.s = pickSource(creep, mine, name);
+        s = sourceSite(mine, m.s);
+        what = state(mine, name, s, creep);
+    }
+    if (what !== WORK_ON) {
+        // Sent off with something aboard: that load goes home now.
+        if (used > 0) {
+            m.full = true;
+            unload(creep, st);
+        } else if (what === OUT) retreat(creep, name, st);
+        else rest(creep, name, s, 2);
+        return;
+    }
+    const spot = at(s.spot, name);
+    if (creep.pos.isEqualTo(spot)) {
+        // The miner's tile: off it.
+        const dir = util.stepAwayFrom(creep, at(s.at, name));
+        if (dir) creep.move(dir);
+        return;
+    }
+    if (!creep.pos.isNearTo(spot)) {
+        util.travel(creep, spot, { range: 1 });
+        return;
+    }
+    util.park(creep);
+    const room = creep.room;
+    const drop = room.lookForAt(LOOK_RESOURCES, spot.x, spot.y).find(r => r.resourceType === RESOURCE_ENERGY);
+    const box = room.lookForAt(LOOK_STRUCTURES, spot.x, spot.y).find(x => x.structureType === STRUCTURE_CONTAINER);
+    const stored = box ? (box.store[RESOURCE_ENERGY] || 0) : 0;
+    if (drop) creep.pickup(drop);
+    else if (stored > 0) creep.withdraw(box, RESOURCE_ENERGY);
+    // Half a load and nothing more to take: home with it.
+    else if (used >= cap * 0.5) m.full = true;
 }
 
 /** The load goes into the home room's terminal or storage, wherever industry sends that resource. */

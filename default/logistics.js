@@ -63,7 +63,7 @@ function balanceTerminals(states) {
         let bestDist = Infinity;
         for (let j = 0; j < receivers.length; j++) {
             const r = receivers[j];
-            if (used[r.name]) continue;
+            if (used[r.name] || !util.linked(d.name, r.name)) continue;
             const dist = util.roomDistance(d.name, r.name);
             if (dist < bestDist) {
                 bestDist = dist;
@@ -248,7 +248,7 @@ function shareEnergy(states) {
         for (let j = 0; j < takers.length; j++) {
             const t = takers[j];
             const d = util.roomDistance(g.name, t.name);
-            if (d > cfg.shareRange) continue;
+            if (d > cfg.shareRange || !util.linked(g.name, t.name)) continue;
             const score = (t.storage.store[RESOURCE_ENERGY] || 0) + received(t.name) + d * 1000 - (industry.labRoom(t) ? cfg.shareLab : 0);
             if (score < bestScore) {
                 bestScore = score;
@@ -334,7 +334,7 @@ function feedFocus(states) {
         const st = donors[i];
         const term = st.terminal;
         // A room under attack keeps what it has, and so does one whose nuker comes first.
-        if (st.danger || term.cooldown || terminalUsed(term) || nukerFirst(st)) continue;
+        if (st.danger || term.cooldown || terminalUsed(term) || nukerFirst(st) || !util.linked(st.name, name)) continue;
         // The fee for whatever else the terminal ships stays in it.
         const spare = (term.store[RESOURCE_ENERGY] || 0) - config.industry.feeEnergy;
         if (spare < FOCUS.minSend) continue;

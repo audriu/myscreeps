@@ -737,6 +737,8 @@ function otherResource(store) {
  */
 function finishMove(creep, st, m) {
     const mv = m.mv;
+    // On a round of the labs (startMove): the next lab first, the load goes home after the last.
+    if (mv && mv.on && !mv.got) return false;
     const type = mv && mv.got && creep.store[mv.r] > 0 ? mv.r : otherResource(creep.store);
     if (!type) {
         if (mv && mv.got) delete m.mv;
@@ -755,6 +757,7 @@ function finishMove(creep, st, m) {
         return true;
     }
     const res = creep.transfer(dest, type);
+    if (res === OK) industry.touched(st);
     if (res !== OK && res !== ERR_FULL && !dest.my) {
         // Another player's store that takes nothing: stop gathering leftovers in it.
         st.mem.noDeposit = Game.time;
@@ -776,11 +779,20 @@ function startMove(creep, st, m, all) {
     if (!mv || mv.got) {
         mv = null;
         const list = industry.moves(st);
-        for (let i = 0; i < list.length && !mv; i++) {
+        for (let i = 0; i < list.length; i++) {
             const c = list[i];
             if (!all && (c.k || c.r === RESOURCE_ENERGY)) continue;
             if (isBad(c.f) || isBad(c.t) || heap.moveClaim[c.f + c.r + c.t]) continue;
-            mv = { f: c.f, t: c.t, r: c.r, n: c.n };
+            // The first on the list, unless one further down starts where the creep stands: a
+            // chemist that has just unloaded at the labs takes away what waits there, and walks
+            // neither way with nothing aboard.
+            const from = all ? Game.getObjectById(c.f) : null;
+            if (from && from.pos && creep.pos.inRangeTo(from.pos, 3)) {
+                mv = { f: c.f, t: c.t, r: c.r, n: c.n };
+                break;
+            }
+            if (!mv) mv = { f: c.f, t: c.t, r: c.r, n: c.n };
+            if (!all) break;
         }
         if (!mv) {
             delete m.mv;
@@ -800,10 +812,29 @@ function startMove(creep, st, m, all) {
         if (go(creep, m, from) === ERR_NO_PATH) delete m.mv;
         return true;
     }
+    const free = creep.store.getFreeCapacity(mv.r);
     const res = pile ? creep.pickup(from)
-        : creep.withdraw(from, mv.r, Math.min(mv.n, from.store[mv.r], creep.store.getFreeCapacity(mv.r)));
-    if (res === OK) mv.got = true;
-    else {
+        : creep.withdraw(from, mv.r, Math.min(mv.n, from.store[mv.r], free));
+    if (res === OK) {
+        mv.got = true;
+        industry.touched(st);
+        // A lab emptied and room left aboard: the other labs that give up the same thing for
+        // the same store are emptied on this trip (eight labs of 375 each are two loads, not
+        // eight walks to the storage and back while nothing reacts).
+        const left = free - Math.min(mv.n, from.store[mv.r] || 0, free);
+        if (all && !pile && from.structureType === STRUCTURE_LAB && left >= 50) {
+            const list = industry.moves(st);
+            for (let i = 0; i < list.length; i++) {
+                const c = list[i];
+                if (c.f === mv.f || c.r !== mv.r || c.t !== mv.t || isBad(c.f) || heap.moveClaim[c.f + c.r + c.t]) continue;
+                const lab = Game.getObjectById(c.f);
+                if (!lab || lab.structureType !== STRUCTURE_LAB || !(lab.store[c.r] > 0)) continue;
+                m.mv = { f: c.f, t: c.t, r: c.r, n: c.n, on: 1 };
+                heap.moveClaim[c.f + c.r + c.t] = true;
+                break;
+            }
+        }
+    } else {
         // A store we may not touch after all (someone else's rampart on top).
         markBad(from.id);
         delete m.mv;
@@ -1099,6 +1130,13 @@ function upgrader(creep, m) {
         if (carried <= creep.store.getCapacity() / 2) {
             if (creep.pos.isNearTo(feed) && (feed.store[RESOURCE_ENERGY] || 0) > 0) creep.withdraw(feed, RESOURCE_ENERGY);
             else if (other && creep.pos.isNearTo(other) && (other.store[RESOURCE_ENERGY] || 0) > 0) creep.withdraw(other, RESOURCE_ENERGY);
+        }
+        // Their container wears like any other (5000 hits every 500 ticks): the upgraders
+        // beside it mend it for a third of what a tower twenty tiles off would spend.
+        const box = st.ctrlContainer;
+        if (carried > 0 && box && box.hits < box.hitsMax * config.defense.repairBelow && creep.pos.inRangeTo(box, 3)) {
+            creep.repair(box);
+            return;
         }
         if (carried > 0) upgrade(creep, st);
         return;

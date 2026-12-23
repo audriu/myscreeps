@@ -88,6 +88,8 @@ if (marketArg) {
 const orderArgs = args.filter(a => a.startsWith('--order=')).map(a => { const [type, res, price, amount, room] = a.slice(8).split(':'); return { type, res, price: +price, amount: +amount, room }; });
 // --fog: Game.rooms holds only rooms with our creeps or structures in them, or an observer looking (the game's fog of war).
 if (args.includes('--fog')) W.fog = true;
+// --cut=ROOM[,ROOM]: no chain of terminal nodes reaches these rooms; their terminals trade only with the rooms they border.
+for (const a of args.filter(a => a.startsWith('--cut='))) for (const rn of a.slice(6).split(',')) W.cut[rn] = true;
 // --power=N: power the account has processed already (N = 4000 is Global Power Level 2).
 const powerArg = args.find(a => a.startsWith('--power='));
 if (powerArg) W.power = +powerArg.split('=')[1];
@@ -111,7 +113,10 @@ function req(name) {
     return mod.exports;
 }
 const consoleLines = [];
+// (console.logUnsafe is the game's console.log of before 2026-01: it renders markup, console.log shows it as text.)
+const unescape = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const consoleProxy = { log: (...a) => { const s = a.join(' ').replace(/<[^>]+>/g, ''); consoleLines.push(s); if (!quiet) console.log('   ' + s); } };
+consoleProxy.logUnsafe = (...a) => consoleProxy.log(unescape(a.join(' ').replace(/<[^>]+>/g, '')));
 
 global.Memory = {};
 let memoryJson = '{}';

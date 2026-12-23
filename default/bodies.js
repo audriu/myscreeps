@@ -243,8 +243,23 @@ function keeperHauler(energy) {
     return courier(Math.min(energy, config.keeper.haulerEnergy));
 }
 
+/**
+ * Miner of a keeper room's source: more WORK than empties its 4000 in 300 ticks (7), for the
+ * ticks a keeper keeps it away, 2 CARRY to build and mend its container, and a MOVE each:
+ * it has to be off before the lair makes the next keeper, over swamp too.
+ */
+function keeperSrcMiner(energy) {
+    const work = util.clamp(Math.floor((energy - 200) / 150), 1, config.keeper.srcWork);
+    return assemble({ work, carry: 2, move: work + 2 });
+}
+
+/** Carries a keeper room's energy home: no roads there, a MOVE for each CARRY. */
+function keeperEnergyHauler(energy) {
+    return courier(Math.min(energy, config.keeper.srcHaulerEnergy));
+}
+
 module.exports = {
-    keeperKiller, keeperMiner, keeperHauler,
+    keeperKiller, keeperMiner, keeperHauler, keeperSrcMiner, keeperEnergyHauler,
     bankHealer,
     bankAttacker,
     mineralMiner,

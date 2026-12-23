@@ -260,30 +260,72 @@ function pickTarget(st, hostiles) {
     return best;
 }
 
-function repairList(st) {
+/** Ramparts the towers hold up whatever the distance: below this they are about to be lost. */
+const RAMPART_FLOOR = 5000;
+
+/**
+ * What the towers mend in peace, looked up every 10 ticks: `list`, everything that needs it
+ * (ramparts under the floor first, then what is worn, then ramparts to thicken; weakest first),
+ * and `jobs`, tower id -> the one thing that tower works on until the next look.
+ *
+ * A tower's repair is 800 hits for 10 energy up to 5 tiles and 200 from 20 on, a creep's 1000
+ * for the same energy. On 2026-12-23 the towers of 22 rooms spent 33 energy a tick at 37 hits
+ * for each: every tower took the next entry of the list whatever the distance, so half the
+ * shots were fired over 20 tiles, most at containers (which the miner on them and the
+ * upgraders beside them mend) and at ramparts far above the floor. So:
+ *  - what is about to be lost (a rampart under the floor, anything below towerRepairAny of
+ *    its hits) goes to the nearest tower that is free, at any distance, the weakest first;
+ *  - the rest (below repairBelow; thin ramparts while the storage is rich) only to a tower
+ *    within towerRepairRange of it. Workers, miners and upgraders mend what is farther off.
+ */
+function repairPlan(st) {
     const rh = util.roomHeap(st.name);
-    if (rh.towerRepair && Game.time - rh.towerRepair.t < 10) return rh.towerRepair.list;
+    if (rh.towerRepair && Game.time - rh.towerRepair.t < 10) return rh.towerRepair;
+    const cfg = config.defense;
     const list = [];
     const target = config.planner.rampartTarget[st.rcl] || 0;
     // Fortifying ramparts is a luxury: only with a healthy storage.
     const storageEnergy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
-    const fortify = storageEnergy > config.defense.fortifyMinStorage;
+    const fortify = storageEnergy > cfg.fortifyMinStorage;
     const all = st.room.find(FIND_STRUCTURES);
     for (let i = 0; i < all.length; i++) {
         const s = all[i];
         if (s.structureType === STRUCTURE_WALL) continue;
         if (s.structureType === STRUCTURE_RAMPART) {
             if (!s.my || !kept(st, s)) continue;
-            if (s.hits < 5000) list.push({ id: s.id, urgency: 2, hits: s.hits });
-            else if (fortify && s.hits < target) list.push({ id: s.id, urgency: 0, hits: s.hits });
+            if (s.hits < RAMPART_FLOOR) list.push({ id: s.id, urgency: 2, hits: s.hits, pos: s.pos, any: true });
+            else if (fortify && s.hits < target) list.push({ id: s.id, urgency: 0, hits: s.hits, pos: s.pos });
             continue;
         }
-        if (s.hits < s.hitsMax * config.defense.repairBelow) list.push({ id: s.id, urgency: 1, hits: s.hits });
+        if (s.hits < s.hitsMax * cfg.repairBelow) {
+            list.push({ id: s.id, urgency: 1, hits: s.hits, pos: s.pos, any: s.hits < s.hitsMax * cfg.towerRepairAny });
+        }
     }
     list.sort((a, b) => b.urgency - a.urgency || a.hits - b.hits);
-    const out = list.map(e => e.id);
-    rh.towerRepair = { t: Game.time, list: out };
-    return out;
+    const free = st.towers.filter(t => (t.store[RESOURCE_ENERGY] || 0) >= cfg.towerRepairMinEnergy);
+    const jobs = {};
+    const give = (e, reach) => {
+        let best = -1;
+        let bestR = Infinity;
+        for (let t = 0; t < free.length; t++) {
+            const r = free[t].pos.getRangeTo(e.pos);
+            if (r < bestR) {
+                bestR = r;
+                best = t;
+            }
+        }
+        if (best < 0 || bestR > reach) return;
+        jobs[free[best].id] = e.id;
+        free.splice(best, 1);
+    };
+    for (let i = 0; i < list.length && free.length; i++) if (list[i].any) give(list[i], Infinity);
+    for (let i = 0; i < list.length && free.length; i++) if (!list[i].any) give(list[i], cfg.towerRepairRange);
+    rh.towerRepair = { t: Game.time, list: list.map(e => e.id), jobs };
+    return rh.towerRepair;
+}
+
+function repairList(st) {
+    return repairPlan(st).list;
 }
 
 /**
@@ -586,7 +628,7 @@ function run(room, st) {
         standBy(st, holdWall(st, hits));
     } else if (st.towers.length) {
         const hurt = util.find(room, FIND_MY_CREEPS, 'hurt', c => c.hits < c.hitsMax);
-        let list = null;
+        let jobs = null;
         const hold = starved(st);
         for (let i = 0; i < st.towers.length; i++) {
             const tower = st.towers[i];
@@ -595,9 +637,8 @@ function run(room, st) {
                 continue;
             }
             if (hold || (tower.store[RESOURCE_ENERGY] || 0) < config.defense.towerRepairMinEnergy) continue;
-            if (!list) list = repairList(st);
-            if (!list.length) continue;
-            const target = Game.getObjectById(list[i % list.length]);
+            if (!jobs) jobs = repairPlan(st).jobs;
+            const target = jobs[tower.id] ? Game.getObjectById(jobs[tower.id]) : null;
             if (target && target.hits < target.hitsMax) tower.repair(target);
         }
     }

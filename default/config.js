@@ -82,6 +82,14 @@ module.exports = {
 
     defense: {
         towerRepairMinEnergy: 600,
+        // A tower mends 800 hits for 10 energy up to 5 tiles off and 200 from 20 on (a creep
+        // 1000): what is worn (repairBelow) is mended only by a tower this near, the nearest one.
+        // 10 tiles: 600 hits a shot. What is farther off is left to workers, the miner on a
+        // source container and the upgraders beside theirs ...
+        towerRepairRange: 10,
+        // ... until it is down to this share of its hits (or a rampart to 5000): then the
+        // nearest free tower mends it at any distance.
+        towerRepairAny: 0.25,
         // Towers only grow ramparts toward the target when storage holds this much.
         fortifyMinStorage: 50000,
         // Repair non-rampart structures (roads, containers) below this fraction of max hits.
@@ -212,8 +220,8 @@ module.exports = {
         containers: true,       // miners build and maintain a container under their feet
         guardMaxParts: 30,      // invader groups with more ATTACK/RANGED/HEAL parts are waited out, not fought
         playerPause: 300,       // ticks our creeps stay out after another player's armed creeps were seen
-        maxRaids: 6,            // this many raids within raidWindow and the room is given up for 20000 ticks
-        raidWindow: 20000,
+        maxRaids: 6,            // this many raids by other players within raidWindow and the room is given up for
+        raidWindow: 20000,      // 20000 ticks (NPC invaders are not counted: they come to every mined room)
     },
 
     // Keeper mining (keeper.js): the mineral of a source keeper room next to one of ours, while
@@ -224,8 +232,10 @@ module.exports = {
         enabled: true,
         minRcl: 7,              // a home of this level ...
         killerEnergy: 5400,     // ... with this much energy capacity (the killer's body) ...
-        killerHeal: 72,         // the killer's healing (6 HEAL) and damage (18 RANGED_ATTACK) a tick: NPC invaders that hit
-        killerDamage: 180,      // harder than it heals, or heal half of what it shoots, send everyone home until they die
+        killerHeal: 72,         // the killer's healing (6 HEAL) and damage (18 RANGED_ATTACK) a tick: NPC invaders that would
+        killerDamage: 180,      // cost it more than killerSpare hits to shoot dead send everyone home until they are gone
+        killerSpare: 2000,
+        peek: 100,              // ... which the killer looks for from the room's edge this often
         minEnergy: 20000,       // ... and this much energy in storage to start
         startBelow: 50000,      // a mine starts while the empire holds less than this of its mineral ...
         stopAbove: 60000,       // ... and stops at this much (the market sells above 60,000)
@@ -236,11 +246,25 @@ module.exports = {
         leave: 25,              // ... and so does a lair this many ticks from making the next keeper
         priority: 388,          // hauler; miner +1, killer +2 (below workers, above the mineral miner)
         walk: 60,               // ticks from the home's spawn to the mine, for timing replacements
+        spawnWait: 60,          // ... and what a killer's replacement may wait for a free spawn
         haulers: 1,
         haulerEnergy: 2000,     // the hauler's body (20 CARRY: 1000 a load)
         oldAge: 60,             // a killer that dies with more ticks to live than this was lost ...
         maxLost: 2,             // ... and after this many the room is left alone ...
         skip: 20000,            // ... for this many ticks (also a room whose mineral cannot be worked)
+        // The room's sources (three of 4000 each, 40 energy a tick) are mined all the time, the
+        // killer going round their lairs: a miner on a container at each, haulers between
+        // them and the home's storage. With a keeper about they wait a few tiles off.
+        sources: true,
+        srcWork: 10,            // WORK of a source's miner (7 empty it in its 300 ticks)
+        srcHaulers: 6,          // haulers at most (counted from the walk and from srcShare of each source's 4000) ...
+        srcShare: 0.8,
+        srcHaulerEnergy: 2500,  // ... of this body (25 CARRY: 1250 a load)
+        rest: 6,                // where they wait: this far from every lair and from what it guards
+        margin: 6,              // a miner is off this many ticks (and its walk) before the lair makes a keeper ...
+        enter: 40,              // ... and nobody on the way there goes in with fewer than this many more
+        boxRepair: 0.8,         // a miner mends its container below this share of its hits
+        hurt: 0.7,              // a miner or hauler below this share of its hits goes home to the towers first
     },
 
     // Minerals, labs, factory and the terminal network (industry.js). One room
@@ -275,8 +299,8 @@ module.exports = {
         // pay when zynthium or the boost is bought (Memory.empire.market.buy), or comes out of
         // compounds we hold (`reverse`). Memory.empire.labRooms holds the rooms (picked
         // automatically, editable). A lab room at RCL 8 no longer counts: another room below 8
-        // is picked, and the one at 8 boosts nobody (upgrade boosts go where a level is still
-        // to be made) and gives what it makes to the others.
+        // is picked, and the one at 8 keeps supplyLow of the boost for its own upgrader (15 WORK,
+        // 450 a life) and gives the rest of what it makes to the others.
         labRooms: 6,            // how many rooms below RCL 8 are picked (0: only those put on the list by hand)
         labRoomsAtOnce: 3,      // ... and how many of them build their labs at the same time
         upgradeWindow: 3000,    // ticks over which the upgrading of a room is measured before it can be picked
@@ -292,7 +316,10 @@ module.exports = {
         supplyLow: 500,
         supplyFloor: 10000,
         // Labs (the hub's and the lab rooms').
-        labBatch: 1000,         // units of product per reaction run
+        labBatch: 1000,         // units of product per reaction run at least ...
+        labRun: 400,            // ... and what the labs that react make in this many ticks (3000 at most): the hub's
+                                // eight make 3000 ZK, UL or G a run, a lab room's three stay at labBatch
+        reagentLow: 1000,       // a reagent lab is refilled when it holds less than this (and the run needs more)
         labMin: 200,            // a reaction needs this much of each reagent in the room
         // What the labs make, in this order, until the room holds `keep` of it. Reagents that
         // are missing are made first. Console override: Memory.empire.labGoals = [{ res, keep }].
@@ -362,6 +389,10 @@ module.exports = {
         perPass: 2,             // resources looked at per empire pass (20 ticks)
         stock: 60000,           // of each base mineral and first-tier compound the empire keeps this much ...
         never: ['GH', 'GO'],    // ... and of these everything (the upgrade boost, ghodium oxide)
+        // ... and of these as much as it says: every GH2O takes two H and an O, and the labs
+        // can turn over 70,000 H a day; power is burnt at a few thousand a day and sells at
+        // 2500 Cr (anything else named here is sold above its number too).
+        stocks: { H: 150000, O: 100000, power: 4000 },
         perRoom: 3,             // different resources a room offers at once (two batches of each wait in its terminal)
         batch: 5000,            // most units per deal
         orderSize: 10000,       // most units in one order of ours
@@ -373,13 +404,15 @@ module.exports = {
         sellAt: 0.85,           // the least we take, as a share of the usual price (after the fee or the energy for the way)
         askAt: 1.1,             // our asking price when nobody else offers any, as a share of the usual price
         askMax: 1.5,            // ... and the most we ever ask
-        maxFee: 0.25,           // a deal may cost this share of the amount in energy for the way (0.25: about 8 rooms)
+        maxFee: 0.25,           // a deal may cost this share of the amount in energy for the way (0.25: about 8 rooms) ...
+        maxFeeValue: 0.05,      // ... or more, while that energy is worth no more than this share of the price
         energyFloor: 2000,      // energy a terminal keeps when it pays for a deal
         seed: 50000,            // credits of the present balance the script may use for order fees (the rest is `keep`)
         mineAt: 2,              // a mineral trading at this many times the price of energy is mined for sale ...
         mineAhead: 20000,       // ... up to this much beyond `stock`
         // Buying (only what Memory.empire.market.buy lists).
         bidAt: 0.95,            // our bid when nobody else bids, as a share of the usual price
+        bidFloor: 0.5,          // other players' bids below this share of the usual price (of our cap without one) do not count; with a cap of ours below it nothing is bid
         takeAt: 1.05,           // a sell order is taken when it costs no more than this share of the usual price (and the cap)
         energyStock: 100000,    // bought energy goes to the room with the least, while that holds less than this
         energyOrder: 50000,     // units per energy order
@@ -399,6 +432,19 @@ module.exports = {
             boosts: true,           // GH, GH2O, XGH2O bought for the lab rooms while their points cost less than bought energy's
             boostUse: 0.7,          // share of its life a boosted WORK part upgrades (what a boost is worth)
             boostStock: 15000,      // of each the empire holds at most
+            boostLot: 2000,         // units per order: a bid of 10,000 at 3000 Cr held 28M back that energy could have had
+            inputs: true,           // what ghodium is made of is bought for the hub's labs ...
+            inputList: ['ZK', 'UL'],
+            inputAt: 0.6,           // ... while the pair costs no more than this share of what the ghodium is worth as GH
+            inputMax: 1.2,          // ... each at this share of its usual price at most
+            inputStock: 6000,       // ... while the empire holds less than this of it
+            inputLot: 3000,         // units per order
+            // H and O (a GH2O takes two and one besides its ghodium) are bought while the empire
+            // holds less than this and the two H and the O cost no more than chainAt of what the
+            // GH2O is worth. The hub passes on to the lab rooms only what it holds above
+            // industry.supplyFloor (10000): a number at or below that would feed nobody.
+            chain: { H: 25000, O: 15000 },
+            chainAt: 0.4,
         },
     },
 
@@ -438,10 +484,13 @@ module.exports = {
         scanRange: 5,           // an observer watches the highway rooms this many rooms around it (10 at most)
         scanEvery: 3,           // ticks between two looks
         banks: true,            // false: banks are recorded, nobody is sent
-        bankRange: 4,           // rooms by road from the base to the bank at most
-        bankMinPower: 2000,     // smaller banks are left alone
-        bankStock: 6000,        // no new team while this much power waits to be burnt (each one costs 50 energy)
-        bankMinEnergy: 60000,   // storage energy a base needs to send a team (three pairs and their haulers cost 40k)
+        bankRange: 5,           // rooms by road from the base to the bank at most
+        bankMinPower: 3000,     // smaller banks are left alone (3000 sell for what the team costs twice over)
+        // No new team while this much power is in stock. The market sells what the empire holds
+        // above market.stocks.power (4000), so the stock no longer stands in the way: on
+        // 2026-12-23 6117 waited, burnt at 129 in 1500 ticks, and no bank had been touched for weeks.
+        bankStock: 8000,
+        bankMinEnergy: 50000,   // storage energy a base needs to send a team (three pairs and their haulers cost 40k)
         // Only RCL8 rooms send teams: there a pair deals 600 a tick and three pairs break a bank
         // in one lifetime. An RCL7 room (420 a tick, 5400 energy for one healer) may be let in
         // with 7; it needs replacements and takes much longer to fill its extensions for them.
@@ -457,12 +506,14 @@ module.exports = {
         operator: true,         // false: no power creep is created or given powers (yours are still run)
         operatorRenew: 500,     // ticks of life left at which it walks to the power spawn (a renewal is free)
         // Powers in the order they are taken, one per level. An entry the creep's level does not
-        // allow yet is passed over until it does (REGEN_SOURCE opens at level 10).
+        // allow yet is passed over until it does (REGEN_SOURCE opens at level 10). OPERATE_LAB
+        // comes first: the hub's labs make the ghodium every upgrade boost starts from, and a
+        // lab under it turns out 7 a reaction instead of 5 (9 at level 2) for 10 ops per 1000 ticks.
         operatorBuild: [
-            PWR_GENERATE_OPS, PWR_OPERATE_EXTENSION, PWR_GENERATE_OPS, PWR_OPERATE_LAB, PWR_OPERATE_SPAWN,
-            PWR_OPERATE_LAB, PWR_OPERATE_TOWER, PWR_GENERATE_OPS, PWR_OPERATE_EXTENSION, PWR_OPERATE_STORAGE,
+            PWR_GENERATE_OPS, PWR_OPERATE_LAB, PWR_GENERATE_OPS, PWR_OPERATE_LAB, PWR_OPERATE_EXTENSION,
+            PWR_OPERATE_SPAWN, PWR_OPERATE_TOWER, PWR_GENERATE_OPS, PWR_OPERATE_LAB, PWR_OPERATE_STORAGE,
             PWR_REGEN_SOURCE, PWR_REGEN_SOURCE, PWR_REGEN_SOURCE, PWR_OPERATE_POWER, PWR_REGEN_SOURCE,
-            PWR_GENERATE_OPS, PWR_OPERATE_LAB, PWR_OPERATE_LAB, PWR_OPERATE_EXTENSION, PWR_OPERATE_SPAWN,
+            PWR_GENERATE_OPS, PWR_OPERATE_LAB, PWR_OPERATE_EXTENSION, PWR_OPERATE_SPAWN, PWR_OPERATE_EXTENSION,
             PWR_OPERATE_CONTROLLER, PWR_OPERATE_CONTROLLER, PWR_OPERATE_CONTROLLER, PWR_OPERATE_CONTROLLER, PWR_OPERATE_CONTROLLER,
         ],
     },

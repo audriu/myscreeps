@@ -215,7 +215,7 @@ the real hub as well when that matters.
 Lab rooms (labs away from the hub) need the hub loaded, since their reagents
 come from it by terminal. Read the `Labs: ROOM builds ...` and `ROOM: labs
 make ...` / `ROOM: labs break ...` console lines and, in the summary,
-`built.lab`, `reactions` (units made per compound), `reversed` (units broken
+`built.lab`, `reactions` (units made per compound; `reactionsBy` the same room by room), `reversed` (units broken
 up per compound, `reverseReaction` as in the game: lab1 takes the first
 reagent of the first pair that fits what the two labs hold), `boosted` (body
 parts per compound) and `sent`. The ghodium in the hub's stock against the
@@ -236,6 +236,20 @@ that terminal is full): `sendsCut` and `sendsFull` in the summary count
 those. Before 2026-12-07 the simulator let a terminal fill beyond 300,000,
 and the hub's ended up 230,000 over, which stopped everything that waits for
 room in it.
+
+Terminal nodes: `Game.map.hasTerminalConnection(a, b)` is true for the same
+room, for rooms that touch side to side, and for every other pair unless one
+of the two is named by `--cut=ROOM[,ROOM]` (a room whose chain of terminal
+nodes is broken). `terminal.send` and `Game.market.deal` return
+`ERR_NO_PATH` between rooms that are not connected, counted as
+`sendsNoPath` and `dealsNoPath` in the summary.
+
+```bash
+node tools/sim/run.js default W46N29,W47N31,W48N31,W46N28 1500 --hub=W46N29 --cut=W48N31   # W48N31 cut off: one warning, the other rooms go on shipping
+```
+
+`console.logUnsafe` exists as in the game (tags are stripped for the
+terminal); `console.log` prints what it is given.
 
 `--give=ROOM:energy=300000,G=5000` puts resources into our storage in that
 room (the terminal when there is no storage), `--rcl=ROOM:7` sets a
@@ -294,9 +308,17 @@ and anyone may harvest with it. `lookForAt` knows `LOOK_SOURCES` and
 `LOOK_MINERALS`. Kills show as `keepersKilled` in the stats and `keeper
 killed in ROOM` among the events.
 
+A run needs the home's remotes loaded as well when it starts from the live
+`Memory` (`--memfile`): creeps sent to a room that is not in the run walk
+into the edge and are recycled, which eats the home's energy before a
+killer is ever spawned. `--gcl=1` keeps the home from claiming one of them.
+
 ```bash
-node tools/sim/run.js default W47N24,W46N24 3000   # keeper mining of W46N24's Z from W47N24: about 10,600 Z
-node tools/sim/run.js default W47N24,W46N24 3000 --raid=W46N24:700:Invader:boosted:2,20   # NPC invaders in the mine: everyone waits at home, about 4,600 Z
+node tools/sim/run.js default W47N24,W46N24 3000   # keeper mining of W46N24's Z and of its three sources from W47N24
+node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE   # the sources alone (the empire holds enough Z), with W47N24's remotes: about 180,000 energy, `mined=` in the room's lines
+node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE --invade=W46N24:2500       # one invader: the killer shoots it, nobody is lost
+node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE --invade=W46N24:2500:big   # two the killer cannot take: everyone home until they are gone
+node tools/sim/run.js default W47N24,W46N24 3000 --raid=W46N24:700:Invader:boosted:2,20   # a boosted group in the mine
 ```
 
 ### Enemy rooms

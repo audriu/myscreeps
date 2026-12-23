@@ -63,6 +63,8 @@ function note(key, msg) {
 /** Sold without being asked: a base mineral or a first-tier boost, less config.market.never. */
 function sellable(r) {
     if (CFG.never.indexOf(r) >= 0) return false;
+    // (What config.market.stocks names is sold above that much: power, which the hub burns slowly.)
+    if (CFG.stocks && CFG.stocks[r] != null) return true;
     if (BASE.indexOf(r) >= 0) return true;
     if (r.length !== 2) return false;
     for (const part in BOOSTS) if (BOOSTS[part][r]) return true;
@@ -73,6 +75,7 @@ function sellable(r) {
 function kept(r) {
     const s = mem().stock;
     if (s && s[r] != null && +s[r] >= 0) return +s[r];
+    if (CFG.stocks && CFG.stocks[r] != null && CFG.never.indexOf(r) < 0) return CFG.stocks[r];
     return sellable(r) ? CFG.stock : Infinity;
 }
 
@@ -105,9 +108,31 @@ function reference(r) {
     return v;
 }
 
-/** Share of a shipment its way between two rooms costs in energy (the terminal formula). */
+/**
+ * Share of a shipment its way between two rooms costs in energy, as the game itself counts it
+ * (since 2026-12 the distance no longer wraps around the edges of the world, so a room on the
+ * far side is a long way off again).
+ */
 function feeShare(a, b) {
-    return 1 - Math.exp(-Game.map.getRoomLinearDistance(a, b, true) / 30);
+    const hit = heap().fee || (heap().fee = { n: 0, at: {} });
+    const key = a + '>' + b;
+    if (hit.at[key] === undefined) {
+        if (hit.n++ > 5000) {
+            hit.at = {};
+            hit.n = 0;
+        }
+        hit.at[key] = Game.market.calcTransactionCost(1000, a, b) / 1000;
+    }
+    return hit.at[key];
+}
+
+/**
+ * Is a deal too far away: its way costs more than maxFee of the amount in energy, unless that
+ * energy is worth less than maxFeeValue of the price (power at 2500 a unit is worth carrying
+ * across the map for half a unit of energy; zynthium at 30 is not).
+ */
+function tooFar(share, price, energyPrice) {
+    return share > CFG.maxFee && share * energyPrice > price * (CFG.maxFeeValue || 0);
 }
 
 function stockOf(st, r) {
@@ -307,9 +332,10 @@ function sell(r, alloc, byName) {
             for (let j = 0; j < rooms.length; j++) {
                 if (!rooms[j].ready) continue;
                 const share = feeShare(rooms[j].st.name, o.roomName);
-                if (share > CFG.maxFee) continue;
+                if (tooFar(share, o.price, energy.price)) continue;
                 const net = o.price - share * energy.price;
-                if (net >= dealFloor && (!best || net > best.net)) best = { o, s: rooms[j], share, net };
+                // (Is there a chain of terminal nodes to that room: asked for a better deal only.)
+                if (net >= dealFloor && (!best || net > best.net) && util.linked(rooms[j].st.name, o.roomName)) best = { o, s: rooms[j], share, net };
             }
         }
         if (best) {
@@ -415,21 +441,37 @@ function buy(r, entry, states) {
     }
     const all = ours();
     const ref = reference(r);
+    // A cap far below what the thing trades at buys nothing and only holds credits back
+    // (spendable counts every open bid): XGH2O was bid at 3065 while it traded at 5300 and up.
+    if (ref && max < ref.price * CFG.bidFloor) {
+        if (own) withdraw(own, 'our cap of ' + max + ' is far below the usual ' + ref.price);
+        return;
+    }
     const target = buyTarget(r, entry, states);
     const need = target ? target.need : 0;
     // What we bid: just over the best bid of the others, never over the cap.
     const bids = Game.market.getAllOrders({ type: ORDER_BUY, resourceType: r });
+    // A bid far below what the thing trades at is nobody's price: on 2026-12-23 ours for GH
+    // stood at 0.002, a hair over somebody's 0.001, and would never have bought any.
+    const least = (ref ? ref.price : max) * CFG.bidFloor;
     let high = 0;
     for (let i = 0; i < bids.length; i++) {
         const o = bids[i];
-        if (!all[o.id] && o.amount >= CFG.bookMin && o.price > high && o.price < max) high = o.price;
+        if (!all[o.id] && o.amount >= CFG.bookMin && o.price > high && o.price < max && o.price >= least) high = o.price;
     }
     const price = round3(Math.min(max, high > 0 ? high + 0.001 : (ref ? ref.price * CFG.bidAt : max * 0.8)));
+    const lot = r === RESOURCE_ENERGY ? CFG.energyOrder : (+entry.lot > 0 ? +entry.lot : CFG.orderSize);
     if (own) {
         // Enough of it by now, or no credits left for it: the order goes.
         const owed = own.remainingAmount * own.price;
         if (need < MIN_LOT || Game.market.credits - (m.keep || 0) < owed * 0.5) {
             withdraw(own, need < MIN_LOT ? 'enough in stock' : 'credits below what is kept');
+            return;
+        }
+        // An order far bigger than its lot holds back credits everything else could use
+        // (spendable counts every open bid in full): it is placed again at the size of today.
+        if (own.remainingAmount > lot * 1.5) {
+            withdraw(own, 'more than a lot of ' + lot);
             return;
         }
         if (price < own.price * 0.99 || price > own.price * 1.01) {
@@ -441,9 +483,8 @@ function buy(r, entry, states) {
         return;
     }
     if (need < MIN_LOT || pendingOrder(ORDER_BUY, r)) return;
-    const spend = spendable(true);
+    const spend = spendable(true) - (entry.spare ? inputReserve() : 0);
     const term = target.st.terminal;
-    const lot = r === RESOURCE_ENERGY ? CFG.energyOrder : CFG.orderSize;
     // 1. A sell order that costs no more than the cap and about the usual price, the way included.
     const energy = reference(RESOURCE_ENERGY);
     if (!term.cooldown && !logistics.terminalUsed(term) && (energy || r === RESOURCE_ENERGY)) {
@@ -454,10 +495,10 @@ function buy(r, entry, states) {
             const o = asks[i];
             if (!o.roomName || !(o.amount >= MIN_LOT) || all[o.id] || o.price > limit) continue;
             const share = feeShare(target.st.name, o.roomName);
-            if (share > CFG.maxFee) continue;
+            if (r === RESOURCE_ENERGY ? share > CFG.maxFee : tooFar(share, o.price, energy.price)) continue;
             // Bought energy pays for its own way: less of it arrives.
             const cost = r === RESOURCE_ENERGY ? o.price / (1 - share) : o.price + share * energy.price;
-            if (cost <= limit && (!best || cost < best.cost)) best = { o, share, cost };
+            if (cost <= limit && (!best || cost < best.cost) && util.linked(target.st.name, o.roomName)) best = { o, share, cost };
         }
         if (best) {
             let n = Math.min(best.o.amount, need, r === RESOURCE_ENERGY ? lot : CFG.batch, Math.floor(spend / best.o.price));
@@ -663,7 +704,8 @@ function growEnergy(states) {
             if (cost <= spendable(true) && Game.market.changeOrderPrice(o.id, price) === OK) acts++;
         }
     }
-    let spend = spendable(true);
+    // (What the ghodium inputs may still cost stays free: they make more of a credit than energy does.)
+    let spend = spendable(true) - inputReserve();
     const list = Object.keys(takers).map(k => takers[k])
         .filter(t => !byRoom[t.st.name] && !pendingOrderIn(ORDER_BUY, RESOURCE_ENERGY, t.st.name) && !t.st.danger && t.want >= CFG.orderMin)
         .sort((a, b) => stockOf(a.st, RESOURCE_ENERGY) - stockOf(b.st, RESOURCE_ENERGY));
@@ -709,16 +751,78 @@ function buyList() {
     const m = mem();
     const out = Object.assign({}, m.buy && typeof m.buy === 'object' ? m.buy : {});
     if (growing('energy')) delete out[RESOURCE_ENERGY];
-    const energy = growing('boosts') ? reference(RESOURCE_ENERGY) : null;
-    if (!energy) return out;
-    const point = energy.price * (1 + MARKET_FEE);
+    const worth = growing('boosts') ? boostWorth() : null;
+    if (!worth) return out;
+    // What the boosts are made of comes first: a point of it costs a half to a quarter of a
+    // point bought as a finished boost. The boosts leave it its credits (`spare`).
+    const more = inputs();
+    for (const r in more) if (!out[r]) out[r] = more[r];
     for (let i = 0; i < UPGRADE_BOOSTS.length; i++) {
         const r = UPGRADE_BOOSTS[i];
         if (out[r]) continue;
-        const gain = BOOSTS[WORK][r].upgradeController - 1;
-        out[r] = { price: round3(point * CREEP_LIFE_TIME * GROW.boostUse * gain / LAB_BOOST_MINERAL), stock: GROW.boostStock };
+        out[r] = { price: round3(worth(r)), stock: GROW.boostStock, lot: GROW.boostLot, spare: true };
     }
     return out;
+}
+
+/** What a unit of an upgrade boost is worth: the energy its extra points would cost on the market (null without a price for energy). */
+function boostWorth() {
+    const energy = reference(RESOURCE_ENERGY);
+    if (!energy) return null;
+    const point = energy.price * (1 + MARKET_FEE);
+    return r => point * CREEP_LIFE_TIME * GROW.boostUse * (BOOSTS[WORK][r].upgradeController - 1) / LAB_BOOST_MINERAL;
+}
+
+const PER_BOOST = { H: 2, O: 1 };   // what a GH2O takes besides its ghodium
+
+/**
+ * What the labs' upgrade boosts are made of, bought for the hub: { resource: { price, stock,
+ * lot, usual } }.
+ * - ZK and UL (inputList), which make ghodium: they trade at a fraction of what that ghodium
+ *   is worth as the weakest upgrade boost (780 against 2000 Cr on 2026-12-23, energy at 108),
+ *   and our own Z, K, U and L last days at what the labs can turn over. Bought while the pair
+ *   costs no more than inputAt of that worth, each up to inputMax of its usual price.
+ * - H and O (chain), of which every GH2O takes two and one: while the empire holds less than
+ *   a stock of them that leaves the hub something to pass on, and while the two H and the O
+ *   cost no more than chainAt of what the GH2O is worth (780 + 209 against 3175 on
+ *   2026-12-23, when every H room of ours was mined out and most lab rooms held none).
+ */
+function inputs() {
+    const out = {};
+    const worth = growing('inputs') && growing('boosts') ? boostWorth() : null;
+    if (!worth) return out;
+    const tiers = UPGRADE_BOOSTS.slice().sort((a, b) => BOOSTS[WORK][a].upgradeController - BOOSTS[WORK][b].upgradeController);
+    const list = GROW.inputList || [];
+    const refs = list.map(r => reference(r));
+    if (list.length && refs.every(x => x)) {
+        const sum = refs.reduce((n, x) => n + x.price, 0);
+        const cap = worth(tiers[0]) * GROW.inputAt;
+        const scale = Math.min(GROW.inputMax, cap / sum);
+        for (let i = 0; i < list.length && sum <= cap; i++) {
+            out[list[i]] = { price: round3(refs[i].price * scale), stock: GROW.inputStock, lot: GROW.inputLot, usual: refs[i].price };
+        }
+    }
+    const chain = GROW.chain || {};
+    const also = Object.keys(chain).filter(r => PER_BOOST[r] && chain[r] > 0);
+    const prices = also.map(r => reference(r));
+    if (tiers[1] && also.length && prices.every(x => x)) {
+        const all = also.reduce((n, r, i) => n + PER_BOOST[r] * prices[i].price, 0);
+        if (all <= worth(tiers[1]) * GROW.chainAt) {
+            for (let i = 0; i < also.length; i++) {
+                out[also[i]] = { price: round3(prices[i].price * GROW.inputMax), stock: chain[also[i]], lot: GROW.inputLot, usual: prices[i].price };
+            }
+        }
+    }
+    return out;
+}
+
+/** Credits those inputs may still take (what the empire lacks of each, at its usual price): growEnergy leaves them. */
+function inputReserve() {
+    const totals = util.heap.stockTotals || {};
+    const list = inputs();
+    let n = 0;
+    for (const r in list) n += Math.max(0, list[r].stock - (totals[r] || 0)) * list[r].usual * (1 + MARKET_FEE);
+    return n;
 }
 
 /* ------------------------------------------------------------------ */

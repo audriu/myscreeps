@@ -80,12 +80,26 @@ function log(msg) {
     console.log('[' + Game.time + '] ' + msg);
 }
 
+/**
+ * A coloured line. Since 2026-01 console.log shows markup as text and only console.logUnsafe
+ * renders it, so the text itself (names of other players' creeps and rooms may be in it) is
+ * escaped first.
+ */
+function coloured(colour, msg) {
+    const line = '[' + Game.time + '] ' + msg;
+    if (typeof console.logUnsafe !== 'function') {
+        console.log('<span style="color:' + colour + '">' + line + '</span>');
+        return;
+    }
+    console.logUnsafe('<span style="color:' + colour + '">' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</span>');
+}
+
 function warn(msg) {
-    console.log('<span style="color:#ffaa00">[' + Game.time + '] ' + msg + '</span>');
+    coloured('#ffaa00', msg);
 }
 
 function error(msg) {
-    console.log('<span style="color:#ff5555">[' + Game.time + '] ' + msg + '</span>');
+    coloured('#ff5555', msg);
 }
 
 function say(creep, text) {
@@ -249,6 +263,76 @@ function isKeeperRoom(name) {
     return mx >= 4 && mx <= 6 && my >= 4 && my <= 6;
 }
 
+const KEEPER_COST = 30;     // path cost of a tile a source keeper reaches
+const KEEPER_REACH = 4;     // ... which is this far from its lair and from what it guards
+const KEEPER_LIVE = 150;    // ... and of a tile within three of a keeper that is alive right now
+
+/** Where the keepers of a room are found: its lairs, and each source or mineral with a lair near it. */
+function keeperCentres(intel) {
+    const lairs = (intel && intel.lairs) || [];
+    const centres = lairs.slice();
+    const guarded = ((intel && intel.src) || []).map(s => [s.x, s.y]);
+    if (intel && intel.min) guarded.push([intel.min.x, intel.min.y]);
+    for (let i = 0; i < guarded.length; i++) {
+        const g = guarded[i];
+        if (lairs.some(l => Math.max(Math.abs(l[0] - g[0]), Math.abs(l[1] - g[1])) <= 6)) centres.push(g);
+    }
+    return centres;
+}
+
+/**
+ * The tiles of a keeper room its keepers reach, from what the scouts recorded: four around
+ * every lair and around the source or mineral it guards (a keeper stands beside that, hits
+ * what is next to it and shoots three tiles). Null for any other room, or one never seen.
+ */
+function keeperTiles(roomName) {
+    if (!isKeeperRoom(roomName)) return null;
+    const e = Memory.empire;
+    const intel = e && e.intel && e.intel[roomName];
+    if (!intel || !intel.lairs || !intel.lairs.length) return null;
+    const cache = heap.keeperTiles || (heap.keeperTiles = {});
+    const hit = cache[roomName];
+    if (hit && hit.t === intel.t) return hit.tiles;
+    const centres = keeperCentres(intel);
+    const seen = {};
+    const tiles = [];
+    for (let i = 0; i < centres.length; i++) {
+        for (let x = centres[i][0] - KEEPER_REACH; x <= centres[i][0] + KEEPER_REACH; x++) {
+            for (let y = centres[i][1] - KEEPER_REACH; y <= centres[i][1] + KEEPER_REACH; y++) {
+                if (x < 0 || x > 49 || y < 0 || y > 49 || seen[x * 50 + y] || isWall(roomName, x, y)) continue;
+                seen[x * 50 + y] = true;
+                tiles.push(x, y);
+            }
+        }
+    }
+    cache[roomName] = { t: intel.t, tiles };
+    return tiles;
+}
+
+/**
+ * Paths through a keeper room keep out of the keepers' reach where there is another way
+ * (a cost, not a wall: a creep sent to a lair still gets there). Never set on a wall, which
+ * a cost would open to the path search.
+ */
+function shunKeepers(roomName, matrix) {
+    const tiles = keeperTiles(roomName);
+    if (!tiles) return;
+    for (let i = 0; i < tiles.length; i += 2) {
+        if (matrix.get(tiles[i], tiles[i + 1]) < KEEPER_COST) matrix.set(tiles[i], tiles[i + 1], KEEPER_COST);
+    }
+    const room = Game.rooms[roomName];
+    if (!room) return;
+    const alive = find(room, FIND_HOSTILE_CREEPS, 'keepers', c => !!c.owner && c.owner.username === 'Source Keeper');
+    for (let i = 0; i < alive.length; i++) {
+        const p = alive[i].pos;
+        for (let x = Math.max(0, p.x - 3); x <= Math.min(49, p.x + 3); x++) {
+            for (let y = Math.max(0, p.y - 3); y <= Math.min(49, p.y + 3); y++) {
+                if (matrix.get(x, y) < KEEPER_LIVE && !isWall(roomName, x, y)) matrix.set(x, y, KEEPER_LIVE);
+            }
+        }
+    }
+}
+
 /** Creeps that stay put for a long time (miners on containers) register here every tick. */
 function park(creep) {
     const r = heap.parked[creep.room.name] || (heap.parked[creep.room.name] = {});
@@ -262,6 +346,7 @@ function park(creep) {
 function parkedCallback(roomName, matrix) {
     if (isAvoided(roomName) && roomName !== heap.pathingFrom && roomName !== heap.pathingTo) return blockedMatrix();
     if (heap.pathingAvoid === roomName && roomName !== heap.pathingFrom) return blockedMatrix();
+    shunKeepers(roomName, matrix);
     const r = heap.parked[roomName];
     if (!r) return;
     for (const key in r) {
@@ -333,11 +418,21 @@ function roomRoute(from, to, avoid, safe, via) {
 /**
  * Walkability for route planning: roads cheap, structures that block walking
  * impassable; with `self`, every other creep is an obstacle too. Rooms without
- * vision are planned on terrain alone (undefined).
+ * vision are planned on terrain alone (undefined), a keeper room on its terrain and
+ * what its keepers reach.
  */
 function routeMatrix(roomName, self) {
     const room = Game.rooms[roomName];
-    if (!room) return undefined;
+    if (!room) {
+        if (!keeperTiles(roomName)) return undefined;
+        const blind = heap.keeperMatrix || (heap.keeperMatrix = {});
+        if (!blind[roomName] || Game.time - blind[roomName].t >= 1000) {
+            const m = new PathFinder.CostMatrix();
+            shunKeepers(roomName, m);
+            blind[roomName] = { t: Game.time, m };
+        }
+        return blind[roomName].m;
+    }
     let hit = heap.routeMatrix[roomName];
     if (!hit || Game.time - hit.t >= 50) {
         const m = new PathFinder.CostMatrix();
@@ -347,6 +442,7 @@ function routeMatrix(roomName, self) {
             if (isBlockingStructure(st)) m.set(st.pos.x, st.pos.y, 255);
             else if (st.structureType === STRUCTURE_ROAD && m.get(st.pos.x, st.pos.y) !== 255) m.set(st.pos.x, st.pos.y, 1);
         }
+        shunKeepers(roomName, m);
         hit = heap.routeMatrix[roomName] = { t: Game.time, m };
     }
     if (!self) return hit.m;
@@ -755,6 +851,30 @@ function forgetCreep(name) {
     if (heap.swapped) delete heap.swapped[name];
 }
 
+/**
+ * Can a terminal in room `a` trade with one in room `b`? Rooms that share a border always
+ * can; any others need a chain of active terminal nodes between them since 2026-12-16
+ * (Game.map.hasTerminalConnection), and a send or a deal across a broken chain comes back
+ * ERR_NO_PATH with nothing else to tell. Asked once per pair in 500 ticks; a pair of our own
+ * rooms that is cut off is logged.
+ */
+function linked(a, b) {
+    if (!a || !b || a === b || !Game.map || typeof Game.map.hasTerminalConnection !== 'function') return true;
+    const key = a < b ? a + '>' + b : b + '>' + a;
+    let all = heap.linked || (heap.linked = { n: 0, at: {} });
+    const hit = all.at[key];
+    if (hit && Game.time - hit.t < 500) return hit.ok;
+    // (The pairs with rooms of market orders come and go: start over now and then.)
+    if (all.n > 3000) all = heap.linked = { n: 0, at: {} };
+    const ok = Game.map.hasTerminalConnection(a, b) !== false;
+    if (!hit) all.n++;
+    if (!ok && (!hit || hit.ok) && isOwned(a) && isOwned(b)) {
+        warn('Terminals: no chain of terminal nodes between ' + a + ' and ' + b + '; nothing is sent between them until there is one');
+    }
+    all.at[key] = { t: Game.time, ok };
+    return ok;
+}
+
 /** Centre-ish position used when travelling to a room without a specific target. */
 function roomCenter(roomName) {
     return new RoomPosition(25, 25, roomName);
@@ -767,6 +887,7 @@ function clamp(v, lo, hi) {
 module.exports = {
     heap,
     cache,
+    linked,
     find,
     structuresByType,
     roomHeap,
@@ -796,6 +917,7 @@ module.exports = {
     isHighway,
     isKeeperRoom,
     routeMatrix,
+    keeperCentres,
     travel,
     aim,
     traces,

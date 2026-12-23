@@ -29,6 +29,7 @@ const W = {
     powerCreeps: {},   // name -> PowerCreep, spawned or not
     observed: {},      // room -> tick an observer looked at it
     fog: false,        // --fog: only rooms with our creeps, our controller or an observer's eye are in Game.rooms
+    cut: {},           // --cut=ROOM: rooms without a chain of terminal nodes (they trade only with the rooms they border)
     credits: 0, orders: {}, deals: [],
     pcCooldownMs: 0,   // real time a dead power creep waits before it can be spawned again (the game: 8 hours)
     stats: { spawned: 0, died: 0, built: {}, destroyed: 0 },
@@ -323,6 +324,7 @@ class Structure extends RoomObject {
         if (!this.isActive()) return C.ERR_RCL_NOT_ENOUGH;
         if (this.cooldown > 0) return C.ERR_TIRED;
         if (!C.RESOURCES_ALL.includes(res) || !(amount >= C.TERMINAL_MIN_SEND)) return C.ERR_INVALID_ARGS;
+        if (!terminalLink(this.pos.roomName, dest)) { W.stats.sendsNoPath = (W.stats.sendsNoPath || 0) + 1; return C.ERR_NO_PATH; }
         const feeOf = n => Math.ceil(Game.market.calcTransactionCost(n, this.pos.roomName, dest) * (effectOf(this, C.PWR_OPERATE_TERMINAL) || 1));
         let fee = feeOf(amount);
         const needEnergy = fee + (res === 'energy' ? amount : 0);
@@ -359,6 +361,9 @@ class Structure extends RoomObject {
         this.store[product] = (this.store[product] || 0) + amount;
         this.cooldown = C.REACTION_TIME[product];
         W.stats.reactions = W.stats.reactions || {}; W.stats.reactions[product] = (W.stats.reactions[product] || 0) + amount;
+        const by = W.stats.reactionsBy = W.stats.reactionsBy || {};
+        const mine = by[this.room.name] = by[this.room.name] || {};
+        mine[product] = (mine[product] || 0) + amount;
         return C.OK;
     }
     // Like the game: the first pair of reagents (either order) that fits what the two labs
@@ -1974,6 +1979,7 @@ function makeGame() {
                 return C.ERR_NO_PATH;
             },
             getRoomLinearDistance(a, b) { const p = worldXY(a), q = worldXY(b); return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)); },
+            hasTerminalConnection(a, b) { return terminalLink(a, b); },
             getRoomStatus() { return { status: 'normal', timestamp: null }; },
             getRoomTerrain(name) { return W.rooms[name] ? W.rooms[name].terrain : new Terrain('0'.repeat(2500)); },
         },
@@ -1998,6 +2004,16 @@ function refPrice(res) {
     return res.length <= 2 ? 40 : res[0] === 'X' ? 300 : 120;
 }
 function marketDist(a, b) { const p = worldXY(a), q = worldXY(b); return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)); }
+/**
+ * Game.map.hasTerminalConnection: rooms that share a border always trade; any others need a
+ * chain of active terminal nodes, which every room has here but the ones of --cut.
+ */
+function terminalLink(a, b) {
+    if (!a || !b || a === b) return true;
+    const p = worldXY(a), q = worldXY(b);
+    if (Math.abs(p.x - q.x) + Math.abs(p.y - q.y) === 1) return true;
+    return !W.cut[a] && !W.cut[b];
+}
 function myTerminal(roomName) {
     const room = W.rooms[roomName];
     return room && room.controller && room.controller.my ? room.structures.find(x => x.structureType === 'terminal' && x.my) || null : null;
@@ -2103,6 +2119,7 @@ function makeMarket() {
             if (m.dealTick !== W.time) { m.dealTick = W.time; m.dealCount = 0; }
             if (m.dealCount >= 10) return C.ERR_FULL;
             if (term.cooldown > 0) return C.ERR_TIRED;
+            if (!terminalLink(roomName, o.roomName)) { W.stats.dealsNoPath = (W.stats.dealsNoPath || 0) + 1; return C.ERR_NO_PATH; }
             const res = o.resourceType;
             const energy = cost(amount, roomName, o.roomName);
             if (o.type === 'buy') {

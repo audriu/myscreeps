@@ -42,6 +42,23 @@ function unsafe(r) {
     return !!way && way.unsafe > Game.time;
 }
 
+/**
+ * Raids by other players within config.remote.raidWindow (r.raids: the ticks they began).
+ * The counter of before took every armed creep a room ever saw, NPC invaders included, and
+ * was only cleared by 20,000 quiet ticks, which a mined room never has: on 2026-12-23 three
+ * rooms had been given up after their sixth lone invader. Its number is dropped here.
+ */
+function raided(r) {
+    if (!Array.isArray(r.raids)) {
+        delete r.raids;
+        delete r.raidAt;
+        return 0;
+    }
+    while (r.raids.length && Game.time - r.raids[0] > CFG.raidWindow) r.raids.shift();
+    if (!r.raids.length) delete r.raids;
+    return r.raids ? r.raids.length : 0;
+}
+
 function drop(name, why, skip) {
     const e = Memory.empire;
     const r = e.remotes[name];
@@ -70,8 +87,9 @@ function watch(name, r, room) {
     }
     if (threat) {
         if (!(r.unsafe > Game.time)) {
-            r.raids = (r.raids || 0) + 1;
-            r.raidAt = Game.time;
+            // Only another player's raids count against the room (raided): NPC invaders come
+            // with the energy mined, to every remote alike.
+            if (!threat.npc) (Array.isArray(r.raids) ? r.raids : (r.raids = [])).push(Game.time);
             util.warn('Remote ' + name + ': ' + threat.n + ' armed ' + (threat.npc ? 'invader(s)' : 'creep(s) of ' + hostiles[0].owner.username) +
                 ', ' + threat.parts + ' parts; ' + r.home + ' pulls its creeps out');
         }
@@ -372,10 +390,16 @@ function plan(wants, states, record) {
     for (let i = 0; i < states.length; i++) byName[states[i].name] = states[i];
     const perHome = {};
     const busy = {};
+    // The first pass with the raid rule of today: the rooms the old counter set aside are looked at again.
+    for (const name in remotes) {
+        if (typeof remotes[name].raids !== 'number') continue;
+        e.remoteSkip = {};
+        break;
+    }
     for (const name in remotes) {
         const r = remotes[name];
         const st = byName[r.home];
-        if (r.raids && Game.time - (r.raidAt || 0) > CFG.raidWindow) r.raids = 0;
+        const raids = raided(r);
         // A reservation seen long ago has run out by now.
         if (r.resBy && r.resEnd && Game.time > r.resEnd && !Game.rooms[name]) r.resBy = null;
         let why = null;
@@ -385,7 +409,7 @@ function plan(wants, states, record) {
         else if (r.via && !util.isOwned(r.via) && closed(r.via, e.intel)) why = 'the way through ' + r.via + ' is closed';
         else if (r.owner) why = 'claimed by ' + r.owner;
         else if (r.resBy && r.resBy !== INVADER && r.resBy !== me) why = 'reserved by ' + r.resBy;
-        else if ((r.raids || 0) >= CFG.maxRaids) why = r.raids + ' raids within ' + CFG.raidWindow + ' ticks';
+        else if (raids >= CFG.maxRaids) why = raids + ' raids by other players within ' + CFG.raidWindow + ' ticks';
         if (why) {
             drop(name, why, 20000);
             continue;
