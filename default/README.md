@@ -1071,7 +1071,15 @@ energy and is not kept waiting for 50,000.
   wait to be carried; a bigger one (800 a load) for tens of thousands, the
   biggest (1600) while a power spawn burns power or a nuker takes its 300k
   of energy, and in a hub with six labs or more for any lab work (its
-  labs stand far from the storage at the armory). While
+  labs stand far from the storage at the armory). A room keeps its
+  chemist through a run of its labs as well, when there is nothing to
+  carry until the run ends, and spawns it at priority 518 then: before
+  upgraders, claimers and a power bank team. The next one is spawned
+  while the old one still has the time its body takes at the spawn plus
+  30 ticks to live. (On 2026-12-23 the hub's chemist died of old age in
+  the middle of a run, the next one waited behind eight bank haulers and
+  ten labs stood for 430 ticks; in the simulator the hub alone makes
+  6,000 G in 4,000 ticks instead of 3,950.) While
   `Memory.war.boost` is on the hub keeps `warChemists` (3) full-size ones
   (priority above soldiers), replaced 100 ticks before they die. Two
   chemists can carry the same resource from the same store at once when

@@ -337,13 +337,19 @@ function wants(room, st) {
     const warLabs = !st.bootstrap && !!(Memory.war && Memory.war.boost) && industry.isHub(st.name) && st.labs.length > 0;
     const chem = st.bootstrap ? 0 : (warLabs ? 2 : industry.chemistWanted(st));
     if (chem) {
+        const cost = chem > 2 ? 2400 : chem > 1 ? 1200 : 600;
+        // The next one is asked for while the old one still has the time its body takes at
+        // the spawn and the walk to the labs. With a run of the labs on it comes before
+        // upgraders and whatever leaves the room: a bank team of fourteen creeps held the
+        // hub's three spawns while its labs waited for a chemist.
+        const lead = CREEP_SPAWN_TIME * bodies.chemist(Math.min(st.cap, cost)).length + 30;
         list.push({
             role: 'chemist',
             count: warLabs ? config.industry.warChemists : 1,
-            have: alive(st.creeps.chemist || [], warLabs ? 100 : 30),
-            priority: warLabs ? config.war.priority + 10 : 420,
+            have: alive(st.creeps.chemist || [], warLabs ? 100 : lead),
+            priority: warLabs ? config.war.priority + 10 : industry.labRun(st) ? 518 : 420,
             shrink: false,
-            body: e => bodies.chemist(Math.min(e, chem > 2 ? 2400 : chem > 1 ? 1200 : 600)),
+            body: e => bodies.chemist(Math.min(e, cost)),
         });
     }
 

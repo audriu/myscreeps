@@ -1339,6 +1339,12 @@ function touched(st) {
     util.roomHeap(st.name).movesTouched = Game.time;
 }
 
+/** Are this room's labs in the middle of a run of reactions? */
+function labRun(st) {
+    const lm = st.mem && st.mem.labs;
+    return !!(lm && lm.mode === 'react' && lm.job && lm.job.left > 0 && st.labs.length >= 3);
+}
+
 /**
  * Does this room need a chemist: lab or factory work, or a pile too big for
  * idle haulers. 0: no; 1: yes; 2: a big one (tens of thousands to move); 3: the
@@ -1356,6 +1362,10 @@ function chemistWanted(st) {
     }
     if (n >= CFG.chemistAt) v = 1;
     if (n >= CFG.chemistAt * 10) v = 2;
+    // A run of the labs that is on: nothing to carry until it ends, and then all of it at
+    // once. The hub's chemist died of old age in the middle of 3000 UL on 2026-12-23, the
+    // next one was asked for when the run ended, and ten labs stood for 430 ticks.
+    if (!v && labRun(st)) v = 1;
     // The hub's labs (ten of them, at the armory far from the storage) break up 3000 GO a run
     // and give the lab rooms their ghodium: a chemist of 400 a load spent thousands of ticks
     // on one round of emptying and loading them in the simulator.
@@ -1904,7 +1914,7 @@ function wantsFactory() {
 }
 
 module.exports = {
-    run, plan, moves, touched, destination, energySink, chemistWanted, terminalFee, wantsMineral, wantsFactory,
+    run, plan, moves, touched, destination, energySink, chemistWanted, labRun, terminalFee, wantsMineral, wantsFactory,
     hubName, isHub, hubState, boostLab, nukerNeed, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
     armory, leaving, powerProcessing, nukerRoom, nukerPending, nukerFunds, labRoom, labsWanted,
 };
