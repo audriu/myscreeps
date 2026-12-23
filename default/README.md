@@ -1030,7 +1030,9 @@ energy and is not kept waiting for 50,000.
 - **Breaking compounds up**: a reagent the room lacks comes out of a
   compound of `reverse` it holds (`reverseReaction`: GO, ZH, ZO, KH, KO, UH,
   UO, LH, LO), `labBatch` × 3 at a time (`W46N29: labs break 3000 GO into O
-  + G`): the labs within range of the two reagent labs break it, the reagent
+  + G`), and a compound that only saves steps (GO for ghodium) not before
+  the room holds a `labBatch` of it (345 GO held the hub's ten labs for
+  as long as the loading of a run of 3,000 takes): the labs within range of the two reagent labs break it, the reagent
   labs collect what comes out and the chemist empties them at 1500 (which
   reagent goes into which lab is the game's choice, so the plan follows
   what the two labs hold). A

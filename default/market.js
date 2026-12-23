@@ -518,6 +518,8 @@ function buy(r, entry, states) {
     }
     // 2. A buy order of ours: the seller pays for the way.
     let n = Math.min(need, lot);
+    // (Less than an order's worth still to buy: it waits until more is used up.)
+    if (n < CFG.orderMin) return;
     const each = price * (1 + MARKET_FEE);
     if (n * each > spend) n = Math.floor(spend / each);
     if (n < CFG.orderMin) {

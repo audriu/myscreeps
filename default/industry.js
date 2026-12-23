@@ -740,7 +740,9 @@ function unlock(st, r, path) {
         // Three batches at once: the reagent labs take 3000 each, and every new job costs
         // the chemist a round of loading.
         const n = Math.min(avail(st, c) - reserved(st, c), CFG.labBatch * 3);
-        if (n >= CFG.labMin) return { p: c, a: rc[0], b: rc[1], left: n - n % LAB_REACTION_AMOUNT, rev: true };
+        // What can also be made from its reagents (ghodium out of GO) is broken up a batch at a
+        // time: 345 GO held the hub's ten labs for the round of loading a run of 3000 takes.
+        if (n >= (RECIPE[r] ? CFG.labBatch : CFG.labMin)) return { p: c, a: rc[0], b: rc[1], left: n - n % LAB_REACTION_AMOUNT, rev: true };
     }
     return null;
 }
