@@ -1026,6 +1026,23 @@ function dropResource(pos, type, amount) {
     if (r) r.amount += amount; else { r = new Resource(pos.x, pos.y, pos.roomName, amount, type); room.resources.push(r); W.objects[r.id] = r; }
 }
 function storeCopy(store) { const out = {}; if (store) for (const k in store) if (store[k] > 0) out[k] = store[k]; return out; }
+/**
+ * What a dead creep leaves in its tombstone: its load, and for the life it had left a fifth of
+ * its body's energy and of its boosts (CREEP_CORPSE_RATE; nothing when it died of old age).
+ */
+function corpse(creep) {
+    const out = storeCopy(creep.store);
+    const life = creep.body.some(p => p.type === 'claim') ? C.CREEP_CLAIM_LIFE_TIME : C.CREEP_LIFE_TIME;
+    const rate = C.CREEP_CORPSE_RATE * Math.max(0, creep.ticksToLive || 0) / life;
+    if (!(rate > 0)) return out;
+    const left = { energy: 0 };
+    for (const p of creep.body) {
+        if (p.boost) { left[p.boost] = (left[p.boost] || 0) + C.LAB_BOOST_MINERAL * rate; left.energy += C.LAB_BOOST_ENERGY * rate; }
+        left.energy += Math.min(C.CREEP_PART_MAX_ENERGY, C.BODYPART_COST[p.type] * rate);
+    }
+    for (const k in left) { const n = Math.floor(left[k]); if (n > 0) out[k] = (out[k] || 0) + n; }
+    return out;
+}
 function removeResource(r) { const room = W.rooms[r.pos.roomName]; room.resources = room.resources.filter(x => x !== r); delete W.objects[r.id]; }
 function removeSite(site) { const room = W.rooms[site.pos.roomName]; room.sites = room.sites.filter(s => s !== site); delete W.sites[site.id]; delete W.objects[site.id]; }
 function completeSite(site) {
@@ -1065,7 +1082,7 @@ function killCreep(creep, recycled) {
     }
     delete W.creeps[creep.name]; delete W.objects[creep.id];
     if (!creep.spawning) {
-        const left = storeCopy(creep.store);
+        const left = recycled ? storeCopy(creep.store) : corpse(creep);
         if (Object.keys(left).length || !recycled) { const t = new Tombstone(creep.pos.x, creep.pos.y, creep.pos.roomName, left, creep.body.length * 5); room.tombstones.push(t); W.objects[t.id] = t; }
     }
     W.stats.died++;
@@ -1438,7 +1455,7 @@ function endTick() {
             if (--m.ticksToRegeneration <= 0) { m.mineralAmount = { 1: 15000, 2: 35000, 3: 70000, 4: 100000 }[m.density] || 35000; m.ticksToRegeneration = undefined; }
         }
         for (const r of room.resources.slice()) { r.amount -= Math.ceil(r.amount / 1000); if (r.amount <= 0) removeResource(r); }
-        for (const t of room.tombstones.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { room.tombstones = room.tombstones.filter(x => x !== t); delete W.objects[t.id]; } }
+        for (const t of room.tombstones.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { for (const k in t.store) if (t.store[k] > 0) dropResource(t.pos, k, t.store[k]); room.tombstones = room.tombstones.filter(x => x !== t); delete W.objects[t.id]; } }
         for (const t of room.ruins.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { for (const k in t.store) if (t.store[k] > 0) dropResource(t.pos, k, t.store[k]); room.ruins = room.ruins.filter(x => x !== t); delete W.objects[t.id]; } }
         const ctrl = room.controller;
         if (ctrl && ctrl._holder && !ctrl.owner) holderTick(room, ctrl, ctrl._holder);
@@ -1648,6 +1665,7 @@ function runInvaders() {
         if (c.hits <= 0) {
             const room = W.rooms[c.pos.roomName];
             room.creeps = room.creeps.filter(o => o !== c); delete W.objects[c.id]; W.hostiles = W.hostiles.filter(o => o !== c);
+            { const t = new Tombstone(c.pos.x, c.pos.y, room.name, corpse(c), c.body.length * 5); room.tombstones.push(t); W.objects[t.id] = t; }
             W.stats.raidersKilled = (W.stats.raidersKilled || 0) + 1;
             W.logs.push((c.owner.username === 'Invader' ? 'invader' : 'raider of ' + c.owner.username) + ' died at tick ' + W.time);
             continue;
@@ -1679,7 +1697,12 @@ function runKeepers() {
         if (c.ticksToLive > 0 && c.hits > 0) continue;
         const room = W.rooms[c.pos.roomName];
         room.creeps = room.creeps.filter(o => o !== c); delete W.objects[c.id]; W.keepers = W.keepers.filter(o => o !== c);
-        if (c.hits <= 0) { W.stats.keepersKilled = (W.stats.keepersKilled || 0) + 1; W.logs.push('keeper killed in ' + room.name + ' at ' + c.pos.x + ',' + c.pos.y + ' tick ' + W.time); }
+        if (c.hits <= 0) {
+            W.stats.keepersKilled = (W.stats.keepersKilled || 0) + 1; W.logs.push('keeper killed in ' + room.name + ' at ' + c.pos.x + ',' + c.pos.y + ' tick ' + W.time);
+            // (Some 600 energy when it had most of its life left, as in the game.)
+            const left = corpse(c);
+            if (Object.keys(left).length) { const t = new Tombstone(c.pos.x, c.pos.y, room.name, left, c.body.length * 5); room.tombstones.push(t); W.objects[t.id] = t; }
+        }
     }
     for (const lair of lairs) {
         const room = lair.room;
@@ -1777,7 +1800,7 @@ function runEnemies() {
         if (c.hits > 0) continue;
         const room = W.rooms[c.pos.roomName];
         room.creeps = room.creeps.filter(o => o !== c); delete W.objects[c.id]; W.enemies = W.enemies.filter(o => o !== c);
-        const t = new Tombstone(c.pos.x, c.pos.y, room.name, storeCopy(c.store), c.body.length * 5); room.tombstones.push(t); W.objects[t.id] = t;
+        const t = new Tombstone(c.pos.x, c.pos.y, room.name, corpse(c), c.body.length * 5); room.tombstones.push(t); W.objects[t.id] = t;
         W.stats.enemyKilled = (W.stats.enemyKilled || 0) + 1;
         W.logs.push('enemy ' + c.name + ' died in ' + room.name + ' at tick ' + W.time);
     }

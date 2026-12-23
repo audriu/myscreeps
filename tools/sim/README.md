@@ -64,7 +64,11 @@ tick per CLAIM part with no 1000-tick block, and nobody can harvest or build
 in a room somebody else owns or reserves. Structures of other players are
 loaded with their stores (inactive unless their owner holds the controller):
 they can be emptied, not used. A hostile rampart blocks walking and locks
-the store under it.
+the store under it. A creep that dies leaves a tombstone for 5 ticks a body
+part with its load and, for the life it had left, a fifth of its body's
+energy and of its boosts (a boosted invader shot at the exit: 95 GO, a
+source keeper: some 600 energy); when the tombstone goes, what it holds
+lies on the floor as piles, which have no `store`.
 
 Power is modelled as far as `power.js` uses it: a power bank (`--bank`) has
 2,000,000 hits, returns half of every hit to the creep that dealt it, lives

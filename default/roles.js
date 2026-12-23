@@ -821,7 +821,8 @@ function startMove(creep, st, m, all) {
         // A lab emptied and room left aboard: the other labs that give up the same thing for
         // the same store are emptied on this trip (eight labs of 375 each are two loads, not
         // eight walks to the storage and back while nothing reacts).
-        const left = free - Math.min(mv.n, from.store[mv.r] || 0, free);
+        // (A pile on the floor has no store.)
+        const left = pile ? 0 : free - Math.min(mv.n, from.store[mv.r] || 0, free);
         if (all && !pile && from.structureType === STRUCTURE_LAB && left >= 50) {
             const list = industry.moves(st);
             for (let i = 0; i < list.length; i++) {
