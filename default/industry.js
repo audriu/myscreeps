@@ -1081,6 +1081,97 @@ function boostLab(creep, st, effects) {
     return best || (pending ? 'wait' : null);
 }
 
+/**
+ * A lab that takes this creep's boosts off (unboostCreep), or null when none can spare the time.
+ * Half of what the boosts took falls out; the lab then cools down for as long as making that
+ * much takes (GH2O: 180 ticks a part), and a cooling lab neither reacts nor takes boosts off.
+ * It still boosts, and a reaction still draws its reagents from it. So the cooldown goes where
+ * it costs nothing: the two reagent labs first (they never react), then any other lab the plan
+ * does not react in (the one that keeps the boost ready, loaded war labs, a lab out of reach
+ * of the reagent labs), then (config.industry.unboostLabs 'idle') a lab that reacts, while the
+ * room has nothing to react. The lab is kept for the creep while it asks (two upgraders of a
+ * room often end together). `eta`: ticks until the creep is there; a cooldown that is over by
+ * then is no obstacle.
+ */
+function unboostLab(creep, st, eta) {
+    if (!CFG.unboost) return null;
+    const lm = st.mem.labs;
+    const want = util.roomHeap(st.name).labWant;
+    if (!lm || !want) return null;
+    const rh = util.roomHeap(st.name);
+    const held = rh.unboost || (rh.unboost = {});
+    const out = leaving(st);
+    const A = Game.getObjectById(lm.a);
+    const B = Game.getObjectById(lm.b);
+    const any = CFG.unboostLabs === 'any';
+    const idle = any || CFG.unboostLabs === 'idle';
+    let best = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < st.labs.length; i++) {
+        const lab = st.labs[i];
+        if (lab === out || (lab.cooldown || 0) > (eta || 0)) continue;
+        const h = held[lab.id];
+        if (h && h.n !== creep.name && Game.time - h.t <= 2 && Game.creeps[h.n]) continue;
+        const w = want[lab.id];
+        let tier;
+        if (lab.id === lm.a || lab.id === lm.b) tier = 0;
+        else if ((w && !w.run) || !(A && B && lab.pos.inRangeTo(A, 2) && lab.pos.inRangeTo(B, 2))) tier = 1;
+        else if (idle && !lm.job && lm.mode === 'react') tier = 2;
+        else if (any) tier = 3;
+        else continue;
+        const d = creep.pos.roomName === lab.pos.roomName ? creep.pos.getRangeTo(lab) : 100;
+        // (The lab it was given before, as long as that is still as good as any.)
+        const score = tier * 1000 + d - (h && h.n === creep.name ? 0.5 : 0);
+        if (score < bestScore) {
+            bestScore = score;
+            best = lab;
+        }
+    }
+    for (const id in held) if (held[id].n === creep.name || Game.time - held[id].t > 2) delete held[id];
+    if (best) held[best.id] = { n: creep.name, t: Game.time };
+    return best;
+}
+
+/** A creep's boosts were taken off: logged, and counted for the summary line (status). */
+function unboosted(creep, st) {
+    let parts = 0;
+    for (let i = 0; i < creep.body.length; i++) if (creep.body[i].boost) parts++;
+    const e = Memory.empire || (Memory.empire = {});
+    const u = e.unboosted || (e.unboosted = { creeps: 0, parts: 0 });
+    u.creeps++;
+    u.parts += parts;
+    util.log(st.name + ': ' + creep.name + ' gives the boost of ' + parts + ' parts back (' + parts * LAB_UNBOOST_MINERAL + ' units)');
+}
+
+/** For the summary line: creeps that gave their boost back so far, and the units that came out of them. */
+function status() {
+    const u = Memory.empire && Memory.empire.unboosted;
+    return u && u.creeps ? ' unboosted=' + u.creeps + '/' + u.parts * LAB_UNBOOST_MINERAL : '';
+}
+
+/**
+ * Where a creep puts a boost it got back from a lab: the nearest lab the plan boosts with that
+ * compound, with room for the load (the next upgrader takes it from there), else where the
+ * room keeps the compound (terminal or storage).
+ */
+function boostStore(creep, st, r, n) {
+    const want = util.roomHeap(st.name).labWant || {};
+    let best = null;
+    let bestD = Infinity;
+    for (let i = 0; i < st.labs.length; i++) {
+        const lab = st.labs[i];
+        const w = want[lab.id];
+        if (!w || w.r !== r || !w.energy || (lab.mineralType && lab.mineralType !== r)) continue;
+        if (LAB_MINERAL_CAPACITY - (lab.store[r] || 0) < n) continue;
+        const d = creep.pos.getRangeTo(lab);
+        if (d < bestD) {
+            bestD = d;
+            best = lab;
+        }
+    }
+    return best || destination(st, r, null);
+}
+
 /* ------------------------------------------------------------------ */
 /* Carrying inside a room                                               */
 /* ------------------------------------------------------------------ */
@@ -1926,6 +2017,6 @@ function wantsFactory() {
 
 module.exports = {
     run, plan, moves, touched, destination, energySink, chemistWanted, labRun, terminalFee, wantsMineral, wantsFactory,
-    hubName, isHub, hubState, boostLab, nukerNeed, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
+    hubName, isHub, hubState, boostLab, unboostLab, boostStore, unboosted, status, nukerNeed, nonEnergy, warehouse, outlet, porterLoad, planPorters, salvageIn, salvageBases,
     armory, leaving, powerProcessing, nukerRoom, nukerPending, nukerFunds, labRoom, labsWanted,
 };

@@ -76,6 +76,12 @@ module.exports = {
         maxUpgraders: 4,
         maxWorkers: 3,
         maxDefenders: 2,
+        // At RCL 8 the controller takes 15 energy a tick and what is not burnt on a tick is lost:
+        // the upgrader's successor is spawned ahead of time, so that it stands at the controller
+        // when the old one dies (or leaves for the labs to give its boost back). The lead is the
+        // spawn time plus the walk plus this many ticks for the boost and a busy spawn; false: a
+        // successor is spawned after the old one is gone, as in the rooms below 8.
+        upgraderLead: 20,
         // Treat a controller as endangered below this fraction of its downgrade timer.
         downgradeAlarm: 0.5,
     },
@@ -309,6 +315,27 @@ module.exports = {
         // What those labs make until the room holds `keep` of it. Console override:
         // Memory.empire.roomGoals = [{ res: 'XGH2O', keep: 1500 }]
         roomGoals: [{ res: 'GH2O', keep: 1500 }],
+        // A boosted upgrader gives half of its boost back at the end of its life (unboostCreep:
+        // 15 of the 30 units every part took), so the same ghodium keeps up to twice as many WORK parts
+        // boosted. The lab that takes the boosts off then cools down for as long as that much
+        // takes to make (GH2O: 180 ticks a part, 2,700 for 15 WORK), and while it cools it can
+        // neither react nor take boosts off; it still boosts, and a reaction still draws on it.
+        // So the creep goes to a lab that can spare the time (unboostLabs), and when none can,
+        // it upgrades to its last tick as before.
+        unboost: true,
+        // 'free': only labs that never react (the two reagent labs, the one that keeps the boost
+        // ready, the hub's loaded war labs); 'idle': also a lab that reacts, while the room has
+        // nothing to react; 'any': any lab.
+        unboostLabs: 'idle',
+        unboostMargin: 15,      // ticks an upgrader keeps in hand on top of the walk to the lab (and a quarter of the walk)
+        // An upgrader takes its boost fresh from the spawn, and what the lab did not hold at that
+        // moment it used to do without for its whole life (4 of 15 WORK parts boosted, with the
+        // next batch in the lab a hundred ticks later). Now one with unboosted WORK parts looks at
+        // the labs again every boostAgain ticks and goes back when a lab holds enough for five of
+        // them (or for all that are left), as long as it has boostAgainTtl ticks to live. 0: once
+        // only. It needs `unboost`: on its own a second boost on an older creep wastes boost.
+        boostAgain: 50,
+        boostAgainTtl: 400,
         // What the labs need comes by terminal: a room holding less than supplyLow of a reagent
         // is topped up to `supply`, from the hub (what that holds beyond supplyFloor) or from
         // any other room with `supply` to spare. A lab room keeps twice `supply` of each.

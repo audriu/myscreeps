@@ -408,6 +408,19 @@ class Structure extends RoomObject {
         }
         return C.OK;
     }
+    // Like the game: the checks of StructureLab.unboostCreep in its order, and an intent that is
+    // carried out at the end of the tick (applyUnboosts), one per lab.
+    unboostCreep(creep) {
+        if (this.structureType !== 'lab') return C.ERR_INVALID_TARGET;
+        if (!creep || !(creep instanceof Creep) || creep._pc || W.objects[creep.id] !== creep) return C.ERR_INVALID_TARGET;
+        if (!this.my || !creep.my) return C.ERR_NOT_OWNER;
+        if (!this.isActive()) return C.ERR_RCL_NOT_ENOUGH;
+        if (this.cooldown > 0) return C.ERR_TIRED;
+        if (!creep.body.some(p => p.boost)) return C.ERR_NOT_FOUND;
+        if (!this.pos.isNearTo(creep)) return C.ERR_NOT_IN_RANGE;
+        W.unboosts = W.unboosts || {}; W.unboosts[this.id] = { lab: this, creep };
+        return C.OK;
+    }
     // factory
     produce(res) {
         if (this.structureType !== 'factory' || !this.my) return C.ERR_INVALID_TARGET;
@@ -622,6 +635,7 @@ class Creep extends RoomObject {
         // Boosted WORK parts add more progress for the same energy.
         const points = Math.floor(n * this._power('work', 'upgradeController') / work);
         this.store.energy -= n; ctrl.progress += points; W.stats.upgraded = (W.stats.upgraded || 0) + points; W.stats.upgradeEnergy = (W.stats.upgradeEnergy || 0) + n;
+        const ub = W.stats.upgradedBy = W.stats.upgradedBy || {}; ub[ctrl.pos.roomName] = (ub[ctrl.pos.roomName] || 0) + points;
         ctrl.ticksToDowngrade = Math.min(C.CONTROLLER_DOWNGRADE[ctrl.level], ctrl.ticksToDowngrade + 100);
         if (ctrl.level < 8 && ctrl.progress >= ctrl.progressTotal) { ctrl.progress -= ctrl.progressTotal; ctrl.level++; ctrl.ticksToDowngrade = C.CONTROLLER_DOWNGRADE[ctrl.level]; W.logs.push(ctrl.pos.roomName + ' reached RCL' + ctrl.level + ' at tick ' + W.time); }
         return C.OK;
@@ -1043,6 +1057,46 @@ function corpse(creep) {
     for (const k in left) { const n = Math.floor(left[k]); if (n > 0) out[k] = (out[k] || 0) + n; }
     return out;
 }
+/** Ticks of reactions that make a compound from base minerals (the engine's calcTotalReactionsTime): GH2O 60, XGH2O 140, GH 25. */
+const reagentsOf = {};
+for (const a in C.REACTIONS) for (const b in C.REACTIONS[a]) reagentsOf[C.REACTIONS[a][b]] = [a, b];
+function totalReactionTime(r) {
+    return C.REACTION_TIME[r] ? C.REACTION_TIME[r] + totalReactionTime(reagentsOf[r][0]) + totalReactionTime(reagentsOf[r][1]) : 0;
+}
+/**
+ * The unboosts asked for this tick, like the engine's processor: the lab must still be free of cooldown and
+ * the creep alive, ours and next to it. Every boost comes off, 15 of the compound per part (half of what the
+ * boost took; none of the energy) lie on the creep's tile, in a container when one stands there, and the lab
+ * cools down for the time it takes to make that much from base minerals: per part the compound's total
+ * reaction time times 15 / 5 (GH2O: 180 ticks, so 2,700 for an upgrader of 15 WORK).
+ */
+function applyUnboosts() {
+    const list = W.unboosts; W.unboosts = null;
+    for (const id in (list || {})) {
+        const { lab, creep } = list[id];
+        if (W.objects[lab.id] !== lab || lab.cooldown > 0) continue;
+        if (W.creeps[creep.name] !== creep || !creep.my || creep.spawning) continue;
+        if (!lab.isActive() || creep.pos.roomName !== lab.pos.roomName || !lab.pos.isNearTo(creep)) continue;
+        const parts = {};
+        for (const p of creep.body) if (p.boost) { parts[p.boost] = (parts[p.boost] || 0) + 1; p.boost = undefined; }
+        let cooldown = 0;
+        for (const r of C.RESOURCES_ALL) {
+            if (!parts[r]) continue;
+            const back = parts[r] * C.LAB_UNBOOST_MINERAL;
+            dropResource(creep.pos, r, back);
+            cooldown += parts[r] * totalReactionTime(r) * C.LAB_UNBOOST_MINERAL / C.LAB_REACTION_AMOUNT;
+            const st = W.stats;
+            st.unboosted = st.unboosted || {}; st.unboosted[r] = (st.unboosted[r] || 0) + parts[r];
+            st.unboostBack = st.unboostBack || {}; st.unboostBack[r] = (st.unboostBack[r] || 0) + back;
+        }
+        // (A creep whose CARRY boosts came off holds no more than its parts carry now: the rest falls.)
+        creep._capAt = null;
+        let over = creep.store.getUsedCapacity() - creep._power('carry', 'capacity') * C.CARRY_CAPACITY;
+        for (const k of Object.keys(creep.store)) { if (over <= 0) break; const n = Math.min(over, creep.store[k]); creep.store[k] -= n; if (!creep.store[k]) delete creep.store[k]; dropResource(creep.pos, k, n); over -= n; }
+        if (cooldown > 0) { lab.cooldown = cooldown; W.stats.unboostCooldown = (W.stats.unboostCooldown || 0) + cooldown; }
+        W.stats.unboosts = (W.stats.unboosts || 0) + 1;
+    }
+}
 function removeResource(r) { const room = W.rooms[r.pos.roomName]; room.resources = room.resources.filter(x => x !== r); delete W.objects[r.id]; }
 function removeSite(site) { const room = W.rooms[site.pos.roomName]; room.sites = room.sites.filter(s => s !== site); delete W.sites[site.id]; delete W.objects[site.id]; }
 function completeSite(site) {
@@ -1243,6 +1297,8 @@ function loadRoom(name, dir) {
                 obj = new Structure(o.x, o.y, name, o.type, { neutral, owner: foreign ? uname(o.user) : null, hits: o.hits, hitsMax: o.hitsMax, name: o.name, store: o.store, level: o.level,
                     ticksToDecay: o.type === 'powerBank' && o.decayTime ? Math.max(1, o.decayTime - W.time) : undefined });
                 if (o.off != null) { obj._off = !!o.off; obj._offLevel = null; }
+                // What a lab, terminal or factory still had to cool down when the snapshot was taken.
+                if (obj.cooldown === 0 && o.cooldownTime > W.time) obj.cooldown = o.cooldownTime - W.time;
                 if (o.type === 'rampart') obj.isPublic = !!o.isPublic;
                 if (o.type === 'keeperLair') { obj.hits = undefined; obj.hitsMax = undefined; if (o.nextSpawnTime) obj._next = o.nextSpawnTime; }
                 room.structures.push(obj);
@@ -1299,6 +1355,7 @@ function endTick() {
         for (const s of room.structures.slice()) if (s.hits != null && s.hits <= 0) { destroyStructure(s, s.structureType === 'powerBank'); W.logs.push(s.structureType + ' destroyed in ' + rn + ' at tick ' + W.time); }
         for (const c of room.creeps.slice()) if (c.my && c.hits <= 0) { killCreep(c, false); W.logs.push(c.name + ' killed in ' + rn + ' at tick ' + W.time); }
     }
+    applyUnboosts();
     // moves: resolved simultaneously so creeps can follow and swap like the real engine
     const pending = [];
     const occupant = {};
@@ -1454,7 +1511,7 @@ function endTick() {
             if (m.ticksToRegeneration == null) continue;
             if (--m.ticksToRegeneration <= 0) { m.mineralAmount = { 1: 15000, 2: 35000, 3: 70000, 4: 100000 }[m.density] || 35000; m.ticksToRegeneration = undefined; }
         }
-        for (const r of room.resources.slice()) { r.amount -= Math.ceil(r.amount / 1000); if (r.amount <= 0) removeResource(r); }
+        for (const r of room.resources.slice()) { const lost = Math.min(r.amount, Math.ceil(r.amount / 1000)); if (r.resourceType !== 'energy') { W.stats.decayed = W.stats.decayed || {}; W.stats.decayed[r.resourceType] = (W.stats.decayed[r.resourceType] || 0) + lost; } r.amount -= lost; if (r.amount <= 0) removeResource(r); }
         for (const t of room.tombstones.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { for (const k in t.store) if (t.store[k] > 0) dropResource(t.pos, k, t.store[k]); room.tombstones = room.tombstones.filter(x => x !== t); delete W.objects[t.id]; } }
         for (const t of room.ruins.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { for (const k in t.store) if (t.store[k] > 0) dropResource(t.pos, k, t.store[k]); room.ruins = room.ruins.filter(x => x !== t); delete W.objects[t.id]; } }
         const ctrl = room.controller;
@@ -1956,7 +2013,8 @@ function makeGame() {
         resources: { pixel: W.pixels },
         cpu: {
             limit: W.cpuLimit, bucket: W.bucket, tickLimit: 500,
-            getUsed() { return Number(process.hrtime.bigint() - W.tickStart) / 1e6; },
+            // (--cpu=USED: the same figure at any time of the tick, so that two runs do the same whatever else the machine is doing.)
+            getUsed() { return W.cpuFixed != null ? W.cpuFixed : Number(process.hrtime.bigint() - W.tickStart) / 1e6; },
             generatePixel() { if (W.bucket < 10000) return C.ERR_NOT_ENOUGH_RESOURCES; W.bucket -= 10000; W.pixels++; return C.OK; },
         },
         getObjectById(id) { const o = W.objects[id]; if (!o) return null; if (W.fog && o.pos && W.rooms[o.pos.roomName] && !visible(W.rooms[o.pos.roomName])) return null; return o; },

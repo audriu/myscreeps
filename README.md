@@ -138,8 +138,10 @@ Memory.empire.market.sell = false                      // stop selling
 
 Every room burns all the energy it gets, so the boost is what speeds the
 controllers up (GH2O: +80%), and zynthium is what limits the boost: one Z a
-unit, worth about 40 progress. Check that the upgraders are boosted, let the
-market buy Z, then add lab rooms. Step by step, and what does not help, in
+unit, worth about 40 progress. Half of a boost comes back by itself: an
+upgrader ends its life at a lab that takes the boost off, and the next one
+takes it on. Check that the upgraders are boosted, let the market buy Z,
+then add lab rooms. Step by step, and what does not help, in
 [default/README.md#upgrading-faster-step-by-step](default/README.md#upgrading-faster-step-by-step).
 
 ```js

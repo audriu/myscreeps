@@ -1,4 +1,4 @@
-/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--raid=ROOM:TICK:OWNER:BODIES[:X,Y[:GX,GY]]] [--safe=ROOM[:N]] [--unowned=ROOM] [--reserved=ROOM[:TICKS[:RATE]]] [--lost=ROOM] [--gcl=N] [--pixels=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--memfile=FILE] [--dump=path] [--bank=ROOM:X,Y:POWER[:TICK[:DECAY]]] [--fog] [--power=N] [--cfg=path=JSON] [--data=DIR]
+/* Runner: node run.js <scriptDir> <rooms,comma> <ticks> [--core=ROOM] [--give=ROOM:res=N,...] [--rcl=ROOM:N] [--hub=ROOM] [--focus=ROOM] [--armory=ROOM:X,Y[:TICK]] [--boost] [--quiet] [--map] [--trace=N] [--invade=ROOM:TICK[:big|:dis]] [--raid=ROOM:TICK:OWNER:BODIES[:X,Y[:GX,GY]]] [--safe=ROOM[:N]] [--unowned=ROOM] [--reserved=ROOM[:TICKS[:RATE]]] [--lost=ROOM] [--gcl=N] [--pixels=N] [--gclraise=TICK] [--release=ROOM:TICK] [--hostile=ROOM] [--war=TARGET:TICK] [--nomuster] [--go] [--cheap] [--unclaim[=N]] [--status=N] [--spawndiag] [--mem=TICK:path=JSON] [--memfile=FILE] [--dump=path] [--bank=ROOM:X,Y:POWER[:TICK[:DECAY]]] [--fog] [--power=N] [--cfg=path=JSON] [--data=DIR] [--cpu=USED[/LIMIT]] [--series=N]
  * Room data comes from tools/sim/data (see fetch.js). */
 const fs = require('fs');
 const path = require('path');
@@ -41,6 +41,8 @@ const statusArg = args.find(a => a.startsWith('--status=')); // --status=N (prin
 const gclArg = args.find(a => a.startsWith('--gcl='));         // --gcl=N (Game.gcl.level)
 const gclRaiseArg = args.find(a => a.startsWith('--gclraise=')); // --gclraise=TICK (GCL level +1 at that tick)
 const releaseArg = args.find(a => a.startsWith('--release=')); // --release=ROOM:TICK (sets Memory.empire.release at that tick)
+const seriesArg = args.find(a => a.startsWith('--series='));   // --series=N (every N ticks one line of totals: points, boosted WORK at the controllers, what the empire holds of the upgrade boost)
+const cpuArg = args.find(a => a.startsWith('--cpu='));         // --cpu=USED[/LIMIT] (Game.cpu.getUsed() is USED on every tick instead of the wall clock; LIMIT: Game.cpu.limit)
 const dataArg = args.find(a => a.startsWith('--data='));       // --data=DIR (another snapshot set: rooms/, terrain/, time.json)
 const memFileArg = args.find(a => a.startsWith('--memfile=')); // --memfile=FILE (JSON merged into Memory on the second tick)
 const dataDir = dataArg ? path.resolve(dataArg.split('=')[1]) : path.resolve(__dirname, 'data');
@@ -55,6 +57,7 @@ if (reservedArg) { const p = reservedArg.split('=')[1].split(':'); E.makeReserve
 if (lostArg) E.makeLost(lostArg.split('=')[1]);
 if (hostileArg) E.makeHostile(hostileArg.split('=')[1]);
 if (gclArg) W.gcl = +gclArg.split('=')[1];
+if (cpuArg) { const [used, limit] = cpuArg.split('=')[1].split('/'); W.cpuFixed = +used; if (limit) W.cpuLimit = +limit; }
 // --pixels=N: the account holds N pixels (Game.resources.pixel).
 const pixelsArg = args.find(a => a.startsWith('--pixels='));
 if (pixelsArg) W.pixels = +pixelsArg.split('=')[1];
@@ -187,7 +190,50 @@ function snapshot(tag) {
     }
 }
 
+// --series=N: the totals two runs are compared by, every N ticks (cumulative, so any stretch is a difference of two lines):
+// points and the energy they took, the upgraders' WORK parts and how many carry a boost, boosts given and taken back,
+// and what the empire holds of the upgrade boosts and of what they are made of (stores, labs, creeps, tombstones, the floor).
+const SERIES = ['G', 'GH', 'GH2O', 'XGH2O', 'OH', 'ZK', 'UL'];
+function series(tick) {
+    let work = 0, boostedWork = 0, upgraders = 0;
+    const hold = {}; for (const r of SERIES) hold[r] = 0;
+    const add = store => { if (store) for (const r of SERIES) hold[r] += store[r] || 0; };
+    for (const n in W.creeps) {
+        const c = W.creeps[n]; if (!c.my) continue;
+        add(c.store);
+        if (((Memory.creeps || {})[n] || {}).role !== 'upgrader' || c.spawning) continue;
+        upgraders++;
+        for (const p of c.body) if (p.type === 'work') { work++; if (p.boost) boostedWork++; }
+    }
+    for (const rn in W.rooms) {
+        const room = W.rooms[rn];
+        for (const s of room.structures) if (s.my && s.store) add(s.store);
+        for (const t of room.tombstones) add(t.store);
+        for (const r of room.resources) if (hold[r.resourceType] != null) hold[r.resourceType] += r.amount;
+    }
+    // Room by room, for the rooms with labs: upgraders' WORK parts that carry a boost / all of them, the
+    // upgrade boost the room holds (stores and labs), labs cooling down for longer than a reaction takes (an unboost).
+    const byRoom = [];
+    for (const rn in W.rooms) {
+        const room = W.rooms[rn];
+        const labs = room.structures.filter(s => s.structureType === 'lab' && s.my);
+        if (!labs.length) continue;
+        let w = 0, b = 0, boost = 0;
+        for (const n in W.creeps) {
+            const c = W.creeps[n]; const m = (Memory.creeps || {})[n] || {};
+            if (!c.my || c.spawning || m.role !== 'upgrader' || m.home !== rn) continue;
+            for (const p of c.body) if (p.type === 'work') { w++; if (p.boost) b++; }
+        }
+        for (const s of room.structures) if (s.my && s.store) boost += (s.store.GH || 0) + (s.store.GH2O || 0) + (s.store.XGH2O || 0);
+        byRoom.push(`${rn}=${b}/${w}:${boost}:${labs.filter(l => l.cooldown > 200).length}`);
+    }
+    if (byRoom.length) console.log(`[labs] ${tick} ${byRoom.join(' ')}`);
+    const st = W.stats; const sum = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
+    console.log(`[series] ${tick} upgraded=${st.upgraded || 0} upgradeEnergy=${st.upgradeEnergy || 0} upgraders=${upgraders} work=${work} boostedWork=${boostedWork} boosted=${sum(st.boosted)} unboosted=${sum(st.unboosted)} back=${sum(st.unboostBack)} reactions=${JSON.stringify(st.reactions || {})} hold=${JSON.stringify(hold)}`);
+}
+
 snapshot('start');
+if (seriesArg) series(0);
 for (let i = 0; i < ticks; i++) {
     W.time++;
     global.Game = E.makeGame();
@@ -242,7 +288,8 @@ for (let i = 0; i < ticks; i++) {
     W.inScript = false;
     const used = Number(process.hrtime.bigint() - W.tickStart) / 1e6;
     cpuSamples.push(used);
-    W.bucket = Math.min(10000, W.bucket + Math.max(-W.bucket, W.cpuLimit - used));
+    const spent = W.cpuFixed != null ? W.cpuFixed : used;
+    W.bucket = Math.min(10000, W.bucket + Math.max(-W.bucket, W.cpuLimit - spent));
     if (statusArg && (i + 1) % +statusArg.split('=')[1] === 0) { try { console.log(global.warStatus()); } catch (e) { errors++; console.log('!! warStatus exception at ' + W.time + ': ' + (e.stack || e)); } }
     try { memoryJson = JSON.stringify(Memory); } catch (e) { console.log('!! Memory not serialisable: ' + e); break; }
     if (traceEvery && (i + 1) % traceEvery === 0) {
@@ -252,6 +299,7 @@ for (let i = 0; i < ticks; i++) {
         }
     }
     E.endTick();
+    if (seriesArg && (i + 1) % +seriesArg.split('=')[1] === 0) series(i + 1);
     if (!quiet && (i + 1) % Math.max(100, Math.floor(ticks / 10)) === 0) snapshot('t+' + (i + 1));
 }
 snapshot('end');

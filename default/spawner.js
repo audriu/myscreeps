@@ -55,6 +55,23 @@ function feedDistance(st) {
     return d;
 }
 
+/**
+ * Ticks an upgrader of this many parts needs from the start of its spawning to its place at the
+ * controller: the spawn time, the way from the spawn (path cost: 1 a tile of road, 2 of plain;
+ * cached ~1500 ticks) and config.population.upgraderLead for the boost and a busy spawn.
+ */
+function upgraderLead(st, parts) {
+    const rh = util.roomHeap(st.name);
+    if (!rh.ctrlDist || Game.time - rh.ctrlDist.t >= 1500) {
+        const from = st.spawns.length ? st.spawns[0].pos : st.anchor;
+        const res = PathFinder.search(from, { pos: st.ctrl.pos, range: 3 }, {
+            maxRooms: 1, maxOps: 4000, plainCost: 2, swampCost: 10, roomCallback: name => util.routeMatrix(name),
+        });
+        rh.ctrlDist = { t: Game.time, d: res.incomplete ? 50 : res.cost };
+    }
+    return parts * CREEP_SPAWN_TIME + rh.ctrlDist.d + POP.upgraderLead;
+}
+
 function upgraderWorkWanted(st) {
     const storageEnergy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
     if (st.rcl === 8) {
@@ -268,10 +285,18 @@ function wants(room, st) {
     const focused = logistics.isFocus(st.name);
     // In the focus room an upgrader near its end is replaced ahead of time: spawning,
     // boosting and the walk take a few hundred ticks during which its place would stand empty.
-    const staying = focused ? upgraders.filter(c => c.spawning || c.ticksToLive == null || c.ticksToLive > FOCUS.replaceAt) : upgraders;
-    const haveW = sumParts(staying, WORK);
     const maxWork = st.rcl === 8 ? 15 : focused ? FOCUS.upgraderWork : 20;
-    const perUpgrader = Math.max(1, util.countParts({ body: bodies.upgrader(st.cap, maxWork).map(p => ({ type: p })) }, WORK));
+    const fullBody = bodies.upgrader(st.cap, maxWork);
+    // At RCL 8 too (config.population.upgraderLead): what the controller does not get on a tick is
+    // lost there. The old one counts until it has as long left as its successor needs to get to
+    // the controller, on top of the ticks it leaves early for the labs (roles.giveBoostBack: ubl).
+    const lead = !focused && st.rcl === 8 && POP.upgraderLead !== false
+        ? upgraderLead(st, bodies.upgrader(st.cap, Math.min(maxWork, Math.max(1, wantW))).length) : 0;
+    const replaceAt = c => (focused ? FOCUS.replaceAt : lead ? lead + (c.memory.ubl || 0) : 0);
+    // An upgrader on its last trip, giving its boost back at the labs (memory.ub), is gone already.
+    const staying = upgraders.filter(c => !c.memory.ub && (c.spawning || c.ticksToLive == null || c.ticksToLive > replaceAt(c)));
+    const haveW = sumParts(staying, WORK);
+    const perUpgrader = Math.max(1, util.countParts({ body: fullBody.map(p => ({ type: p })) }, WORK));
     const desiredUp = util.clamp(Math.ceil(wantW / perUpgrader), 1, focused ? FOCUS.upgraders : POP.maxUpgraders);
     // In the focus room a place at the controller is not spent on a stub: the next one waits
     // until a third of a full upgrader is wanted.

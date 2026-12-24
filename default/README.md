@@ -1052,6 +1052,74 @@ energy and is not kept waiting for 50,000.
   RCL 8 does (since 2026-12-23): its 15 energy a tick is all it may burn,
   and a boost is the only thing that makes more points of it (27 a tick
   with GH2O, 30 with XGH2O).
+- **Half of the boost comes back** (`unboost`, since 2026-12-24): a boosted
+  upgrader that is about to die walks to a lab and has its boosts taken off
+  (`unboostCreep`), which leaves 15 of the 30 units every part took on the
+  floor under it. It picks them up and puts them into the lab the next
+  upgrader is boosted at (or into the terminal or storage when no lab
+  holds that compound), then waits out its last ticks at the idle spot.
+  The console says `W46N28: upgrader_W46N28_747757_19 gives the boost of 15
+  parts back (225 units)`, and the summary line counts them
+  (`unboosted=CREEPS/UNITS`).
+  - **The price is lab time**: the lab that took the boosts off cools down
+    for as long as that much takes to make from base minerals (GH2O: 180
+    ticks a part, so 2,700 for 15 WORK; GH 75 a part, XGH2O 420). While it
+    cools it can neither react nor take boosts off. It still boosts, and a
+    reaction still draws its reagents from it. So the upgrader goes to a
+    lab whose time is worth nothing: one of the two reagent labs first
+    (they never react), then any other lab that does not react (the one
+    that keeps the boost ready, the hub's loaded war labs), then
+    (`unboostLabs: 'idle'`) a lab that reacts, while the room has nothing
+    to react. A room of six labs has three that never react (the two
+    reagent labs and the one that keeps the boost), which between them
+    take the GH2O of 25 WORK parts off every 1,500 ticks; a room at RCL 8
+    has 15. An upgrader that finds every such lab cooling upgrades to its
+    last tick as before. In the simulator nine boosted parts in ten are
+    given back, and 2 to 3% of what falls out rots before it is picked up.
+  - **When it leaves**: the way to the nearest lab is measured 300 ticks
+    before the end (1 tick a tile of road, 2 of plain). The upgrader takes
+    no more energy once it has the walk, a quarter of it and
+    `unboostMargin` (15) ticks plus 20 left, burns what it holds and goes;
+    with energy still in hand it goes when only the walk and the margin
+    are left. A lab is kept for it from then on, so two upgraders that end
+    together go to two labs. In the simulator the trips of the live rooms
+    are 1 to 38 ticks.
+  - **Its successor** is spawned when it leaves, not when it dies. At RCL 8
+    (`population.upgraderLead`, 20) even earlier: there the 15 energy a
+    tick that are not burnt are lost, so the next upgrader starts spawning
+    when the old one has as long left as the spawning (3 ticks a part),
+    the way from the spawn to the controller, the lead and the old one's
+    own way to the labs take. `upgraderLead: false` spawns it after the
+    old one is gone, as before and as in the rooms below 8.
+  - **A second look at the labs** (`boostAgain`, 50): an upgrader takes
+    its boost fresh from the spawn, and what the lab did not hold at that
+    moment it used to do without for its whole life (4 of 15 WORK parts
+    boosted, with the next batch in the lab a hundred ticks later). One
+    with unboosted WORK parts now looks again every 50 ticks while it has
+    400 or more to live (`boostAgainTtl`); when a lab holds the boost for
+    five of them, or for all that are left, it takes no more energy, burns
+    what it holds, walks over and takes the boost. This is what puts the
+    returned boost to work: without it the empire's stock of it grew by
+    6,000 units more than before in 12,000 ticks of the simulator. It needs `unboost`: a
+    creep that is no longer fresh uses a boost for less time, and without
+    the half that comes back that costs more boost than it brings.
+  - **What it is worth** (simulator, the whole empire, old script and new
+    on the same snapshot; see *Comparing two scripts* in
+    [tools/sim/README.md](../tools/sim/README.md)): after 12,000 ticks 4.4
+    to 8.3% more control points in seven pairs of runs (three snapshots of
+    the live empire taken within two hours, three settings of the clock),
+    after 24,000 ticks 8.0 to 9.6% in three pairs, where runs of one
+    script lie within 2% of each other. Over those 24,000 ticks 40% of
+    the upgraders' WORK parts carry a boost instead of 27% (in the rooms
+    with labs 80% instead of 55%), from the same minerals; the rooms at
+    RCL 8 make 18% more points, the other rooms with labs 15%. Each part
+    alone after 12,000 ticks: the return 3.1%, the successor ahead of time
+    1.5% (7% in the rooms at RCL 8), the second look without the return
+    minus 1.3%; the second look on top of the other two adds one to two
+    points in a hundred (it puts the returned boost on a creep sooner). With every
+    room at RCL 8 the return and the successor gave 5.7%, on the snapshot
+    of 2026-12-20 (45 labs instead of 57) 2.6%. It adds nothing in a room
+    without labs, and twelve of the 22 rooms had none.
 - **The focus room's other creeps** take a boost as well, see
   [Upgrade focus](#upgrade-focus): one lab holds the carry boost for haulers
   and the chemist, one the build and repair boost for workers.
@@ -1195,12 +1263,16 @@ _.filter(Game.creeps, c => c.memory.role === 'upgrader').map(c => c.name + ' ' +
 Every room burns all the energy it gets, so more progress comes from the
 boost, and what limits the boost is zynthium: every unit of GH2O takes one
 Z and is worth about 40 progress (30 units keep one WORK part at +80% for
-1500 ticks). The six lab rooms use about as much Z as is mined, so more of
+1500 ticks, and 15 of them come back at the end, see *Half of the boost
+comes back* under [Labs](#labs)). The six lab rooms use about as much Z as is mined, so more of
 it has to be bought. On 2026-12-10 the empire upgraded about 340 a tick,
 138 of it in the lab rooms, and the 20 rooms of level 7 had 170M to go.
 
-1. **See that the boosts arrive.** Only an upgrader fresh from the spawn
-   takes one, so a change shows over the next 1500 ticks. The hub's
+1. **See that the boosts arrive.** An upgrader takes one fresh from the
+   spawn and looks at the labs again every 50 ticks (`boostAgain`), so a
+   change shows within a few hundred ticks. Half of each boost comes back
+   when the upgrader ends at a lab (`unboost`, see [Labs](#labs)); the
+   summary line counts them (`unboosted=CREEPS/UNITS`). The hub's
    terminal has to hold energy to send anything (see Supply under
    [Lab rooms](#lab-rooms)).
 
@@ -1357,6 +1429,11 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `roomLabs`, `roomLabsWork` | 6, 4 | labs in a lab room (0: no labs away from the hub); WORK parts of upgrading it keeps while one is being built |
 | `roomGoals` | `[{ res: 'GH2O', keep: 1500 }]` | what the lab rooms' labs make |
 | `supply`, `supplyLow`, `supplyFloor` | 1500, 500, 10000 | a reagent is topped up to the first when a lab room holds less than the second; what the hub keeps of everything it gives (of ghodium and the upgrade boosts only `supply`) |
+| `unboost` | true | a boosted upgrader gives half of its boost back at a lab before it dies (see [Labs](#labs)) |
+| `unboostLabs` | `'idle'` | labs that take boosts off: `'free'` only those that never react, `'idle'` also a reacting lab while the room has nothing to react, `'any'` any lab (costs as much lab time as making the boost) |
+| `unboostMargin` | 15 | ticks the upgrader keeps in hand on top of the walk to the lab and a quarter of it |
+| `boostAgain` | 50 | ticks between two looks at the labs of an upgrader with unboosted WORK parts (it goes when a lab holds the boost for five of them); 0: it takes a boost fresh from the spawn only. Works only with `unboost` |
+| `boostAgainTtl` | 400 | ticks to live below which an upgrader no longer goes back for a boost |
 | `armoryGoals` | XGHO2, XLHO2, XUH2O, XKHO2, XZHO2: 5000 each, then 20000 each | what the labs make while the hub has an [armory](#armory) |
 | `warBoosts` | ATTACK, HEAL, TOUGH, RANGED_ATTACK, MOVE | boost per lab in war |
 | `warBoostsTwice` | MOVE, ATTACK, TOUGH, HEAL, RANGED_ATTACK | in war, the boosts that labs left over hold a second load of |
@@ -2472,7 +2549,8 @@ Email: `Claimed room …`.
 Every 100 ticks: `rooms=N/GCL creeps=N cpu~X/limit bucket=N` (plus `remotes=N`
 while rooms are mined remotely, `gpl=2+35%` once power has been burnt,
 `banks=W47N30:1340k` for a bank a team is at, with the hits it has left,
-`keeper=W46N24:Z+3src` for a keeper room whose mineral and three sources are mined, and
+`keeper=W46N24:Z+3src` for a keeper room whose mineral and three sources are mined,
+`unboosted=37/7650` for the upgraders that gave their boost back and the units that came out of them, and
 `credits=1.25M` once the script trades). Every 500 ticks a
 line per room (RCL, energy, storage, sites, downgrade timer, creeps by role).
 Warnings in orange, errors and safe mode in red (through
@@ -2519,7 +2597,9 @@ Game.rooms.E11N36.controller.safeMode // ticks of safe mode left in the target (
 
 ## Tuning
 
-`config.js`: population caps, courier/terminal thresholds (the `terminal`
+`config.js`: population caps (and `population.upgraderLead`, 20: at RCL 8 an
+upgrader's successor is spawned ahead of time, see *Half of the boost comes
+back* under [Labs](#labs)), courier/terminal thresholds (the `terminal`
 block also holds the sharing of energy a room cannot use: `share`,
 `shareAbove`, `shareRich`, `shareLoad`, `shareTo`, `shareLab`,
 `shareRange`, `shareWindow`, see *Energy a room cannot use goes where it

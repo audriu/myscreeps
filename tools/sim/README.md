@@ -109,6 +109,7 @@ costs and `market.js` does nothing.
 
 ```
 node tools/sim/fetch.js <username> [shard] [--neighbours]   # snapshots into tools/sim/data (ignored by git), shard1 by default; --neighbours adds every room next to one of yours
+node tools/sim/fetch.js <username> shard1 --neighbours --memory [--out=DIR]   # ... and the live Memory as memory.json (needs the token), with the remotes and keeper mines it names; --out: another directory (run.js --data=DIR)
 node tools/sim/run.js default W49N25 2000          # one room, 2000 ticks
 node tools/sim/run.js default W46N28,W45N28 4000 --quiet                       # remote mining: a home room and its free neighbour
 node tools/sim/run.js default W46N28,W45N28 3200 --invade=W45N28:1800          # invader in the remote room: retreat, guard, back to work
@@ -234,6 +235,70 @@ room takes about 20,000 ticks per lab; `--give=ROOM:energy=600000` shows
 the labs at work within 7,000. `--cfg=industry.roomLabs=0` is the run
 without them to compare with.
 
+Boosts come off as in the game (`lab.unboostCreep(creep)`; the engine's
+`processor/intents/labs/unboost-creep.js`): the lab has to be ours, active,
+free of cooldown and next to the creep (`ERR_TIRED`, `ERR_NOT_FOUND` for a
+creep without a boost, `ERR_NOT_IN_RANGE`). At the end of that tick every
+boost is gone, 15 of each compound per part lie on the creep's tile (in a
+container when one stands there; none of the energy comes back), and the
+lab cools down for the compound's reaction time from base minerals, three
+times over per part: GH2O 180 ticks, GH 75, XGH2O 420, so 2,700 ticks for
+an upgrader of 15 WORK. A cooling lab cannot react or take boosts off; it
+still boosts and still gives its reagent to another lab's reaction. The
+pile can be picked up from the next tick on and loses one unit a tick. The
+summary counts `unboosts` (creeps), `unboosted` (parts per compound),
+`unboostBack` (units), `unboostCooldown` (lab ticks) and `decayed` (what
+rotted on the floor, by resource, energy left out). Labs, terminals and
+factories start a run with the cooldown the snapshot shows.
+
+### Comparing two scripts
+
+Two runs of the same script on the same snapshot do **not** give the same
+result by themselves: `Game.cpu.getUsed()` is the wall clock, the planner
+waits when a tick has cost more than half the limit, the bucket decides
+about pixels, new remotes and the empire pass, and from there the runs
+drift apart (two runs of the whole empire, 400 ticks, one machine:
+149,461 and 155,661 points). `--cpu=USED[/LIMIT]` makes `getUsed()` return
+USED at any time of every tick and sets `Game.cpu.limit` (`--cpu=76/240`
+is the live account on 2026-12-24: a pixel every 61 ticks). With it a run
+is repeatable to the last digit, whatever else the machine is doing, and
+several can run side by side. A different USED (70, 82) is a different
+roll of the dice for the same script: the spread between such runs is what
+a difference between two scripts has to beat.
+
+`--series=N` prints one line of totals every N ticks: points and the
+energy they took (the difference is what the boosts added), the upgraders'
+WORK parts and how many of them carry a boost, boosts given and taken
+back, reactions, and what the empire holds of the upgrade boosts and their
+reagents (`hold`: stores, labs, creeps, tombstones, the floor). All of it
+is cumulative, so any stretch of a run is the difference of two lines.
+`upgradedBy` in the summary is the points room by room. A `[labs]` line
+goes with each: for every room with labs `ROOM=BOOSTED/WORK:HELD:COOLING`,
+the upgraders' WORK parts that carry a boost and all of them, the upgrade
+boost in the room's stores and labs, and the labs that cool down for more
+than 200 ticks (an unboost; a reaction takes 5 to 80). It shows the room
+whose upgraders work unboosted beside a full lab, which the totals hide.
+
+```bash
+R=$(ls tools/sim/data/rooms | sed 's/.json//' | paste -sd,)
+mkdir -p scratch/old scratch/runs && git archive HEAD~1 default | tar -x -C scratch/old   # the script before the change (scratch/ is ignored by git and survives a reboot)
+M=tools/sim/data/memory.json
+node tools/sim/run.js scratch/old/default $R 12000 --hub=W46N29 --gcl=22 --cpu=76/240 --series=250 --memfile=$M > scratch/runs/old.txt
+node tools/sim/run.js default             $R 12000 --hub=W46N29 --gcl=22 --cpu=76/240 --series=250 --memfile=$M > scratch/runs/new.txt
+node tools/sim/run.js default             $R 12000 --hub=W46N29 --gcl=22 --cpu=76/240 --series=250 --memfile=$M --cfg=industry.unboost=false --cfg=population.upgraderLead=false > scratch/runs/off.txt   # the change switched off: must equal old.txt line for line
+grep -h '^\[series\] 12000' scratch/runs/old.txt scratch/runs/new.txt
+```
+
+`memory.json` there is the whole live `Memory`, which `fetch.js --memory`
+saves beside the rooms within a tick or two of them (`tools/sim/data/memory.json`,
+ignored by git; one of the 1,440 reads a day, token from `SCREEPS_TOKEN` or
+`~/.screeps_token`). It holds the lab rooms, remotes and creep roles, so the
+run starts where the game is instead of planning every room from nothing.
+A run on a few rooms must not get it: the rooms would spawn miners for
+remotes that are not loaded and starve. The gain of a change to the labs
+shows late: the first boosts given back are on creeps again after 1,500
+ticks, and the runs of 2026-12-24 were still pulling apart at 12,000.
+
 `terminal.send` moves only what fits into the other terminal, as in the
 game (the call still returns `OK`; nothing goes and no cooldown starts when
 that terminal is full): `sendsCut` and `sendsFull` in the summary count
@@ -358,7 +423,7 @@ front of it and run the script from before a change and the current one:
 
 ```
 D=tools/sim/data/gate-W49N17      # rooms/W49N17.json, terrain/W49N17.json, time.json
-node tools/sim/run.js /tmp/old-ai/default W49N17 400 --data=$D --war=W49N17:1 --go --nomuster --quiet
+node tools/sim/run.js scratch/old-ai/default W49N17 400 --data=$D --war=W49N17:1 --go --nomuster --quiet
 node tools/sim/run.js default W49N17 400 --data=$D --war=W49N17:1 --go --nomuster --quiet
 ```
 
@@ -407,8 +472,8 @@ of git):
 ```
 D=tools/sim/data/trap
 ROOMS=$(ls $D/rooms | sed 's/.json//' | paste -sd,)
-mkdir -p /tmp/old-ai && git archive COMMIT_BEFORE_THE_FIX default | tar -x -C /tmp/old-ai
-node tools/sim/run.js /tmp/old-ai/default $ROOMS 600 --data=$D --war=W50N21:1 --go --quiet
+mkdir -p scratch/old-ai && git archive COMMIT_BEFORE_THE_FIX default | tar -x -C scratch/old-ai
+node tools/sim/run.js scratch/old-ai/default $ROOMS 600 --data=$D --war=W50N21:1 --go --quiet
 node tools/sim/run.js default $ROOMS 600 --data=$D --war=W50N21:1 --go --quiet
 ```
 

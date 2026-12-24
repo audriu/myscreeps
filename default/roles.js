@@ -1090,6 +1090,164 @@ function upgradeSpot(creep, st, feed, other) {
     return null;
 }
 
+/**
+ * An upgrader with unboosted WORK parts and most of its life ahead looks at the labs again
+ * every config.industry.boostAgain ticks (m.boosted: when it last did): true when one of them
+ * holds the upgrade boost for five of those parts, or for all that are left. The lab was empty
+ * or half empty when the creep was fresh; a batch made or given back since is not left lying
+ * until the next upgrader is spawned. Only while boosts are given back (config.industry.unboost):
+ * a creep that is no longer fresh uses the boost for less time, and without the half that
+ * returns this costs more boost than it brings (simulator, 2026-12-24: 2% fewer points).
+ */
+function boostAgain(creep, m, st) {
+    const every = config.industry.boostAgain;
+    if (!every || !config.industry.unboost || m.ub || m.ubw || m.ubn || Game.time - m.boosted < every) return false;
+    if (creep.ticksToLive < config.industry.boostAgainTtl || (Memory.war && Memory.war.boost && industry.isHub(st.name))) return false;
+    m.boosted = Game.time;
+    let open = 0;
+    for (let i = 0; i < creep.body.length; i++) if (creep.body[i].type === WORK && !creep.body[i].boost) open++;
+    if (!open) return false;
+    const lab = industry.boostLab(creep, st, UPGRADE_BOOST);
+    if (!lab || lab === 'wait' || !lab.mineralType) return false;
+    const can = Math.min(open, Math.floor((lab.store[lab.mineralType] || 0) / LAB_BOOST_MINERAL), Math.floor((lab.store[RESOURCE_ENERGY] || 0) / LAB_BOOST_ENERGY));
+    return can >= Math.min(open, 5);
+}
+
+// A boosted upgrader's last trip (config.industry.unboost).
+const UNBOOST_LOOK = 300;   // ticks before its end at which it measures the way to the labs
+const UNBOOST_WIND = 20;    // ... and ticks before it has to leave at which it takes no more energy
+
+function hasBoost(creep) {
+    for (let i = 0; i < creep.body.length; i++) if (creep.body[i].boost) return true;
+    return false;
+}
+
+/**
+ * Ticks from where the creep stands to the nearest lab (null: no way there). The path costs 1 a
+ * tile of road, 2 of plain and 10 of swamp, which is what a creep with a MOVE part for every two
+ * others needs; one with fewer needs that many times more. Kept in memory (ubd, measured at ubp)
+ * and measured again when the creep has moved away from there.
+ */
+function labTrip(creep, m, st) {
+    if (m.ubd != null && m.ubp != null &&
+        Math.max(Math.abs(((m.ubp / 50) | 0) - creep.pos.x), Math.abs((m.ubp % 50) - creep.pos.y)) <= 2) return m.ubd < 0 ? null : m.ubd;
+    let moves = 0;
+    let weight = 0;
+    for (let i = 0; i < creep.body.length; i++) {
+        if (creep.body[i].type === MOVE) moves++;
+        else weight++;
+    }
+    const goals = [];
+    for (let i = 0; i < st.labs.length; i++) goals.push({ pos: st.labs[i].pos, range: 1 });
+    const res = moves && goals.length ? PathFinder.search(creep.pos, goals, {
+        maxRooms: 1, maxOps: 4000, plainCost: 2, swampCost: 10, roomCallback: name => util.routeMatrix(name),
+    }) : null;
+    m.ubp = creep.pos.x * 50 + creep.pos.y;
+    m.ubd = !res || res.incomplete ? -1 : res.cost * Math.max(1, Math.ceil(weight / (2 * moves)));
+    return m.ubd < 0 ? null : m.ubd;
+}
+
+/** The trip is off: back to the controller for what is left of its life. */
+function stayBoosted(m) {
+    m.ubn = 1;
+    delete m.ub;
+    delete m.ubw;
+    return false;
+}
+
+/**
+ * A boosted upgrader near its end gives half of its boost back (config.industry.unboost). It
+ * takes no more energy once a last load would see it out, leaves when that is burnt (or when
+ * time is up), walks to a lab that can spare the cooldown (industry.unboostLab), has its boosts
+ * taken off there and carries what falls out of them to the lab the next upgrader is boosted
+ * at, or to the store. While no lab can spare the time it stays at the controller as before.
+ * Memory: ubl the ticks to live at which it has to leave (the spawner reads it), ubw: on its
+ * last load, ub: the lab it walks to, then 'x' (boosts off: collect) and 'z' (done), ubn: not
+ * going. Returns true while the creep is busy with the trip.
+ */
+function giveBoostBack(creep, m, st) {
+    if (m.ubn) return false;
+    if (m.ub === 'z') {
+        idle(creep, st);
+        return true;
+    }
+    if (m.ub === 'x') return collectBoost(creep, m, st);
+    const ttl = creep.ticksToLive;
+    if (!m.ub) {
+        if (!config.industry.unboost || ttl > UNBOOST_LOOK || !st.labs.length || !hasBoost(creep)) return false;
+        const trip = labTrip(creep, m, st);
+        if (trip == null) return false;
+        m.ubl = Math.ceil(trip * 1.25) + config.industry.unboostMargin;
+        if (ttl > m.ubl + UNBOOST_WIND) return false;
+        // Too late for the walk (no lab was free in time).
+        if (ttl < trip + 3) return stayBoosted(m);
+        // A lab that will be free when it gets there. None: it goes on as before and asks again.
+        if (!industry.unboostLab(creep, st, trip + Math.max(0, ttl - m.ubl))) {
+            delete m.ubw;
+            return false;
+        }
+        // The last load: no more energy is taken (see upgrader), and it leaves when that is burnt.
+        m.ubw = 1;
+        if (ttl > m.ubl && (creep.store[RESOURCE_ENERGY] || 0) > 0) return false;
+        m.ub = 1;
+    }
+    // On the way. The lab is asked for on every tick: one that was taken meanwhile is replaced
+    // by the nearest that is free, and the lab stays kept for this creep.
+    const prev = typeof m.ub === 'string' ? Game.getObjectById(m.ub) : null;
+    const lab = industry.unboostLab(creep, st, prev ? Math.max(0, creep.pos.getRangeTo(prev) - 1) : 0);
+    if (!lab) return stayBoosted(m);
+    m.ub = lab.id;
+    if (!creep.pos.isNearTo(lab)) {
+        util.travel(creep, lab, { range: 1 });
+        return true;
+    }
+    if (lab.cooldown) return true;
+    const e = creep.store[RESOURCE_ENERGY] || 0;
+    if (lab.unboostCreep(creep) !== OK) return stayBoosted(m);
+    industry.unboosted(creep, st);
+    m.ub = 'x';
+    m.ubp = creep.pos.x * 50 + creep.pos.y;
+    // Energy it still holds is in the way of the load: into the lab, else onto the floor.
+    if (e > 0) {
+        if (lab.store.getFreeCapacity(RESOURCE_ENERGY) >= e) creep.transfer(lab, RESOURCE_ENERGY);
+        else creep.drop(RESOURCE_ENERGY);
+    }
+    return true;
+}
+
+/** The boosts are off: what fell out of them (on the tile m.ubp) is carried to where it is used again. */
+function collectBoost(creep, m, st) {
+    // Still on a tick later: the lab served another creep on that tick. Once more, at another lab.
+    if (hasBoost(creep)) {
+        m.ubk = (m.ubk || 0) + 1;
+        if (m.ubk > 3) return stayBoosted(m);
+        m.ub = 1;
+        return true;
+    }
+    for (const r in creep.store) {
+        if (r === RESOURCE_ENERGY || !(creep.store[r] > 0)) continue;
+        const to = industry.boostStore(creep, st, r, creep.store[r]);
+        if (!to) {
+            // Nothing takes it (every store is full): it stays in the creep's hands.
+            m.ub = 'z';
+            return true;
+        }
+        if (creep.pos.isNearTo(to)) creep.transfer(to, r);
+        else util.travel(creep, to, { range: 1 });
+        return true;
+    }
+    const piles = creep.room.lookForAt(LOOK_RESOURCES, (m.ubp / 50) | 0, m.ubp % 50);
+    let pile = null;
+    for (let i = 0; i < piles.length; i++) if (piles[i].resourceType !== RESOURCE_ENERGY && piles[i].amount > 0) pile = piles[i];
+    if (pile && creep.store.getFreeCapacity() > 0) {
+        if (creep.pos.isNearTo(pile)) creep.pickup(pile);
+        else util.travel(creep, pile, { range: 1 });
+        return true;
+    }
+    m.ub = 'z';
+    return true;
+}
+
 function upgrader(creep, m) {
     const st = homeState(creep);
     if (!st) {
@@ -1103,10 +1261,19 @@ function upgrader(creep, m) {
     }
     // Fresh from the spawn: take the upgrade boost when the labs here hold one.
     // (While Memory.war.boost is on the hub's labs hold war boosts; the other rooms' labs go on.)
-    if (!m.boosted && st.labs.length) {
+    if (!m.boosted && !m.again && st.labs.length) {
         if (creep.ticksToLive < 1200 || (Memory.war && Memory.war.boost && industry.isHub(st.name))) m.boosted = Game.time;
         else if (takeBoost(creep, m, st, false, UPGRADE_BOOST)) return;
+    } else if (!m.again && m.boosted && st.labs.length && boostAgain(creep, m, st)) m.again = 2;
+    // Back to the labs for the parts they had nothing for the first time (boostAgain): the load
+    // it holds is burnt first (m.again 2: no more energy is taken, below), then it goes (1).
+    if (m.again === 2 && !(creep.store[RESOURCE_ENERGY] > 0)) m.again = 1;
+    if (m.again === 1) {
+        if (takeBoost(creep, m, st, false, UPGRADE_BOOST)) return;
+        delete m.again;
     }
+    // Near its end a boosted upgrader takes its boost back to the labs: half of it comes out again.
+    if ((m.ub || creep.ticksToLive <= UNBOOST_LOOK) && giveBoostBack(creep, m, st)) return;
     const feed = (st.ctrlLink && (st.ctrlLink.store[RESOURCE_ENERGY] || 0) > 0) ? st.ctrlLink
         : (st.ctrlContainer ? st.ctrlContainer : (st.ctrlLink || null));
     // The other of the two (link and container), when the room has both.
@@ -1128,7 +1295,8 @@ function upgrader(creep, m) {
             util.travel(creep, feed);
             return;
         }
-        if (carried <= creep.store.getCapacity() / 2) {
+        // (m.ubw: on its last load before it leaves for the labs, giveBoostBack; m.again: before it goes back for its boost.)
+        if (carried <= creep.store.getCapacity() / 2 && !m.ubw && !m.again) {
             if (creep.pos.isNearTo(feed) && (feed.store[RESOURCE_ENERGY] || 0) > 0) creep.withdraw(feed, RESOURCE_ENERGY);
             else if (other && creep.pos.isNearTo(other) && (other.store[RESOURCE_ENERGY] || 0) > 0) creep.withdraw(other, RESOURCE_ENERGY);
         }
@@ -1147,7 +1315,7 @@ function upgrader(creep, m) {
     if (carried === 0) {
         m.fetching = true;
         delete m.at;
-    }
+    } else if (m.ubw || m.again) m.fetching = false;
     if (m.fetching) {
         const ok = acquire(creep, st, {
             dropped: true,
