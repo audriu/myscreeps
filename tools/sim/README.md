@@ -418,6 +418,18 @@ The `[end]` line of such a room shows what is left: `structures=`, `creeps=`
 our creeps hit by kind of target (`hit`), what the room did to them
 (`enemyDamage`, `towerShots`) and what it mended (`enemyRepair`).
 
+The mails the game would send for it are listed at the end of a run, equal
+lines put together as the game does: `attack mails: 44 (193 hits): Your
+creep soldier_... in room W49N17 is under attack! | ...`. As in the engine
+(`intents/_damage.js`), every hit by another player's creep or tower on
+something of ours makes one (in an enemy room and in a `--raid` by a player
+on ours), a hit by an Invader or a Source Keeper never does, and a creep
+or building that has called `notifyWhenAttacked(false)` sends none (a creep
+cannot call it while spawning; `notifyIntents` in the summary counts the
+switches). `--cfg=quietRoles='["soldier"]'` on the gate snapshot above:
+no mail left; `--mem=1:creeps={...}` with every creep's role set to `scout`:
+44 mails with the script of 2026-12-24, none with the current one.
+
 To see what soldiers do at a real gate, snapshot the room while they stand in
 front of it and run the script from before a change and the current one:
 

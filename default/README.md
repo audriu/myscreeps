@@ -297,6 +297,19 @@ modules from the branch first; `main.js` only requires the modules listed below.
   path through, scout, claim or reclaim (empty by default; soldiers heading
   for `Memory.war.target` ignore it). `Memory.avoidRooms = [...]` overrides
   the list from the console; `[]` disables it.
+- **"Under attack" mails**: the game mails `Your creep NAME in room ROOM is
+  under attack!` for every creep of ours that another player's creep or
+  tower hits (never for NPC invaders or source keepers), and each creep
+  makes a line of its own. A scout walks into other players' rooms, and
+  there is nothing to do about one that is shot, so scouts switch the mail
+  off on their first tick out of the spawn (`notifyWhenAttacked(false)`,
+  once in a creep's life; `quiet` in its memory). `config.quietRoles`
+  (`['scout']`) lists the roles that do so: add `'soldier'` or any other
+  role name there, or set `[]` to get every mail again. A creep already
+  alive switches on its next tick; one that has switched the mail off keeps
+  it off for the rest of its life. Hits on our buildings and on every other creep are mailed as
+  before, and so is what the script itself reports (`Game.notify`: safe
+  mode, claims, war).
 
 ## War
 

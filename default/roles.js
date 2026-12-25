@@ -2754,6 +2754,16 @@ const ROLES = {
     keeperHauler: (creep, m) => keeper.roles.keeperHauler(creep, m, BANK_HELP),
 };
 
+/**
+ * No "under attack" mail for the roles of config.quietRoles (scouts). The switch belongs to the
+ * creep and stays for its life, so it is set once, on its first tick out of the spawn (the game
+ * refuses it before), and remembered in `quiet`.
+ */
+function hush(creep, m) {
+    if (m.quiet || (config.quietRoles || []).indexOf(m.role) === -1) return;
+    if (creep.notifyWhenAttacked(false) === OK) m.quiet = 1;
+}
+
 function run(creep) {
     if (creep.spawning) return;
     const m = creep.memory;
@@ -2762,6 +2772,7 @@ function run(creep) {
         recycle(creep);
         return;
     }
+    hush(creep, m);
     fn(creep, m);
 }
 

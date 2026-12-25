@@ -24,6 +24,7 @@ const W = {
     tickStart: 0n,
     logs: [],
     notifications: [],
+    attackMails: {},   // the game's "under attack" mails: line -> hits it stands for
     pixels: 0,
     power: 0,          // power processed so far (Game.gpl)
     powerCreeps: {},   // name -> PowerCreep, spawned or not
@@ -257,7 +258,7 @@ class Structure extends RoomObject {
         W.logs.push('destroy() ' + this.structureType + (this.my ? '' : ' of ' + (this.owner ? this.owner.username : 'nobody')) + ' in ' + this.pos.roomName + ' at ' + W.time);
         destroyStructure(this, true); return C.OK;
     }
-    notifyWhenAttacked() { return C.OK; }
+    notifyWhenAttacked(enabled) { if (!this.my) return C.ERR_NOT_OWNER; if (typeof enabled !== 'boolean') return C.ERR_INVALID_ARGS; this._notify = enabled; return C.OK; }
     // spawn
     spawnCreep(body, name, opts) {
         if (this.structureType !== 'spawn') return C.ERR_INVALID_TARGET;
@@ -488,6 +489,14 @@ class Creep extends RoomObject {
         for (let i = this.body.length - 1; i >= 0; i--) { const h = Math.min(100, left); this.body[i].hits = h; left -= h; }
     }
     getActiveBodyparts(type) { return this.body.filter(p => p.type === type && p.hits > 0).length; }
+    /** Like the engine: ours only, not while spawning, a boolean and nothing else. The mail itself: attackMail(). */
+    notifyWhenAttacked(enabled) {
+        if (!this.my) return C.ERR_NOT_OWNER;
+        if (this.spawning) return C.ERR_BUSY;
+        if (typeof enabled !== 'boolean') return C.ERR_INVALID_ARGS;
+        if (enabled !== (this._notify !== false)) W.stats.notifyIntents = (W.stats.notifyIntents || 0) + 1;
+        this._notify = enabled; return C.OK;
+    }
     /** Damage like the engine: it empties the body from the front, and a boosted TOUGH part takes only its share (GO 0.7, GHO2 0.5, XGHO2 0.3). Returns the hits lost. */
     _takeDamage(dmg) {
         let left = dmg; let lost = 0;
@@ -1015,6 +1024,22 @@ function coverOf(o) {
     if (!o || !o.pos || o.structureType === 'rampart') return null;
     const room = W.rooms[o.pos.roomName]; if (!room) return null;
     return room.structures.find(s => s.structureType === 'rampart' && s.owner && !s.my && s.pos.x === o.pos.x && s.pos.y === o.pos.y) || null;
+}
+/**
+ * The game's mail "Your creep NAME in room ROOM is under attack!" (engine: intents/_damage.js and
+ * utils.sendAttackingNotification): every hit by another player's creep or tower on something of ours
+ * that has not switched it off with notifyWhenAttacked(false). Invaders and Source Keepers never send
+ * one. The game puts equal lines together and counts them; so does this (W.attackMails).
+ */
+function attackMail(target, by) {
+    if (!target || !target.pos || target._notify === false || target._pc) return;
+    // Whose it is: its owner, or for what has none (a road, a container, a wall) the owner of the room.
+    const ctrl = W.rooms[target.pos.roomName] && W.rooms[target.pos.roomName].controller;
+    if (!(target.owner ? target.my : ctrl && ctrl.my)) return;
+    if (!by || by === 'Invader' || by === 'Source Keeper') return;
+    const label = target instanceof Creep ? 'creep ' + target.name : target.structureType === 'spawn' ? 'spawn ' + target.name : target.structureType + ' #' + target.id;
+    const line = 'Your ' + label + ' in room ' + target.pos.roomName + ' is under attack!';
+    W.attackMails[line] = (W.attackMails[line] || 0) + 1;
 }
 /** One of our creeps hits something: damage goes to the covering rampart when there is one; counted per kind of target. */
 function strike(creep, t, dmg, direct) {
@@ -1634,6 +1659,7 @@ function runInvaders() {
             const t = cover(victim) || victim;
             if (t._takeDamage) t._takeDamage(dmg); else t.hits -= dmg;
             logEvent(room.name, { event: C.EVENT_ATTACK, objectId: c.id, data: { targetId: t.id, damage: dmg, attackType: type } });
+            attackMail(t, c.owner && c.owner.username);
             const kind = t.structureType || 'creep';
             W.stats.raidHits = W.stats.raidHits || {}; W.stats.raidHits[kind] = (W.stats.raidHits[kind] || 0) + dmg;
             // A creep hit hand to hand hits back with its ATTACK parts.
@@ -1868,7 +1894,7 @@ function runEnemies() {
         if (!ctrl || !ctrl.owner || ctrl.my || ctrl.safeMode) continue;
         const theirs = byRoom[rn] || [];
         const mine = room.creeps.filter(o => o.my && !o.spawning);
-        const hurt = (victim, dmg) => { const lost = victim._takeDamage(dmg); W.stats.enemyDamage = (W.stats.enemyDamage || 0) + lost; };
+        const hurt = (victim, dmg) => { const lost = victim._takeDamage(dmg); W.stats.enemyDamage = (W.stats.enemyDamage || 0) + lost; attackMail(victim, ctrl.owner.username); };
         // Towers: refilled by the haulers out of the storage, one target each until it is dead.
         const towers = room.structures.filter(s => s.structureType === 'tower' && !s.my && s.isActive());
         const haulers = theirs.filter(c => parts(c, 'carry') && !parts(c, 'work') && !parts(c, 'attack') && !parts(c, 'ranged_attack')).length;

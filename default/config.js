@@ -15,6 +15,11 @@ module.exports = {
     // Body layout (bodies.assemble): TOUGH in front, the other parts mixed evenly with MOVE,
     // ending on a MOVE, so a creep under fire keeps walking and fighting. false: blocks, MOVE last.
     mixBody: true,
+    // Roles whose creeps do not send the game's mail "Your creep ... is under attack!". The game
+    // sends it for every creep another player's creep or tower hits (never for NPC invaders or
+    // keepers). A scout walks into other players' rooms and there is nothing to do about one
+    // that is shot. [] turns every mail back on for the creeps spawned from then on.
+    quietRoles: ['scout'],
     // Speech bubbles cost CPU; keep off unless debugging.
     say: false,
     visuals: true,

@@ -315,6 +315,8 @@ const max = Math.max(...cpuSamples);
 console.log(`\nsim: ticks=${ticks} errors=${errors} avgMs=${avg.toFixed(2)} maxMs=${max.toFixed(1)} memoryBytes=${memoryJson.length} stats=${JSON.stringify(W.stats)}`);
 console.log('events: ' + W.logs.join(' | '));
 if (W.notifications.length) console.log('notifications: ' + W.notifications.join(' | '));
+// The game's own "under attack" mails (hits by other players on what has not switched them off), equal lines put together.
+{ const m = Object.keys(W.attackMails); if (m.length) console.log('attack mails: ' + m.length + ' (' + m.reduce((a, k) => a + W.attackMails[k], 0) + ' hits): ' + m.slice(0, 12).join(' | ') + (m.length > 12 ? ' | ...' : '')); }
 const errLines = consoleLines.filter(l => /error|exception|failed|TypeError|ReferenceError/i.test(l));
 if (errLines.length) { console.log('\nconsole errors (' + errLines.length + '):'); const seen = {}; for (const l of errLines) { const k = l.replace(/^\[\d+\] /, '').slice(0, 160); if (seen[k]) continue; seen[k] = 1; console.log('  ' + l.slice(0, 400)); } }
 if (showMap) {
