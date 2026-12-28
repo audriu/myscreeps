@@ -586,6 +586,11 @@ class Creep extends RoomObject {
         if (free <= 0) return C.ERR_FULL;
         const n = Math.min(have, free, amount || Infinity);
         this.store[res] -= n; if (!this.store[res]) delete this.store[res];
+        // Energy a role brings into a storage or terminal (what a mine's haulers carry home).
+        if (res === 'energy' && (target.structureType === 'storage' || target.structureType === 'terminal') && Memory.creeps && Memory.creeps[this.name]) {
+            const role = Memory.creeps[this.name].role || '?';
+            W.stats.banked = W.stats.banked || {}; W.stats.banked[role] = (W.stats.banked[role] || 0) + n;
+        }
         target.store[res] = (target.store[res] || 0) + n; return C.OK;
     }
     withdraw(target, res, amount) {
@@ -605,7 +610,8 @@ class Creep extends RoomObject {
         if (!(r instanceof Resource)) return C.ERR_INVALID_TARGET;
         if (!this.pos.isNearTo(r)) return C.ERR_NOT_IN_RANGE;
         const free = this.store.getFreeCapacity(r.resourceType); if (free <= 0) return C.ERR_FULL;
-        const g = this._group('carry'); if (g !== C.OK) return g;
+        // An intent of its own: the game carries out a pickup and a withdraw (or transfer) of the same tick.
+        const g = this._group('pickup'); if (g !== C.OK) return g;
         const n = Math.min(free, r.amount); r.amount -= n; this.store[r.resourceType] = (this.store[r.resourceType] || 0) + n;
         if (r.amount <= 0) removeResource(r); return C.OK;
     }
@@ -1536,7 +1542,7 @@ function endTick() {
             if (m.ticksToRegeneration == null) continue;
             if (--m.ticksToRegeneration <= 0) { m.mineralAmount = { 1: 15000, 2: 35000, 3: 70000, 4: 100000 }[m.density] || 35000; m.ticksToRegeneration = undefined; }
         }
-        for (const r of room.resources.slice()) { const lost = Math.min(r.amount, Math.ceil(r.amount / 1000)); if (r.resourceType !== 'energy') { W.stats.decayed = W.stats.decayed || {}; W.stats.decayed[r.resourceType] = (W.stats.decayed[r.resourceType] || 0) + lost; } r.amount -= lost; if (r.amount <= 0) removeResource(r); }
+        for (const r of room.resources.slice()) { const lost = Math.min(r.amount, Math.ceil(r.amount / 1000)); if (r.resourceType !== 'energy') { W.stats.decayed = W.stats.decayed || {}; W.stats.decayed[r.resourceType] = (W.stats.decayed[r.resourceType] || 0) + lost; } else { W.stats.rotted = W.stats.rotted || {}; W.stats.rotted[room.name] = (W.stats.rotted[room.name] || 0) + lost; } r.amount -= lost; if (r.amount <= 0) removeResource(r); }
         for (const t of room.tombstones.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { for (const k in t.store) if (t.store[k] > 0) dropResource(t.pos, k, t.store[k]); room.tombstones = room.tombstones.filter(x => x !== t); delete W.objects[t.id]; } }
         for (const t of room.ruins.slice()) { t.ticksToDecay--; if (t.ticksToDecay <= 0) { for (const k in t.store) if (t.store[k] > 0) dropResource(t.pos, k, t.store[k]); room.ruins = room.ruins.filter(x => x !== t); delete W.objects[t.id]; } }
         const ctrl = room.controller;

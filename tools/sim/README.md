@@ -68,7 +68,12 @@ the store under it. A creep that dies leaves a tombstone for 5 ticks a body
 part with its load and, for the life it had left, a fifth of its body's
 energy and of its boosts (a boosted invader shot at the exit: 95 GO, a
 source keeper: some 600 energy); when the tombstone goes, what it holds
-lies on the floor as piles, which have no `store`.
+lies on the floor as piles, which have no `store`. A creep's `pickup` is an
+action of its own, as in the game, which carries out a pickup and a
+withdraw (or a transfer) of the same tick. Energy that rots on the floor is
+counted by room (`rotted` in the stats), energy carried into a storage or
+terminal by role (`banked`): what a mine's haulers bring home, and what
+never gets there.
 
 Power is modelled as far as `power.js` uses it: a power bank (`--bank`) has
 2,000,000 hits, returns half of every hit to the creep that dealt it, lives
@@ -384,6 +389,7 @@ killer is ever spawned. `--gcl=1` keeps the home from claiming one of them.
 
 ```bash
 node tools/sim/run.js default W47N24,W46N24 3000   # keeper mining of W46N24's Z and of its three sources from W47N24
+node tools/sim/run.js default W46N27,W46N26,W45N27,W44N27 6000 --data=DIR --gcl=1 --hub=W46N29 --give=W46N27:H=60000 --cpu=76/240 --memfile=DIR/memory.json   # a mine as it stands live (fetch.js --neighbours --memory --out=DIR): `banked.keeperHauler` and `rotted.W46N26` in the stats (old script 179k and 43k, with the corpses fetched 227k and 7k)
 node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE   # the sources alone (the empire holds enough Z), with W47N24's remotes: about 180,000 energy, `mined=` in the room's lines
 node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE --invade=W46N24:2500       # one invader: the killer shoots it, nobody is lost
 node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE --invade=W46N24:2500:big   # two the killer cannot take: everyone home until they are gone

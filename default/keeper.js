@@ -291,12 +291,14 @@ function start(states) {
 
 /**
  * Energy haulers a mine's sources need: what the sources make over the round trips, in
- * loads. A source gives srcShare of its 4000 (its miner is away while a keeper lives).
+ * loads. A source gives srcShare of its 4000 (its miner is away while a keeper lives), and
+ * its keeper leaves srcCorpse when it is shot, once in the same 300 ticks.
  */
 function haulersWanted(st, src) {
     const load = util.clamp(Math.floor(Math.min(st.cap, CFG.srcHaulerEnergy) / 100), 1, 25) * CARRY_CAPACITY;
+    const rate = (CFG.srcShare * SOURCE_ENERGY_KEEPER_CAPACITY + (CFG.srcGather ? CFG.srcCorpse || 0 : 0)) / ENERGY_REGEN_TIME;
     let need = 0;
-    for (let i = 0; i < src.length; i++) need += CFG.srcShare * (SOURCE_ENERGY_KEEPER_CAPACITY / ENERGY_REGEN_TIME) * (2 * (src[i].d || CFG.walk) + 20);
+    for (let i = 0; i < src.length; i++) need += rate * (2 * (src[i].d || CFG.walk) + 20);
     return util.clamp(Math.ceil(need / load), 1, CFG.srcHaulers);
 }
 
@@ -422,7 +424,7 @@ function mineralSite(mine) {
 /** Source `i` as a place of work, or null. */
 function sourceSite(mine, i) {
     const s = sourcesOf(mine)[i];
-    return s ? { i, id: s.id, at: [s.x, s.y], lair: s.lair, spot: s.spot, guard: s.guard, rest: s.rest, w: s.w } : null;
+    return s ? { i, id: s.id, at: [s.x, s.y], lair: s.lair, spot: s.spot, guard: s.guard, rest: s.rest, w: s.w, d: s.d } : null;
 }
 
 /** Every place of the mine that is worked: the killer keeps their keepers down. */
@@ -843,17 +845,95 @@ function claims(name) {
     return by;
 }
 
-/** Energy waiting at a source: in its container and on the ground at the miner's tile. */
+const strewnAt = {};
+const unreached = {};
+
+/** Energy in a tombstone or a pile. */
+function lies(o) {
+    return o.store ? (o.store[RESOURCE_ENERGY] || 0) : (o.resourceType === RESOURCE_ENERGY ? o.amount : 0);
+}
+
+/**
+ * Energy lying about a source, off the miner's tile (srcGather tiles around it): what its
+ * keeper leaves when it is shot (a fifth of its body, some 600: in the tombstone for 250
+ * ticks, on the ground after that, where it rots) and the load of a hauler that died there.
+ * Tombstones and piles of srcGatherMin or more, looked up once a tick.
+ */
+function strewn(room, s) {
+    if (!CFG.srcGather) return [];
+    const key = room.name + ':' + s.i;
+    const hit = strewnAt[key];
+    if (hit && hit.t === Game.time) return hit.list;
+    const spot = at(s.spot, room.name);
+    const list = [];
+    const tombs = spot.findInRange(FIND_TOMBSTONES, CFG.srcGather);
+    for (let i = 0; i < tombs.length; i++) if (lies(tombs[i]) >= CFG.srcGatherMin) list.push(tombs[i]);
+    const drops = spot.findInRange(FIND_DROPPED_RESOURCES, CFG.srcGather);
+    for (let i = 0; i < drops.length; i++) if (lies(drops[i]) >= CFG.srcGatherMin && !drops[i].pos.isEqualTo(spot)) list.push(drops[i]);
+    strewnAt[key] = { t: Game.time, list };
+    return list;
+}
+
+/**
+ * What of it a hauler fetches now: the nearest, while the lair leaves the time to walk there
+ * and back to the container before nobody goes in any more (`state`). One it has walked
+ * towards for too long is left alone for a while (no way to it).
+ */
+function gather(creep, m, room, name, s) {
+    const list = creep.store.getFreeCapacity() >= CFG.srcGatherMin ? strewn(room, s) : [];
+    let best = null;
+    let bestRange = Infinity;
+    const hit = judged[name + ':' + s.i];
+    const time = hit && hit.t === Game.time ? hit.left - hit.leave - CFG.enter : 0;
+    for (let i = 0; i < list.length; i++) {
+        const o = list[i];
+        if (lies(o) <= 0 || unreached[o.id] > Game.time) continue;
+        const r = creep.pos.getRangeTo(o);
+        if (r < bestRange && time > 2 * r + 5) {
+            best = o;
+            bestRange = r;
+        }
+    }
+    if (!best) {
+        delete m.g;
+        return null;
+    }
+    if (!m.g || m.g[0] !== best.id) m.g = [best.id, Game.time];
+    else if (Game.time - m.g[1] > 4 * CFG.srcGather + 20) {
+        unreached[best.id] = Game.time + 500;
+        delete m.g;
+        return null;
+    }
+    return best;
+}
+
+/** Energy waiting at a source: in its container, on the ground at the miner's tile and lying about it. */
 function waiting(room, s) {
     let n = 0;
     const box = room.lookForAt(LOOK_STRUCTURES, s.spot[0], s.spot[1]).find(x => x.structureType === STRUCTURE_CONTAINER);
     if (box) n += box.store[RESOURCE_ENERGY] || 0;
     const drops = room.lookForAt(LOOK_RESOURCES, s.spot[0], s.spot[1]);
     for (let i = 0; i < drops.length; i++) if (drops[i].resourceType === RESOURCE_ENERGY) n += drops[i].amount;
+    const list = strewn(room, s);
+    for (let i = 0; i < list.length; i++) n += lies(list[i]);
     return n;
 }
 
-/** The source an empty hauler goes to: the one with the most waiting that no other hauler is on its way for, one that can be worked first. */
+/**
+ * Has a hauler too little of its life left for source `s`: there and back from the home room,
+ * the walk back alone once it is in the mine (`d`: the walk from the home's storage, swamp
+ * and all; srcSpare ticks on top). Three of five died in the mine with a full load.
+ */
+function tooOld(creep, s, home) {
+    const ttl = creep.ticksToLive;
+    if (!CFG.srcSpare || ttl == null) return false;
+    return ttl < (creep.room.name === home ? 2 : 1) * (s.d || CFG.walk) + CFG.srcSpare;
+}
+
+/**
+ * The source an empty hauler goes to: the one with the most waiting that no other hauler is on
+ * its way for, one that can be worked first, and before all one it has the life left for.
+ */
 function pickSource(creep, mine, name) {
     const room = Game.rooms[name];
     const by = claims(name);
@@ -863,7 +943,8 @@ function pickSource(creep, mine, name) {
     for (let i = 0; i < src.length; i++) {
         const s = sourceSite(mine, i);
         const mineClaim = creep.memory.s === i && !creep.memory.full ? creep.store.getFreeCapacity() : 0;
-        const score = (room ? waiting(room, s) : 0) - ((by[i] || 0) - mineClaim) - (state(mine, name, s) === WORK_ON ? 0 : 100000);
+        const score = (room ? waiting(room, s) : 0) - ((by[i] || 0) - mineClaim) - (state(mine, name, s) === WORK_ON ? 0 : 100000) -
+            (tooOld(creep, s, mine.from) ? 1000000 : 0);
         if (score > bestScore) {
             bestScore = score;
             best = i;
@@ -875,7 +956,9 @@ function pickSource(creep, mine, name) {
 /**
  * A hauler of the sources' energy: to the container with the most waiting, home when it is
  * full, or with what it has when a keeper sends it off. It waits beside the container for a
- * load worth the walk, at the rest tile while a keeper is about.
+ * load worth the walk, at the rest tile while a keeper is about. What lies about the source
+ * (the keeper's corpse) it fetches first: that rots, the container's does not. It makes no
+ * trip it is too old to come back from, and goes home with what it has when its time is up.
  */
 function energyHauler(creep, m, h, mine, st) {
     const name = m.mine;
@@ -897,10 +980,18 @@ function energyHauler(creep, m, h, mine, st) {
     let s = m.s != null ? sourceSite(mine, m.s) : null;
     let what = s ? state(mine, name, s, creep) : WAIT;
     // Chosen on the way out, and again when a keeper holds the place it was going to.
-    if (!s || (what !== WORK_ON && used === 0 && Game.time % 5 === 0) || (creep.room.name !== name && used === 0 && Game.time % 10 === 0)) {
+    if (!s || (what !== WORK_ON && used === 0 && Game.time % 5 === 0) || (creep.room.name !== name && used === 0 && Game.time % 10 === 0) ||
+        (used === 0 && tooOld(creep, s, mine.from))) {
         m.s = pickSource(creep, mine, name);
         s = sourceSite(mine, m.s);
         what = state(mine, name, s, creep);
+    }
+    if (tooOld(creep, s, mine.from)) {
+        if (used > 0) {
+            m.full = true;
+            unload(creep, st);
+        } else h.recycle(creep);
+        return;
     }
     if (what !== WORK_ON) {
         // Sent off with something aboard: that load goes home now.
@@ -912,6 +1003,14 @@ function energyHauler(creep, m, h, mine, st) {
         return;
     }
     const spot = at(s.spot, name);
+    const room = creep.room;
+    const lying = room.name === name ? gather(creep, m, room, name, s) : null;
+    if (lying) {
+        if (!creep.pos.isNearTo(lying)) util.travel(creep, lying, { range: 1 });
+        else if (lying.store) creep.withdraw(lying, RESOURCE_ENERGY);
+        else creep.pickup(lying);
+        return;
+    }
     if (creep.pos.isEqualTo(spot)) {
         // The miner's tile: off it.
         const dir = util.stepAwayFrom(creep, at(s.at, name));
@@ -923,14 +1022,20 @@ function energyHauler(creep, m, h, mine, st) {
         return;
     }
     util.park(creep);
-    const room = creep.room;
     const drop = room.lookForAt(LOOK_RESOURCES, spot.x, spot.y).find(r => r.resourceType === RESOURCE_ENERGY);
     const box = room.lookForAt(LOOK_STRUCTURES, spot.x, spot.y).find(x => x.structureType === STRUCTURE_CONTAINER);
     const stored = box ? (box.store[RESOURCE_ENERGY] || 0) : 0;
-    if (drop) creep.pickup(drop);
-    else if (stored > 0) creep.withdraw(box, RESOURCE_ENERGY);
+    // The pile and the container in the same tick (two intents, the game carries out both):
+    // with a full container the miner spills 20 every tick, and a hauler that took the pile
+    // alone stood beside 2000 for 40 ticks, taking those 20.
+    let free = creep.store.getFreeCapacity();
+    if (drop) {
+        creep.pickup(drop);
+        free -= drop.amount;
+    }
+    if (stored > 0 && free > 0) creep.withdraw(box, RESOURCE_ENERGY, Math.min(stored, free));
     // Half a load and nothing more to take: home with it.
-    else if (used >= cap * 0.5) m.full = true;
+    else if (!drop && stored <= 0 && used >= cap * 0.5) m.full = true;
 }
 
 /** The load goes into the home room's terminal or storage, wherever industry sends that resource. */

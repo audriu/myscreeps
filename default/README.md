@@ -1570,9 +1570,25 @@ held 7,000 Z.
   5,000 hits every 100 ticks), and `keeperHauler`s (25 CARRY, 25 MOVE:
   1,250 a load, no roads there) that go to the container with the most
   waiting that no other hauler is on its way for, and bring full loads to
-  the home's storage. Their number comes from the walk (`srcHaulers` at
-  most): W46N24, whose sources are 63, 66 and 98 ticks from W47N24's
-  storage, takes five.
+  the home's storage. Their number comes from the walk, from `srcShare` of
+  each source's 4,000 and from what its keeper leaves (`srcHaulers` at
+  most): W46N26, whose sources are 61, 55 and 84 ticks from W46N27's
+  storage, takes five. Beside the container a hauler takes the pile on
+  the miner's tile and the container's energy in the same tick (with a
+  full container the miner spills 20 a tick, and a hauler that took the
+  pile alone stood beside 2,000 for 40 ticks).
+- **What lies about a source** a hauler fetches before it goes to the
+  container: a keeper that is shot leaves a fifth of its body, some 600
+  energy (6 a tick for the room), in a tombstone for 250 ticks and on the
+  ground after that, where it rots. Tombstones and piles of
+  `srcGatherMin` (50) or more within `srcGather` (6) tiles of the miner's
+  tile count as waiting at that source, and are fetched while the lair
+  leaves the time for it.
+- **An old hauler** makes no trip it would not come back from: at home
+  with less of its life left than the way to a source and back (and
+  `srcSpare`, 20 ticks) it takes a nearer source or is recycled, and in
+  the mine it goes home with what it has when the walk back is all it
+  has left. Three of five used to die in the mine with a full load.
 - **While a keeper is about** the creeps of its source wait at the
   source's rest tile: the last tile of the way in that no keeper of the
   room reaches (`rest`: 6 tiles from every lair and from what each guards).
@@ -1653,7 +1669,9 @@ is worked (`Z`: its mineral is dug, `3src`: three of its sources).
 | `peek` | 100 | ticks between the killer's looks into a room it left to invaders |
 | `sources` | true | mine the room's sources (off: the mineral only) |
 | `srcWork` | 10 | WORK parts of a source's miner |
-| `srcHaulers`, `srcShare`, `srcHaulerEnergy` | 6, 0.8, 2500 | energy haulers at most; the share of a source's 4,000 they are counted for; energy for each one's body |
+| `srcHaulers`, `srcShare`, `srcCorpse`, `srcHaulerEnergy` | 6, 0.8, 600, 2500 | energy haulers at most; the share of a source's 4,000 they are counted for, and what a shot keeper leaves; energy for each one's body |
+| `srcGather`, `srcGatherMin` | 6, 50 | a hauler fetches tombstones and piles of this much energy this far around the miner's tile first (0: never) |
+| `srcSpare` | 20 | a hauler makes no trip it is too old for: the walk and this many ticks (0: it dies with its load) |
 | `rest`, `margin`, `enter` | 6, 6, 40 | the rest tile is this far from every lair and what it guards; a miner leaves this many ticks (and its walk) before a keeper is made; nobody on the way goes in with fewer than this many more |
 | `boxRepair`, `hurt` | 0.8, 0.7 | a miner mends its container below this share of its hits; a miner or hauler below this share of its own goes home to the towers |
 | `startBelow`, `stopAbove` | 50000, 60000 | the empire's stock of the mineral at which it is dug and left |
