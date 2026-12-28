@@ -16,7 +16,9 @@
  *   spot: [x, y], guard: [x, y], src: [{ id, x, y, lair, spot, guard, rest, w, d }] } }: the
  *   mines being worked (`dig`: the mineral too; `src`: the sources, each with the miner's tile,
  *   the killer's, where to wait, the walk there from the miner's tile and from the home's
- *   storage). Memory.empire.keeperSkip = { ROOM: tick }: rooms left alone until then (nothing
+ *   storage; `away`: NPC invaders keep everyone out until then, `squad`: the killers that go
+ *   in together against them, { n, t, need, go, lost }, `rally`: where they gather, `beaten`:
+ *   one killer alone lost to a raid, until then two go). Memory.empire.keeperSkip = { ROOM: tick }: rooms left alone until then (nothing
  *   there can be worked, killers lost).
  * Memory.empire.keeper = false stops it all (the creeps go home and are recycled).
  */
@@ -226,7 +228,8 @@ function countLosses(name, mine) {
     mine.k = mine.k || {};
     for (const n in mine.k) {
         if (Game.creeps[n]) continue;
-        if (mine.k[n] > CFG.oldAge) {
+        // (One lost in a squad's fight is that squad's affair: command.)
+        if (mine.k[n] > CFG.oldAge && !(mine.squad && (mine.squad.go || mine.squad.lost))) {
             mine.lost = (mine.lost || 0) + 1;
             util.warn('Keeper mine ' + name + ': ' + n + ' died with ' + mine.k[n] + ' ticks to live (' + mine.lost + ' lost)');
         }
@@ -300,6 +303,15 @@ function haulersWanted(st, src) {
     let need = 0;
     for (let i = 0; i < src.length; i++) need += rate * (2 * (src[i].d || CFG.walk) + 20);
     return util.clamp(Math.ceil(need / load), 1, CFG.srcHaulers);
+}
+
+/** One killer, or as many as a raid takes while there is time left for them to come and be worth it. */
+function killersWanted(mine) {
+    const sq = mine.squad;
+    if (!sq || sq.lost || !(mine.away > Game.time)) return 1;
+    if (mine.away - Game.time < CFG.squadLeft) return 1;
+    // (Two boosted healers can keep up with two killers for the rest of their lives: one more then.)
+    return sq.go && Game.time - sq.go > CFG.squadStall ? sq.n + 1 : sq.n;
 }
 
 function plan(wants, states) {
@@ -381,7 +393,9 @@ function plan(wants, states) {
         // The next killer is there before this one dies: the walk to the farthest source, and a wait for a free spawn.
         const far = src.reduce((n, s) => Math.max(n, (s.d || 0) + CFG.spawnWait), CFG.walk);
         // In this order: a miner without its killer only waits, a hauler without its miner too.
-        want('keeperKiller', 1, CFG.priority + 2, CREEP_SPAWN_TIME * MAX_CREEP_SIZE + far, {});
+        // (The one a raid is waiting for comes before all but the home's own miners and haulers: the whole mine stands still.)
+        const killers = killersWanted(mine);
+        want('keeperKiller', killers, killers > 1 ? CFG.squadPriority : CFG.priority + 2, CREEP_SPAWN_TIME * MAX_CREEP_SIZE + far, {});
         if (mine.mineral && mine.dig !== false) {
             want('keeperMiner', 1, CFG.priority + 1, lead, { src: -1 });
             want('keeperHauler', CFG.haulers, CFG.priority, 0, { load: 'm' });
@@ -463,12 +477,36 @@ function strength(c) {
 
 const seen = {};
 
+/** Hits a creep can take: boosted TOUGH parts take only their share of the damage. */
+function stamina(c) {
+    let n = 0;
+    for (let i = 0; i < c.body.length; i++) {
+        const p = c.body[i];
+        const b = p.type === TOUGH && p.boost && BOOSTS[TOUGH][p.boost];
+        n += p.hits / ((b && b.damage) || 1);
+    }
+    return n;
+}
+
+/**
+ * Killers it takes to shoot these invaders dead. All of them shoot one target, so what counts
+ * is not all the healing the invaders have but the strongest healer among them: it must be
+ * outdone (killerOutheal of their damage), and each killer stands so much damage a tick
+ * (killerStands) for as long as such a fight lasts. Infinity when `squad` of them cannot.
+ * (Measured on every raid the game makes for a keeper room: tools/sim/README.md.)
+ */
+function killersFor(dmg, healer) {
+    const most = Math.max(1, CFG.squad || 1);
+    for (let n = 1; n <= most; n++) if (healer <= n * CFG.killerDamage * CFG.killerOutheal && dmg <= n * CFG.killerStands) return n;
+    return Infinity;
+}
+
 /**
  * NPC invaders in the mine room, once a tick by whoever sees it. The killer takes those it
- * can shoot dead at a loss of killerSpare hits at most (their damage beyond its healing,
- * over the ticks its shots need against their hits and healing). More than that and everyone
- * waits in the home room (mine.away) until they are gone: the last of them dead of age, or
- * the killer, which looks in now and then (mine.peek), finding the room empty.
+ * can shoot dead (killersFor). More than that and everyone goes to the home
+ * room (mine.away). When a few killers can take them (mine.squad), the missing ones are
+ * spawned and they go in together; the rest wait until the invaders are gone: shot, dead of
+ * age, or no longer there when a killer looks in (mine.peek).
  * An invader core (a stronghold: towers, ramparts, its own defenders) stops the mine.
  */
 function assess(mine, name, room) {
@@ -485,26 +523,152 @@ function assess(mine, name, room) {
             delete mine.away;
             delete mine.peek;
         }
+        delete mine.squad;
         return;
     }
     let dmg = 0;
     let heal = 0;
-    let hits = 0;
+    let healer = 0;
     let ttl = 0;
     for (let i = 0; i < list.length; i++) {
         const p = strength(list[i]);
         dmg += p.dmg;
         heal += p.heal;
-        hits += list[i].hits;
+        healer = Math.max(healer, p.heal);
         ttl = Math.max(ttl, list[i].ticksToLive || CREEP_LIFE_TIME);
     }
-    if (heal < CFG.killerDamage && Math.max(0, dmg - CFG.killerHeal) * hits / (CFG.killerDamage - heal) <= CFG.killerSpare) return;
-    if (!(mine.away > Game.time)) {
-        util.warn('Keeper mine ' + name + ': invaders (' + dmg + ' damage and ' + heal + ' healing a tick, ' + hits + ' hits) are more than the killer can take; ' +
-            'everyone waits in ' + mine.from + ' for ' + ttl + ' ticks at most');
+    let need = killersFor(dmg, healer);
+    // One killer was not enough after all (keeperKiller): two of them.
+    if (need === 1 && mine.beaten > Game.time) need = 2;
+    if (need === 1 && (!mine.squad || mine.squad.lost)) {
+        // One killer takes what is there (now).
+        delete mine.away;
+        delete mine.squad;
+        return;
     }
+    // (No squad for invaders that are gone before it is there and has paid for itself.)
+    const able = need <= CFG.squad && ttl >= CFG.squadLeft;
+    if (!(mine.away > Game.time) || (!mine.squad && able)) {
+        util.warn('Keeper mine ' + name + ': invaders (' + dmg + ' damage and ' + heal + ' healing a tick, the best of ' + list.length + ' heals ' + healer + ') are more than the killer can take; ' +
+            (able ? need + ' killers gather in ' + mine.from + ' and go in together' : 'everyone waits in ' + mine.from + ' for ' + ttl + ' ticks at most'));
+        delete mine.squad;
+        if (able) mine.squad = { n: need, t: Game.time };
+    }
+    const sq = mine.squad;
+    if (sq && !sq.lost) sq.need = need === Infinity ? CFG.squad + 1 : need;
     mine.away = Game.time + ttl + 5;
     mine.peek = Game.time + CFG.peek;
+}
+
+const orders = {};
+
+/**
+ * The killers of a mine whose invaders one cannot take, once a tick: { go, fit }. They gather
+ * just inside the home room (`rallyAt`) and go in when there are enough of them, whole and
+ * together. Inside, one that is badly hurt goes home; when those left are too few for the
+ * invaders still standing, all go home and the rest of the raid is waited out (squad.lost).
+ */
+function command(mine, name) {
+    const hit = orders[name];
+    if (hit && hit.t === Game.time) return hit;
+    const out = orders[name] = { t: Game.time, go: false };
+    const sq = mine.squad;
+    if (!sq || sq.lost || !(mine.away > Game.time)) return out;
+    const rally = rallyAt(mine, name);
+    let ready = 0;
+    let fit = 0;
+    for (const n in Game.creeps) {
+        const c = Game.creeps[n];
+        if (c.spawning || c.memory.role !== 'keeperKiller' || c.memory.mine !== name || c.memory.hurt) continue;
+        if (c.hits >= c.hitsMax * CFG.squadHurt) fit++;
+        if (c.hits === c.hitsMax && c.pos.roomName === mine.from && c.ticksToLive > CFG.oldAge && (!rally || c.pos.inRangeTo(rally, 4))) ready++;
+    }
+    if (!sq.go && ready >= sq.n) {
+        sq.go = Game.time;
+        util.log('Keeper mine ' + name + ': ' + ready + ' killers go in');
+    } else if (sq.go && fit < Math.min(sq.need || 1, sq.n)) {
+        sq.lost = Game.time;
+        delete sq.go;
+        util.warn('Keeper mine ' + name + ': ' + fit + ' killers left are too few for the invaders; the raid is waited out');
+    }
+    out.go = !!sq.go;
+    return out;
+}
+
+/** Where the killers gather: the last tiles of the way there in the home room, two off the edge. Kept in mine.rally. */
+function rallyAt(mine, name) {
+    if (!mine.rally) {
+        const home = Game.rooms[mine.from];
+        const place = sites(mine)[0];
+        if (!home || !home.storage || !place) return null;
+        const res = PathFinder.search(home.storage.pos, { pos: at(place.guard, name), range: 0 }, {
+            plainCost: 2, swampCost: 10, maxRooms: 2, maxOps: 8000,
+            roomCallback: rn => (rn === mine.from || rn === name ? util.routeMatrix(rn) : false),
+        });
+        const way = res.path.filter(p => p.roomName === mine.from && p.x > 1 && p.x < 48 && p.y > 1 && p.y < 48);
+        if (res.incomplete || !way.length) return null;
+        const p = way[way.length - 1];
+        mine.rally = [p.x, p.y];
+    }
+    return at(mine.rally, mine.from);
+}
+
+const aims = {};
+
+/**
+ * The invader all killers in the room shoot, once a tick: the one that is dead first, by its
+ * hits over what their shots do beyond the healing in reach of it, and the steps to it.
+ */
+function focus(name, room) {
+    const hit = aims[name];
+    if (hit && hit.t === Game.time) return hit.foe;
+    const list = room.find(FIND_HOSTILE_CREEPS, { filter: c => c.owner && c.owner.username === 'Invader' });
+    const guns = room.find(FIND_MY_CREEPS, { filter: c => c.memory.role === 'keeperKiller' });
+    let foe = null;
+    let best = Infinity;
+    for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        let heal = 0;
+        for (let j = 0; j < list.length; j++) {
+            const r = c.pos.getRangeTo(list[j]);
+            if (r <= 3) heal += strength(list[j]).heal / (r <= 1 ? 1 : 3);
+        }
+        let shots = 0;
+        let steps = 0;
+        for (let j = 0; j < guns.length; j++) {
+            const r = guns[j].pos.getRangeTo(c);
+            steps += Math.max(0, r - 3);
+            shots += strength(guns[j]).dmg;
+        }
+        steps /= Math.max(1, guns.length);
+        const score = stamina(c) / Math.max(20, shots - heal) + steps;
+        if (score < best) {
+            best = score;
+            foe = c;
+        }
+    }
+    aims[name] = { t: Game.time, foe };
+    return foe;
+}
+
+/**
+ * A killer against NPC invaders: it shoots the common target, or whatever of theirs is in
+ * reach, and presses on to two tiles (they keep three off and step back as it comes, so a
+ * killer that stops at three is out of reach every other tick). Out of the keepers' reach.
+ */
+function battle(creep, name, foe) {
+    util.aim(creep, foe.pos);
+    const inReach = creep.pos.findInRange(FIND_HOSTILE_CREEPS, 3, { filter: c => c.owner && c.owner.username === 'Invader' });
+    const target = inReach.indexOf(foe) !== -1 ? foe : inReach.sort((a, b) => stamina(a) - stamina(b))[0];
+    if (target) creep.rangedAttack(target);
+    // Healing lands after the damage of the tick: on itself even while it is whole, or on a mate beside it that is worse off.
+    let patient = creep;
+    const mates = creep.pos.findInRange(FIND_MY_CREEPS, 1, { filter: c => c.memory.role === 'keeperKiller' });
+    for (let i = 0; i < mates.length; i++) if (mates[i].hits < patient.hits) patient = mates[i];
+    creep.heal(patient);
+    if (creep.fatigue > 0) return;
+    if (creep.pos.getRangeTo(foe) > 3) util.travel(creep, foe, { range: 2 });
+    else keepAt(creep, foe, 2, creep.room.find(FIND_HOSTILE_CREEPS, { filter: c => c.owner && c.owner.username === KEEPER }));
 }
 
 const WORK_ON = 0;      // the place can be worked
@@ -591,12 +755,16 @@ function rest(creep, name, s, reach) {
     else util.travel(creep, p, { range: reach });
 }
 
-/** One step that keeps the creep `want` tiles from `foe` (or as near to that as the ground allows). */
-function keepAt(creep, foe, want) {
+/**
+ * One step that keeps the creep `want` tiles from `foe` (or as near to that as the ground
+ * allows), out of the reach of the creeps in `shun`.
+ */
+function keepAt(creep, foe, want, shun) {
     const room = creep.room;
     const terrain = Game.map.getRoomTerrain(room.name);
+    const reached = (x, y) => (shun && shun.some(k => Math.max(Math.abs(x - k.pos.x), Math.abs(y - k.pos.y)) <= 3) ? 100 : 0);
     let best = null;
-    let bestScore = Math.abs(creep.pos.getRangeTo(foe) - want) * 10;
+    let bestScore = Math.abs(creep.pos.getRangeTo(foe) - want) * 10 + reached(creep.pos.x, creep.pos.y);
     for (let i = 0; i < DIRS.length; i++) {
         const x = creep.pos.x + DIRS[i][0];
         const y = creep.pos.y + DIRS[i][1];
@@ -604,13 +772,40 @@ function keepAt(creep, foe, want) {
         if (room.lookForAt(LOOK_CREEPS, x, y).length) continue;
         if (room.lookForAt(LOOK_STRUCTURES, x, y).some(s => OBSTACLE_OBJECT_TYPES.indexOf(s.structureType) !== -1)) continue;
         const d = Math.max(Math.abs(x - foe.pos.x), Math.abs(y - foe.pos.y));
-        const score = Math.abs(d - want) * 10 + (terrain.get(x, y) === TERRAIN_MASK_SWAMP ? 1 : 0);
+        const score = Math.abs(d - want) * 10 + (terrain.get(x, y) === TERRAIN_MASK_SWAMP ? 1 : 0) + reached(x, y);
         if (score < bestScore) {
             bestScore = score;
             best = i + 1;
         }
     }
     if (best) creep.move(best);
+}
+
+const posted = {};
+
+/**
+ * Which lair each killer in the room waits at, once a tick: { killer's name: place }. The lair
+ * that makes the next keeper gets the killer nearest to it, the one after that the nearest of
+ * the others. Two killers sent to one lair (at a handover, or after a raid that took two) do
+ * not both fit on its guard tile, and the second stood where the keeper came out.
+ */
+function posts(name, room, places) {
+    const hit = posted[name];
+    if (hit && hit.t === Game.time) return hit.by;
+    const by = {};
+    const due = places.map(s => {
+        const lair = room.lookForAt(LOOK_STRUCTURES, s.lair[0], s.lair[1]).find(x => x.structureType === STRUCTURE_KEEPER_LAIR);
+        return { s, left: lair && lair.ticksToSpawn != null ? lair.ticksToSpawn : 0 };
+    }).sort((a, b) => a.left - b.left);
+    const free = room.find(FIND_MY_CREEPS, { filter: c => c.memory.role === 'keeperKiller' && c.memory.mine === name && !c.memory.hurt });
+    for (let i = 0; i < due.length && free.length; i++) {
+        const g = due[i].s.guard;
+        let k = 0;
+        for (let j = 1; j < free.length; j++) if (free[j].pos.getRangeTo(g[0], g[1]) < free[k].pos.getRangeTo(g[0], g[1])) k = j;
+        by[free.splice(k, 1)[0].name] = due[i].s;
+    }
+    posted[name] = { t: Game.time, by };
+    return by;
 }
 
 function keeperKiller(creep, m, h) {
@@ -624,13 +819,32 @@ function keeperKiller(creep, m, h) {
     if (creep.hits < creep.hitsMax) creep.heal(creep);
     const name = m.mine;
     if (Game.rooms[name]) assess(mine, name, Game.rooms[name]);
+    // Enough killers together for the invaders: in they go. One that is badly hurt goes home and is out of it.
+    if (!mine.core && mine.away > Game.time && command(mine, name).go) {
+        if (creep.hits < creep.hitsMax * CFG.squadHurt) m.hurt = 1;
+        if (!m.hurt) {
+            const foe = Game.rooms[name] && focus(name, Game.rooms[name]);
+            if (foe && creep.room.name === name) battle(creep, name, foe);
+            else util.travel(creep, foe || at(sites(mine)[0].guard, name), { range: 2 });
+            return;
+        }
+    } else if (creep.hits === creep.hitsMax) delete m.hurt;
     if (mine.core || mine.away > Game.time) {
         // Invaders it cannot take, or a stronghold: home, shooting what comes in reach on the way.
         const near = creep.pos.findInRange(FIND_HOSTILE_CREEPS, 3, { filter: c => c.owner && (c.owner.username === KEEPER || c.owner.username === 'Invader') })[0];
         if (near) creep.rangedAttack(near);
         // Now and then, in full health, a look into the room from its edge: are they still there?
         // (What it sees there sets the next look, or ends the wait: assess.)
-        if (!mine.core && creep.room.name !== name && Game.time >= (mine.peek || 0) && creep.hits === creep.hitsMax && sites(mine).length) {
+        // While a squad gathers nobody looks in: it waits at the rally for the others.
+        const sq = !mine.core && mine.squad && !mine.squad.lost ? mine.squad : null;
+        if (sq && Game.time - sq.t < CFG.squadWait) {
+            const p = rallyAt(mine, name);
+            if (p && creep.room.name === st.name && creep.hits === creep.hitsMax) {
+                if (creep.pos.inRangeTo(p, 2) && !util.onEdge(creep.pos)) util.markIdle(creep);
+                else util.travel(creep, p, { range: 1 });
+                return;
+            }
+        } else if (!mine.core && creep.room.name !== name && Game.time >= (mine.peek || 0) && creep.hits === creep.hitsMax && sites(mine).length) {
             util.travel(creep, at(sites(mine)[0].guard, name), { range: 0 });
             return;
         }
@@ -640,6 +854,18 @@ function keeperKiller(creep, m, h) {
     const places = sites(mine);
     if (!places.length) {
         retreat(creep, name, st);
+        return;
+    }
+    // Badly hurt (a keeper that got next to it): home to the towers, and back when it is whole.
+    // By invaders it took on alone: then it takes two (assess).
+    if (creep.hits < creep.hitsMax * CFG.squadHurt) {
+        m.hurt = 1;
+        if (creep.room.name === name && foes(creep.room).some(c => c.owner.username !== KEEPER)) mine.beaten = Game.time + CREEP_LIFE_TIME;
+    }
+    if (m.hurt) {
+        const near = creep.pos.findInRange(FIND_HOSTILE_CREEPS, 3, { filter: c => foes(creep.room).indexOf(c) !== -1 })[0];
+        if (near) creep.rangedAttack(near);
+        util.travel(creep, st.storage || st.anchor, { range: 3 });
         return;
     }
     if (creep.room.name !== name) {
@@ -655,6 +881,10 @@ function keeperKiller(creep, m, h) {
             !places.some(s => c.pos.getRangeTo(s.spot[0], s.spot[1]) <= CFG.reach * 2)) continue;
         if (!foe || creep.pos.getRangeTo(c) < creep.pos.getRangeTo(foe)) foe = c;
     }
+    if (foe && foe.owner.username !== KEEPER) {
+        battle(creep, name, focus(name, creep.room) || foe);
+        return;
+    }
     if (foe) {
         util.aim(creep, foe.pos);
         const d = creep.pos.getRangeTo(foe);
@@ -666,18 +896,8 @@ function keeperKiller(creep, m, h) {
         }
         return;
     }
-    // Nobody about: to the lair that makes the next keeper.
-    let next = null;
-    let soon = Infinity;
-    for (let i = 0; i < places.length; i++) {
-        const s = places[i];
-        const lair = creep.room.lookForAt(LOOK_STRUCTURES, s.lair[0], s.lair[1]).find(x => x.structureType === STRUCTURE_KEEPER_LAIR);
-        const t = lair && lair.ticksToSpawn != null ? lair.ticksToSpawn : 0;
-        if (t < soon) {
-            soon = t;
-            next = s;
-        }
-    }
+    // Nobody about: to the lair that makes the next keeper, each killer to its own.
+    const next = posts(name, creep.room, places)[creep.name] || places[0];
     const guard = at(next.guard, name);
     if (!creep.pos.isEqualTo(guard)) util.travel(creep, guard, { range: 0 });
     else util.park(creep);

@@ -214,7 +214,13 @@ ticks without them, none with).
 `--core=ROOM` puts a lesser invader core (100k hits, no weapons) into a
 room; it keeps the controller reserved and wears down anyone else's
 reservation. `--invade=ROOM:TICK` also works for rooms without a spawn: the
-invader then hunts our creeps, and dies of age after 1500 ticks. Rooms
+invader then hunts our creeps, and dies of age after 1500 ticks. NPC
+invaders in a room that is not ours act by the engine's own code
+(`processor/intents/creeps/invaders`): shooters keep three tiles off and
+shoot the weakest creep in reach, healers go to whoever of theirs is hurt
+and flee to four tiles otherwise, swamp slows them; those a snapshot holds
+are loaded. Healing lands after the damage of the tick, and boosted TOUGH
+takes its share off our hits too. Rooms
 without an owner are listed as `transit` with their reservation, source and
 container contents and the energy mined there (`mined=`).
 
@@ -392,9 +398,18 @@ node tools/sim/run.js default W47N24,W46N24 3000   # keeper mining of W46N24's Z
 node tools/sim/run.js default W46N27,W46N26,W45N27,W44N27 6000 --data=DIR --gcl=1 --hub=W46N29 --give=W46N27:H=60000 --cpu=76/240 --memfile=DIR/memory.json   # a mine as it stands live (fetch.js --neighbours --memory --out=DIR): `banked.keeperHauler` and `rotted.W46N26` in the stats (old script 179k and 43k, with the corpses fetched 227k and 7k)
 node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE   # the sources alone (the empire holds enough Z), with W47N24's remotes: about 180,000 energy, `mined=` in the room's lines
 node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE --invade=W46N24:2500       # one invader: the killer shoots it, nobody is lost
-node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE --invade=W46N24:2500:big   # two the killer cannot take: everyone home until they are gone
-node tools/sim/run.js default W47N24,W46N24 3000 --raid=W46N24:700:Invader:boosted:2,20   # a boosted group in the mine
+node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE --invade=W46N24:2500:big   # two at once, the stronger with 6 ATTACK
+node tools/sim/run.js default W47N24,W46N24 3000 --raid=W46N24:700:Invader:boosted:2,20   # a boosted group in the mine, too strong for two killers: waited out
+node tools/sim/run.js default W46N27,W46N26,W45N27,W44N27 1150 --data=DIR --gcl=1 --hub=W46N29 --give=W46N27:H=60000 --cpu=76/240 --memfile=DIR/memory.json --raid=W46N26:300:Invader:2T.XGHO2,4M,3R.XKHO2,1M+2T.XGHO2,4M,3R.XKHO2,1M+4M,5H.XLHO2,1M+4M,5H,1M:16,48   # the raid of 2026-12-28: two killers go in together
 ```
+
+What raids a keeper room gets is in `backend-local`, `lib/cronjobs.js`
+(`createRaid`; a sector's nine middle rooms): 2 to 5 creeps with equal
+chances, the first a shooter (`2T,4M,3R,1M`), the second a shooter with a
+chance of a half (with five creeps the third too), the rest healers
+(`4M,5H,1M`), each boosted (XGHO2, XKHO2, XLHO2) with a chance of a half. That
+makes 70 different raids; `config.keeper`'s rule for one killer or two comes
+from fighting every one of them with one and with two.
 
 ### Enemy rooms
 

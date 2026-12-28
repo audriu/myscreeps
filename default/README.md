@@ -1607,16 +1607,31 @@ held 7,000 Z.
   is 25 ticks or less from making a keeper, and while the room is out of
   sight (no killer there).
 - **NPC invaders** come for a room whose sources are harvested, about once
-  per 100,000 energy. The killer takes those it can shoot dead at a loss
-  of `killerSpare` (2,000) hits at most: their damage beyond its healing
-  (`killerHeal`, 72 a tick) over the ticks its shots (`killerDamage`, 180)
-  need against their hits and healing. Miners and haulers go home while
-  an armed invader is in the room and come back when it is dead. A group
-  that is more than that sends everyone home (`mine.away`) until the last
-  of it has died of age or the killer, which looks into the room from its
-  edge every `peek` (100) ticks, finds it empty. A miner or hauler below
-  `hurt` (70%) of its hits goes home to the towers first: with dead MOVE
-  parts it does not get away from the next keeper.
+  per 100,000 energy (every 4,700 ticks in W46N26): two to five small
+  creeps, shooters and healers, each boosted with a chance of a half. They
+  live 1,500 ticks and stay in the room. The killer goes for them alone
+  when their strongest healer heals no more than `killerOutheal` (0.7) of
+  its damage (`killerDamage`, 180) and all of them together deal no more
+  than `killerStands` (270) a tick: in practice every raid without a
+  boosted healer. It presses on to two tiles, since they step back from
+  it, and shoots the one that is dead first.
+  A raid that is more than that sends everyone home (`mine.away`). The
+  missing killer is spawned right after the home's own miners and haulers
+  (`squadPriority`), the two gather just inside the home room
+  (`mine.rally`) and go in together (`mine.squad`; the log says so). A
+  fight that has lasted `squadStall` (100) ticks gets one more: two boosted
+  healers can keep up with two killers. A killer below `squadHurt` (40%)
+  of its hits goes home to the towers; when those left are too few, or the
+  raid is too strong for `squad` (2) killers, it is waited out: until the
+  last invader has died of age or a killer, which looks into the room from
+  its edge every `peek` (100) ticks, finds it empty. The second killer
+  stays on and is the first one's replacement. Miners and haulers come
+  back when the invaders are dead. A miner or hauler below `hurt` (70%) of
+  its hits goes home to the towers first: with dead MOVE parts it does not
+  get away from the next keeper.
+- **Two killers in the room** (at a handover, or after a raid) each wait at
+  a lair of their own. Sent to the same one, the second stood beside the
+  lair, and the keeper that came out killed it.
 - **A stronghold** (an invader core in the room, with its towers and
   defenders) stops the mine and keeps the room skipped for 20,000 ticks;
   a scout's record of a core keeps it from starting.
@@ -1639,9 +1654,15 @@ stand, for about 15 a tick of creeps (the killer 3.7, three miners 3.4,
 five haulers 8.3) and 2 of container repairs; W47N24 ended with 52,000
 in its storage instead of 1,500 and upgraded 14% more. W46N26 from W46N27
 (given the 20,000 it does not hold yet): 194,000 mined, and 95,000 more
-built into its labs. One small invader was shot in 80 to 110 ticks with
-nobody lost; a pair too strong for the killer (270 damage a tick) caught
-one miner on its way out, and the mine went on when they were gone.
+built into its labs.
+Raids (2026-12-28): W46N26 stood still for 1,500 ticks in four raids of
+five, a quarter of the time. In the simulator every one of the 70 raids the
+game can send there was fought: 99% of them (by their chance) were won
+within 850 ticks, on average 220 after they came in, and no creep was lost.
+Over 9,400 ticks with two raids drawn by the game's rules (three draws)
+316,000 to 333,000 energy came home instead of 216,000 to 276,000, and
+W46N27 ended with 137,000 to 166,000 in its storage instead of 77,000 to
+114,000, for one or two more killers; W46N24 247,000 instead of 203,000 in 7,000.
 The mineral alone: 10,600 Z in 3,000 ticks for about 9 energy a tick.
 
 Buying the same mineral on the market (`Memory.empire.market.buy`) also
@@ -1665,7 +1686,12 @@ is worked (`Z`: its mineral is dug, `3src`: three of its sources).
 |---|---|---|
 | `enabled` | true | off: no mines |
 | `minRcl`, `killerEnergy`, `minEnergy` | 7, 5400, 20000 | a home: its level, energy capacity, storage energy to start |
-| `killerHeal`, `killerDamage`, `killerSpare` | 72, 180, 2000 | the killer's healing and damage a tick; NPC invaders that would cost it more hits than the third to shoot dead send everyone home |
+| `killerDamage`, `killerOutheal`, `killerStands` | 180, 0.7, 270 | the killer's damage a tick; one killer takes NPC invaders whose best healer heals no more than this share of it and that deal no more than the third a tick; two take twice that |
+| `squad` | 2 | killers at most that go in together against more (1: everyone waits at home until the invaders are gone) |
+| `squadPriority` | 640 | spawn priority of the missing killer while a raid stands |
+| `squadHurt` | 0.4 | a killer below this share of its hits goes home to the towers |
+| `squadStall` | 100 | a squad's fight that has lasted this many ticks gets one more killer |
+| `squadLeft`, `squadWait` | 500, 600 | no killers are spawned for a raid with fewer ticks than this to live; after gathering for this long a killer looks into the room again |
 | `peek` | 100 | ticks between the killer's looks into a room it left to invaders |
 | `sources` | true | mine the room's sources (off: the mineral only) |
 | `srcWork` | 10 | WORK parts of a source's miner |

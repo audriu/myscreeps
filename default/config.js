@@ -243,11 +243,20 @@ module.exports = {
         enabled: true,
         minRcl: 7,              // a home of this level ...
         killerEnergy: 5400,     // ... with this much energy capacity (the killer's body) ...
-        killerHeal: 72,         // the killer's healing (6 HEAL) and damage (18 RANGED_ATTACK) a tick: NPC invaders that would
-        killerDamage: 180,      // cost it more than killerSpare hits to shoot dead send everyone home until they are gone
-        killerSpare: 2000,
-        peek: 100,              // ... which the killer looks for from the room's edge this often
         minEnergy: 20000,       // ... and this much energy in storage to start
+        // NPC invaders: the killer shoots them when the best healer among them heals no more than killerOutheal of
+        // its damage (18 RANGED_ATTACK) and all of them together deal no more than killerStands a tick. When it
+        // takes more, everyone goes home until they are gone ...
+        killerDamage: 180,
+        killerOutheal: 0.7,
+        killerStands: 270,
+        squad: 2,               // ... or until as many killers as it takes, this many at most, have gathered and go in together (1: wait them out)
+        squadPriority: 640,     // spawn priority of the missing ones (below the home's miners and haulers, above all else)
+        squadHurt: 0.4,         // one below this share of its hits leaves the fight
+        squadStall: 100,        // a fight that has lasted this long gets one more
+        squadLeft: 500,         // no killers are spawned for a raid with fewer ticks than this to live
+        squadWait: 600,         // gathering for longer than this, the killer looks into the room again as below
+        peek: 100,              // the killer looks for them from the room's edge this often
         startBelow: 50000,      // a mine starts while the empire holds less than this of its mineral ...
         stopAbove: 60000,       // ... and stops at this much (the market sells above 60,000)
         max: 2,                 // mines at once (one per home)

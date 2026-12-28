@@ -704,8 +704,8 @@ class Creep extends RoomObject {
         }
         return C.OK;
     }
-    heal(t) { if (!this.pos.isNearTo(t)) return C.ERR_NOT_IN_RANGE; this._acts.work = W.time; t.hits = Math.min(t.hitsMax, t.hits + 12 * this._power('heal', 'heal')); return C.OK; }
-    rangedHeal(t) { if (!this.pos.inRangeTo(t, 3)) return C.ERR_NOT_IN_RANGE; t.hits = Math.min(t.hitsMax, t.hits + 4 * this._power('heal', 'rangedHeal')); return C.OK; }
+    heal(t) { if (!this.pos.isNearTo(t)) return C.ERR_NOT_IN_RANGE; this._acts.work = W.time; healLater(t, 12 * this._power('heal', 'heal')); return C.OK; }
+    rangedHeal(t) { if (!this.pos.inRangeTo(t, 3)) return C.ERR_NOT_IN_RANGE; healLater(t, 4 * this._power('heal', 'rangedHeal')); return C.OK; }
     move(dir) {
         if (this.spawning) return C.ERR_BUSY;
         if (this.fatigue > 0) return C.ERR_TIRED;
@@ -1051,7 +1051,8 @@ function attackMail(target, by) {
 function strike(creep, t, dmg, direct) {
     if (!(dmg > 0)) return;
     const target = direct ? t : (coverOf(t) || t);
-    target.hits -= dmg;
+    // (A creep loses its parts from the front, and boosted TOUGH takes only its share.)
+    if (target instanceof Creep && !target._pc) target._takeDamage(dmg); else target.hits -= dmg;
     // A power bank returns half of every hit to the creep that dealt it.
     if (target.structureType === 'powerBank' && creep instanceof Creep) {
         creep._takeDamage(dmg * C.POWER_BANK_HIT_BACK);
@@ -1356,6 +1357,13 @@ function loadRoom(name, dir) {
     const ctrl = room.controller;
     // A keeper room: its keepers stand where the snapshot has them (runKeepers).
     for (const o of foreign) if (uname(o.user) === 'Source Keeper') addKeeper(room, o.x, o.y, o.body, o.hits, o.ageTime - W.time, o._id);
+    // ... and NPC invaders in a room that is not ours (runNpcs).
+    if (!(ctrl && ctrl.my)) for (const o of foreign) if (uname(o.user) === 'Invader') {
+        const c = new Creep(o.x, o.y, name, o.name, o.body.map(b => ({ type: b.type, hits: b.hits, boost: b.boost })));
+        c.my = false; c.owner = { username: 'Invader' }; c.hits = o.hits; c.ticksToLive = o.ageTime - W.time; c.fatigue = o.fatigue || 0;
+        if (o._id) c.id = o._id;
+        room.creeps.push(c); W.objects[c.id] = c; (W.hostiles = W.hostiles || []).push(c);
+    }
     if (ctrl && ctrl.owner && !ctrl.my) {
         for (const o of foreign) {
             if (uname(o.user) !== ctrl.owner.username) continue;
@@ -1372,11 +1380,18 @@ function loadRoom(name, dir) {
 }
 
 /* ---------------- tick processing ---------------- */
+/** Healing lands after all the damage of the tick, as in the engine: a creep at full hits that heals itself takes that much less. */
+function healLater(t, n) { if (n > 0) (W.heals = W.heals || []).push([t, n]); }
+function applyHeals() {
+    for (const [t, n] of W.heals || []) t.hits = Math.min(t.hitsMax, t.hits + n);
+    W.heals = [];
+}
 function endTick() {
     runMarket();
     runInvaders();
     runKeepers();
     runEnemies();
+    applyHeals();
     // Events of this tick (tower shots during the script, what the raiders did after it): the script reads
     // them next tick through Room.getEventLog().
     W.events = W.eventsNext || {}; W.eventsNext = {};
@@ -1637,11 +1652,126 @@ function raidMatrix(room, self, through) {
     for (const o of room.creeps) if (o !== self && !o.spawning && !(through && o.my)) m.set(o.pos.x, o.pos.y, mate(o) ? 4 : 255);
     return m;
 }
+/**
+ * NPC invaders in a room that is not ours (a remote, a keeper room), by the engine's code
+ * (processor/intents/creeps/invaders: findAttack.js, healer.js, flee.js, shootAtWill.js). All of them decide on
+ * what stood there when the tick began, then their shots and heals land and they step.
+ * A shooter without ATTACK parts keeps three tiles off, goes to a healer below half its hits, and shoots the
+ * creep of ours with the fewest hits in reach. A healer heals the one that has lost most (12 a part beside it,
+ * 4 up to three tiles away), goes to the nearest hurt one, flees to four tiles when nobody is hurt or when it is
+ * below half its own hits. Swamp holds them like any creep (their bodies have a MOVE a part). They and the
+ * keepers leave each other alone.
+ */
+function runNpcs(list) {
+    const D = (a, b) => Math.max(Math.abs(a.pos.x - b.pos.x), Math.abs(a.pos.y - b.pos.y));
+    const byRoom = {};
+    for (const c of list) (byRoom[c.pos.roomName] = byRoom[c.pos.roomName] || []).push(c);
+    for (const rn in byRoom) {
+        const room = W.rooms[rn]; const pack = byRoom[rn];
+        const was = o => (o._was != null ? o._was : o.hits);
+        const live = (c, type) => (c._pow0 ? c._pow0[type] : 0) > 0;
+        const ours = room.creeps.filter(o => o.my && !o.spawning);
+        const matrix = creeps => { const m = roomMatrix(room, null).clone(); if (creeps) for (const o of room.creeps) if (!o.spawning) m.set(o.pos.x, o.pos.y, 255); return m; };
+        const open = matrix(false); let full = null;
+        const crowded = () => full || (full = matrix(true));
+        const nearest = (c, goals, ignoreCreeps) => {
+            goals = goals.filter(o => o !== c); if (!goals.length) return null;
+            const near = goals.find(o => D(c, o) <= 1); if (near) return { target: near, step: null };
+            const res = search(c.pos, goals.map(o => ({ pos: o.pos, range: 1 })), { roomCallback: () => (ignoreCreeps ? open : crowded()), maxRooms: 1, maxOps: 4000 });
+            if (res.incomplete || !res.path.length) return null;
+            const end = res.path[res.path.length - 1];
+            const target = goals.find(o => Math.max(Math.abs(o.pos.x - end.x), Math.abs(o.pos.y - end.y)) <= 1);
+            return { target, step: res.path[0] };
+        };
+        const flee = (c, range) => {
+            const from = ours.filter(o => D(c, o) < range); if (!from.length) return null;
+            const goals = []; const m = crowded();
+            for (let x = Math.max(1, c.pos.x - 8); x <= Math.min(48, c.pos.x + 8); x++) for (let y = Math.max(1, c.pos.y - 8); y <= Math.min(48, c.pos.y + 8); y++) {
+                if (m.get(x, y) === 255 || room.terrain.get(x, y) === 1) continue;
+                if (from.every(o => Math.max(Math.abs(o.pos.x - x), Math.abs(o.pos.y - y)) >= range)) goals.push({ pos: new RoomPosition(x, y, rn), range: 0 });
+            }
+            if (!goals.length) return null;
+            const res = search(c.pos, goals, { roomCallback: () => m, maxRooms: 1, maxOps: 2000 });
+            return res.path[0] || null;
+        };
+        for (const c of pack) c._pow0 = c._pow;
+        const acts = [];
+        for (const c of pack) {
+            const act = { c }; acts.push(act);
+            if (c.body.some(p => p.type === 'heal')) {
+                const inReach = pack.filter(o => D(o, c) <= 3).sort((a, b) => (b.hitsMax - was(b)) - (a.hitsMax - was(a)));
+                if (inReach.length && live(c, 'heal')) act.heal = [inReach[0], D(c, inReach[0]) <= 1 ? C.HEAL_POWER : C.RANGED_HEAL_POWER];
+                if (was(c) < c.hitsMax / 2) {
+                    act.step = flee(c, 4);
+                    if (!act.step) { const t = nearest(c, pack.filter(o => live(o, 'heal'))); act.step = t && t.step; }
+                    continue;
+                }
+                let t = pack.some(o => o === c && was(o) < o.hitsMax) ? { target: c, step: null } : nearest(c, pack.filter(o => was(o) < o.hitsMax));
+                if (!t) {
+                    act.step = flee(c, 4);
+                    if (act.step) continue;
+                    t = nearest(c, pack.filter(o => !live(o, 'heal')));
+                    if (!t && !pack.some(o => o !== c && !live(o, 'heal'))) act.dies = true;
+                }
+                // (Beside its target it steps after it, into the tile that leaves.)
+                if (t && t.target !== c) act.step = t.step || t.target.pos;
+                continue;
+            }
+            const melee = live(c, 'attack');
+            if (live(c, 'ranged')) {
+                const inReach = ours.filter(o => D(o, c) <= 3);
+                if (inReach.length) act.shot = inReach.reduce((a, o) => (was(o) < was(a) ? o : a));
+                if (!melee) { act.step = flee(c, 3); if (act.step) continue; }
+            }
+            if (was(c) < c.hitsMax / 2 && !melee) { const t = nearest(c, pack.filter(o => live(o, 'heal'))); if (t) { act.step = t.step || t.target.pos; continue; } }
+            if (melee) act.hit = ours.find(o => D(o, c) <= 1);
+            const t = nearest(c, ours, true);
+            if (t && (melee || D(c, t.target) > 3)) act.step = t.step;
+        }
+        const strikeAt = (c, victim, dmg, type) => {
+            victim._takeDamage(dmg);
+            logEvent(rn, { event: C.EVENT_ATTACK, objectId: c.id, data: { targetId: victim.id, damage: dmg, attackType: type } });
+            W.stats.raidHits = W.stats.raidHits || {}; W.stats.raidHits.creep = (W.stats.raidHits.creep || 0) + dmg;
+        };
+        for (const a of acts) {
+            if (a.shot) strikeAt(a.c, a.shot, a.c._pow0.ranged, C.EVENT_ATTACK_TYPE_RANGED);
+            if (a.hit) {
+                strikeAt(a.c, a.hit, a.c._pow0.attack, C.EVENT_ATTACK_TYPE_MELEE);
+                const back = C.ATTACK_POWER * a.hit._power('attack', 'attack'); if (back > 0) a.c._takeDamage(back);
+            }
+        }
+        // (After all the damage of the tick, as in the engine: what is healed first is not lost.)
+        for (const a of acts) if (a.heal) a.heal[0].hits = Math.min(a.heal[0].hitsMax, a.heal[0].hits + a.heal[1] * a.c._pow0.heal);
+        for (const a of acts) if (a.dies) a.c.hits = 0;
+        // Steps: into a free tile, or one its own side leaves this tick.
+        const movers = acts.filter(a => a.step && !(a.c.fatigue > 0));
+        for (let again = true; again;) {
+            again = false;
+            for (const a of movers.slice()) {
+                const there = room.creeps.find(o => o !== a.c && !o.spawning && o.pos.x === a.step.x && o.pos.y === a.step.y);
+                const swap = there && movers.find(b => b.c === there && b.step.x === a.c.pos.x && b.step.y === a.c.pos.y);
+                if ((there && !swap) || blockingAt(room, a.step.x, a.step.y) || a.step.x < 0 || a.step.x > 49 || a.step.y < 0 || a.step.y > 49) continue;
+                for (const b of swap ? [a, swap] : [a]) {
+                    const swamp = room.terrain.get(b.step.x, b.step.y) === 2;
+                    b.c.pos = new RoomPosition(b.step.x, b.step.y, rn);
+                    b.c.fatigue = (b.c.fatigue || 0) + b.c.body.filter(p => p.type !== 'move').length * (swamp ? 10 : 2);
+                    movers.splice(movers.indexOf(b), 1);
+                }
+                again = true;
+            }
+        }
+        for (const c of pack) c.fatigue = Math.max(0, (c.fatigue || 0) - 2 * c.getActiveBodyparts('move'));
+    }
+}
 function runInvaders() {
     if (!W.hostiles) return;
     for (const c of W.hostiles) { c.ticksToLive--; if (!c._pow) c._pow = raidPower(c); }
+    const npc = c => { const ctrl = W.rooms[c.pos.roomName].controller; return c.owner.username === 'Invader' && !(ctrl && ctrl.my); };
+    const npcs = W.hostiles.filter(npc);
+    runNpcs(npcs);
     const acted = new Set();
     for (const c of W.hostiles) {
+        if (npcs.includes(c)) continue;
         const room = W.rooms[c.pos.roomName]; const ctrl = room.controller;
         // Safe mode: nothing they do lands.
         if (ctrl && ctrl.my && ctrl.safeMode) { acted.add(c); continue; }
@@ -1736,7 +1866,7 @@ function runInvaders() {
     }
     // Healers keep next to the nearest fighter of theirs.
     for (const c of W.hostiles) {
-        if (acted.has(c) || !c._pow.heal || c._pow.attack || c._pow.ranged || c._pow.dismantle) continue;
+        if (npcs.includes(c) || acted.has(c) || !c._pow.heal || c._pow.attack || c._pow.ranged || c._pow.dismantle) continue;
         const room = W.rooms[c.pos.roomName];
         let lead = null;
         for (const f of W.hostiles) {
@@ -1761,6 +1891,8 @@ function runInvaders() {
         }
         c._pow = raidPower(c);
     }
+    // What everybody had when the next tick begins: NPC invaders decide on that (runNpcs).
+    for (const rn of new Set(W.hostiles.map(c => c.pos.roomName))) for (const o of W.rooms[rn].creeps) o._was = o.hits;
 }
 /* ---------------- source keepers ---------------- */
 // Like the game's: a keeper (5000 hits; 10 ATTACK, 10 RANGED_ATTACK, 17 TOUGH, 13 MOVE) walks from its lair to the
