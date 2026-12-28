@@ -1612,20 +1612,25 @@ held 7,000 Z.
   live 1,500 ticks and stay in the room. The killer goes for them alone
   when their strongest healer heals no more than `killerOutheal` (0.7) of
   its damage (`killerDamage`, 180) and all of them together deal no more
-  than `killerStands` (270) a tick: in practice every raid without a
-  boosted healer. It presses on to two tiles, since they step back from
-  it, and shoots the one that is dead first.
+  than `killerStands` (200) a tick: no boosted healer and at most one
+  boosted shooter. It presses on to two tiles, since they step back from
+  it, and shoots the one that is dead first under its shots and their
+  healing (`deadIn`: boosted TOUGH takes 30% of the damage and is healed in
+  full, so a shooter with a healer beside it may never die).
   A raid that is more than that sends everyone home (`mine.away`). The
-  missing killer is spawned right after the home's own miners and haulers
-  (`squadPriority`), the two gather just inside the home room
-  (`mine.rally`) and go in together (`mine.squad`; the log says so). A
-  fight that has lasted `squadStall` (100) ticks gets one more: two boosted
-  healers can keep up with two killers. A killer below `squadHurt` (40%)
-  of its hits goes home to the towers; when those left are too few, or the
-  raid is too strong for `squad` (2) killers, it is waited out: until the
+  missing killers are spawned right after the home's own miners and haulers
+  (`squadPriority`): two in all, or three (`squad`) when two would not do
+  `squadMargin` (100) a tick more damage than the two best healers heal.
+  They gather just inside the home room (`mine.rally`) and go in together
+  (`mine.squad`; the log says so), the first holding at the entrance until
+  the others are in. A fight that has lasted `squadStall` (100) ticks gets
+  one more. A killer below `squadHurt` (40%) of its hits goes home to the
+  towers; when those left are too few they all do, and go in once more with
+  one killer more. After that, or when the raid is too strong for `squad`
+  killers, it is waited out: until the
   last invader has died of age or a killer, which looks into the room from
-  its edge every `peek` (100) ticks, finds it empty. The second killer
-  stays on and is the first one's replacement. Miners and haulers come
+  its edge every `peek` (100) ticks, finds it empty. The extra killers
+  stay on and replace the first. Miners and haulers come
   back when the invaders are dead. A miner or hauler below `hurt` (70%) of
   its hits goes home to the towers first: with dead MOVE parts it does not
   get away from the next keeper.
@@ -1656,13 +1661,13 @@ in its storage instead of 1,500 and upgraded 14% more. W46N26 from W46N27
 (given the 20,000 it does not hold yet): 194,000 mined, and 95,000 more
 built into its labs.
 Raids (2026-12-28): W46N26 stood still for 1,500 ticks in four raids of
-five, a quarter of the time. In the simulator every one of the 70 raids the
-game can send there was fought: 99% of them (by their chance) were won
-within 850 ticks, on average 220 after they came in, and no creep was lost.
-Over 9,400 ticks with two raids drawn by the game's rules (three draws)
-316,000 to 333,000 energy came home instead of 216,000 to 276,000, and
-W46N27 ended with 137,000 to 166,000 in its storage instead of 77,000 to
-114,000, for one or two more killers; W46N24 247,000 instead of 203,000 in 7,000.
+five, a quarter of the time. In the simulator 36 raids drawn by the game's
+own odds, with random sides and times, were all won, on average 293 ticks
+after they came in, and no killer was lost; the old script won 4 of the
+same 36 within 700 ticks. Over 9,400 ticks with two raids (three draws) 317,000 to
+333,000 energy came home instead of 216,000 to 276,000, and W46N27 ended
+with 134,000 to 164,000 in its storage instead of 77,000 to 114,000, for two
+more killers; W46N24 brought 248,000 instead of 203,000 in 7,000 ticks.
 The mineral alone: 10,600 Z in 3,000 ticks for about 9 energy a tick.
 
 Buying the same mineral on the market (`Memory.empire.market.buy`) also
@@ -1686,8 +1691,8 @@ is worked (`Z`: its mineral is dug, `3src`: three of its sources).
 |---|---|---|
 | `enabled` | true | off: no mines |
 | `minRcl`, `killerEnergy`, `minEnergy` | 7, 5400, 20000 | a home: its level, energy capacity, storage energy to start |
-| `killerDamage`, `killerOutheal`, `killerStands` | 180, 0.7, 270 | the killer's damage a tick; one killer takes NPC invaders whose best healer heals no more than this share of it and that deal no more than the third a tick; two take twice that |
-| `squad` | 2 | killers at most that go in together against more (1: everyone waits at home until the invaders are gone) |
+| `killerDamage`, `killerOutheal`, `killerStands` | 180, 0.7, 200 | the killer's damage a tick; one killer takes NPC invaders whose best healer heals no more than this share of it and that deal no more than the third a tick; two take twice that |
+| `squad`, `squadMargin` | 3, 100 | killers at most that go in together against more (1: everyone waits at home until the invaders are gone); fewer go when their damage a tick is this much more than the two best healers heal |
 | `squadPriority` | 640 | spawn priority of the missing killer while a raid stands |
 | `squadHurt` | 0.4 | a killer below this share of its hits goes home to the towers |
 | `squadStall` | 100 | a squad's fight that has lasted this many ticks gets one more killer |

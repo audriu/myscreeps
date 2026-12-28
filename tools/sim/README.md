@@ -220,7 +220,8 @@ invaders in a room that is not ours act by the engine's own code
 shoot the weakest creep in reach, healers go to whoever of theirs is hurt
 and flee to four tiles otherwise, swamp slows them; those a snapshot holds
 are loaded. Healing lands after the damage of the tick, and boosted TOUGH
-takes its share off our hits too. Rooms
+takes its share off our hits too. A creep heals once a tick: a second
+`heal` call replaces the first. Rooms
 without an owner are listed as `transit` with their reservation, source and
 container contents and the energy mined there (`mined=`).
 
@@ -400,7 +401,7 @@ node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46
 node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE --invade=W46N24:2500       # one invader: the killer shoots it, nobody is lost
 node tools/sim/run.js default W47N24,W46N24,W47N23,W48N24 6000 --gcl=1 --hub=W46N29 --give=W47N24:Z=60000 --memfile=FILE --invade=W46N24:2500:big   # two at once, the stronger with 6 ATTACK
 node tools/sim/run.js default W47N24,W46N24 3000 --raid=W46N24:700:Invader:boosted:2,20   # a boosted group in the mine, too strong for two killers: waited out
-node tools/sim/run.js default W46N27,W46N26,W45N27,W44N27 1150 --data=DIR --gcl=1 --hub=W46N29 --give=W46N27:H=60000 --cpu=76/240 --memfile=DIR/memory.json --raid=W46N26:300:Invader:2T.XGHO2,4M,3R.XKHO2,1M+2T.XGHO2,4M,3R.XKHO2,1M+4M,5H.XLHO2,1M+4M,5H,1M:16,48   # the raid of 2026-12-28: two killers go in together
+node tools/sim/run.js default W46N27,W46N26,W45N27,W44N27 1150 --data=DIR --gcl=1 --hub=W46N29 --give=W46N27:H=60000 --cpu=76/240 --memfile=DIR/memory.json --raid=W46N26:300:Invader:2T.XGHO2,4M,3R.XKHO2,1M+2T.XGHO2,4M,3R.XKHO2,1M+4M,5H.XLHO2,1M+4M,5H,1M:16,48   # the raid of 2026-12-28: three killers go in together
 ```
 
 What raids a keeper room gets is in `backend-local`, `lib/cronjobs.js`
@@ -408,8 +409,10 @@ What raids a keeper room gets is in `backend-local`, `lib/cronjobs.js`
 chances, the first a shooter (`2T,4M,3R,1M`), the second a shooter with a
 chance of a half (with five creeps the third too), the rest healers
 (`4M,5H,1M`), each boosted (XGHO2, XKHO2, XLHO2) with a chance of a half. That
-makes 70 different raids; `config.keeper`'s rule for one killer or two comes
-from fighting every one of them with one and with two.
+makes 70 different raids. A fight's outcome hangs on where and when it
+starts, so one run of a raid says little: `config.keeper`'s rules for how many
+killers go come from raids drawn by these odds and from single make-ups
+fought from 10 to 14 different starts each.
 
 ### Enemy rooms
 

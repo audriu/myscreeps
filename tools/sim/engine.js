@@ -704,8 +704,8 @@ class Creep extends RoomObject {
         }
         return C.OK;
     }
-    heal(t) { if (!this.pos.isNearTo(t)) return C.ERR_NOT_IN_RANGE; this._acts.work = W.time; healLater(t, 12 * this._power('heal', 'heal')); return C.OK; }
-    rangedHeal(t) { if (!this.pos.inRangeTo(t, 3)) return C.ERR_NOT_IN_RANGE; healLater(t, 4 * this._power('heal', 'rangedHeal')); return C.OK; }
+    heal(t) { if (!this.pos.isNearTo(t)) return C.ERR_NOT_IN_RANGE; this._acts.work = W.time; healLater(this, t, 12 * this._power('heal', 'heal')); return C.OK; }
+    rangedHeal(t) { if (!this.pos.inRangeTo(t, 3)) return C.ERR_NOT_IN_RANGE; healLater(this, t, 4 * this._power('heal', 'rangedHeal')); return C.OK; }
     move(dir) {
         if (this.spawning) return C.ERR_BUSY;
         if (this.fatigue > 0) return C.ERR_TIRED;
@@ -1381,10 +1381,11 @@ function loadRoom(name, dir) {
 
 /* ---------------- tick processing ---------------- */
 /** Healing lands after all the damage of the tick, as in the engine: a creep at full hits that heals itself takes that much less. */
-function healLater(t, n) { if (n > 0) (W.heals = W.heals || []).push([t, n]); }
+/** One heal a creep a tick: a second call replaces the first (the game keeps the last intent of a kind; both landing healed a killer twice as fast as it does live). */
+function healLater(by, t, n) { (W.heals = W.heals || new Map()).set(by, [t, n]); }
 function applyHeals() {
-    for (const [t, n] of W.heals || []) t.hits = Math.min(t.hitsMax, t.hits + n);
-    W.heals = [];
+    for (const [t, n] of (W.heals || new Map()).values()) t.hits = Math.min(t.hitsMax, t.hits + n);
+    W.heals = new Map();
 }
 function endTick() {
     runMarket();

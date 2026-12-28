@@ -492,12 +492,16 @@ function stamina(c) {
  * Killers it takes to shoot these invaders dead. All of them shoot one target, so what counts
  * is not all the healing the invaders have but the strongest healer among them: it must be
  * outdone (killerOutheal of their damage), and each killer stands so much damage a tick
- * (killerStands) for as long as such a fight lasts. Infinity when `squad` of them cannot.
- * (Measured on every raid the game makes for a keeper room: tools/sim/README.md.)
+ * (killerStands) for as long as such a fight lasts. A squad smaller than it may be has
+ * squadMargin to spare over the two best healers (`two`). Infinity when `squad` of them cannot.
+ * (Measured on raids drawn by the game's own odds: tools/sim/README.md.)
  */
-function killersFor(dmg, healer) {
+function killersFor(dmg, healer, two) {
     const most = Math.max(1, CFG.squad || 1);
-    for (let n = 1; n <= most; n++) if (healer <= n * CFG.killerDamage * CFG.killerOutheal && dmg <= n * CFG.killerStands) return n;
+    for (let n = 1; n <= most; n++) {
+        if (healer > n * CFG.killerDamage * CFG.killerOutheal || dmg > n * CFG.killerStands) continue;
+        if (n === 1 || n === most || n * CFG.killerDamage - two >= CFG.squadMargin) return n;
+    }
     return Infinity;
 }
 
@@ -529,15 +533,17 @@ function assess(mine, name, room) {
     let dmg = 0;
     let heal = 0;
     let healer = 0;
+    let second = 0;
     let ttl = 0;
     for (let i = 0; i < list.length; i++) {
         const p = strength(list[i]);
         dmg += p.dmg;
         heal += p.heal;
+        second = Math.max(second, Math.min(healer, p.heal));
         healer = Math.max(healer, p.heal);
         ttl = Math.max(ttl, list[i].ticksToLive || CREEP_LIFE_TIME);
     }
-    let need = killersFor(dmg, healer);
+    let need = killersFor(dmg, healer, healer + second);
     // One killer was not enough after all (keeperKiller): two of them.
     if (need === 1 && mine.beaten > Game.time) need = 2;
     if (need === 1 && (!mine.squad || mine.squad.lost)) {
@@ -580,16 +586,21 @@ function command(mine, name) {
     for (const n in Game.creeps) {
         const c = Game.creeps[n];
         if (c.spawning || c.memory.role !== 'keeperKiller' || c.memory.mine !== name || c.memory.hurt) continue;
-        if (c.hits >= c.hitsMax * CFG.squadHurt) fit++;
-        if (c.hits === c.hitsMax && c.pos.roomName === mine.from && c.ticksToLive > CFG.oldAge && (!rally || c.pos.inRangeTo(rally, 4))) ready++;
+        if (c.hits >= c.hitsMax * CFG.squadHurt) {
+            fit++;
+            if (c.pos.roomName === mine.from && (!rally || c.pos.inRangeTo(rally, 5))) out.coming = true;
+        }
+        if (c.hits === c.hitsMax && c.pos.roomName === mine.from && c.ticksToLive > CFG.oldAge && !util.onEdge(c.pos) && (!rally || c.pos.inRangeTo(rally, 2))) ready++;
     }
     if (!sq.go && ready >= sq.n) {
         sq.go = Game.time;
         util.log('Keeper mine ' + name + ': ' + ready + ' killers go in');
     } else if (sq.go && fit < Math.min(sq.need || 1, sq.n)) {
-        sq.lost = Game.time;
         delete sq.go;
-        util.warn('Keeper mine ' + name + ': ' + fit + ' killers left are too few for the invaders; the raid is waited out');
+        const again = !sq.again && mine.away - Game.time >= CFG.squadLeft;
+        util.warn('Keeper mine ' + name + ': ' + fit + ' killers left are too few for the invaders; ' + (again ? 'once more with ' + (sq.n + 1) : 'the raid is waited out'));
+        if (again) Object.assign(sq, { n: sq.n + 1, t: Game.time, again: 1 });
+        else sq.lost = Game.time;
     }
     out.go = !!sq.go;
     return out;
@@ -616,14 +627,47 @@ function rallyAt(mine, name) {
 const aims = {};
 
 /**
- * The invader all killers in the room shoot, once a tick: the one that is dead first, by its
- * hits over what their shots do beyond the healing in reach of it, and the steps to it.
+ * Ticks until a creep is dead under `shots` damage and `heal` healing a tick: its body loses
+ * parts from the front, boosted TOUGH takes only its share of the damage and is healed like any
+ * other part, a healer's own healing fades with its parts. Not dead after 25: 100 and more, by
+ * the hits it has left.
+ */
+function deadIn(c, shots, heal) {
+    const parts = c.body.map(p => {
+        const b = p.boost && BOOSTS[p.type] && BOOSTS[p.type][p.boost];
+        return { h: p.hits, f: (p.type === TOUGH && b && b.damage) || 1, heal: p.type === HEAL ? HEAL_POWER * ((b && b.heal) || 1) : 0 };
+    });
+    let left = 0;
+    for (let t = 1; t <= 25; t++) {
+        let own = 0;
+        for (let i = 0; i < parts.length; i++) if (parts[i].h > 0) own += parts[i].heal;
+        let dmg = shots;
+        for (let i = 0; i < parts.length && dmg > 0; i++) {
+            const take = Math.min(parts[i].h, dmg * parts[i].f);
+            parts[i].h -= take;
+            dmg -= take / parts[i].f;
+        }
+        let mend = heal + own - dmg;
+        if (mend <= 0 && parts.every(p => p.h <= 0)) return t;
+        for (let i = parts.length - 1; i >= 0 && mend > 0; i--) {
+            const add = Math.min(100 - parts[i].h, mend);
+            parts[i].h += add;
+            mend -= add;
+        }
+        left = parts.reduce((n, p) => n + p.h, 0);
+    }
+    return 100 + left / 100;
+}
+
+/**
+ * The invader all killers in the room shoot, once a tick: the one that is dead first under
+ * their shots and the healing of the others near it (deadIn), and the steps to it.
  */
 function focus(name, room) {
     const hit = aims[name];
     if (hit && hit.t === Game.time) return hit.foe;
     const list = room.find(FIND_HOSTILE_CREEPS, { filter: c => c.owner && c.owner.username === 'Invader' });
-    const guns = room.find(FIND_MY_CREEPS, { filter: c => c.memory.role === 'keeperKiller' });
+    const guns = room.find(FIND_MY_CREEPS, { filter: c => c.memory.role === 'keeperKiller' && !c.memory.hurt });
     let foe = null;
     let best = Infinity;
     for (let i = 0; i < list.length; i++) {
@@ -631,17 +675,15 @@ function focus(name, room) {
         let heal = 0;
         for (let j = 0; j < list.length; j++) {
             const r = c.pos.getRangeTo(list[j]);
-            if (r <= 3) heal += strength(list[j]).heal / (r <= 1 ? 1 : 3);
+            if (j !== i && r <= 4) heal += strength(list[j]).heal / (r <= 2 ? 1 : 3);
         }
         let shots = 0;
         let steps = 0;
         for (let j = 0; j < guns.length; j++) {
-            const r = guns[j].pos.getRangeTo(c);
-            steps += Math.max(0, r - 3);
+            steps += Math.max(0, guns[j].pos.getRangeTo(c) - 3);
             shots += strength(guns[j]).dmg;
         }
-        steps /= Math.max(1, guns.length);
-        const score = stamina(c) / Math.max(20, shots - heal) + steps;
+        const score = deadIn(c, shots, heal) + 2 * steps / Math.max(1, guns.length);
         if (score < best) {
             best = score;
             foe = c;
@@ -656,7 +698,7 @@ function focus(name, room) {
  * reach, and presses on to two tiles (they keep three off and step back as it comes, so a
  * killer that stops at three is out of reach every other tick). Out of the keepers' reach.
  */
-function battle(creep, name, foe) {
+function battle(creep, name, foe, hold) {
     util.aim(creep, foe.pos);
     const inReach = creep.pos.findInRange(FIND_HOSTILE_CREEPS, 3, { filter: c => c.owner && c.owner.username === 'Invader' });
     const target = inReach.indexOf(foe) !== -1 ? foe : inReach.sort((a, b) => stamina(a) - stamina(b))[0];
@@ -666,7 +708,8 @@ function battle(creep, name, foe) {
     const mates = creep.pos.findInRange(FIND_MY_CREEPS, 1, { filter: c => c.memory.role === 'keeperKiller' });
     for (let i = 0; i < mates.length; i++) if (mates[i].hits < patient.hits) patient = mates[i];
     creep.heal(patient);
-    if (creep.fatigue > 0) return;
+    // (`hold`: the others are still on their way in; it goes no farther than off the exit tile.)
+    if (creep.fatigue > 0 || (hold && !util.onEdge(creep.pos))) return;
     if (creep.pos.getRangeTo(foe) > 3) util.travel(creep, foe, { range: 2 });
     else keepAt(creep, foe, 2, creep.room.find(FIND_HOSTILE_CREEPS, { filter: c => c.owner && c.owner.username === KEEPER }));
 }
@@ -824,7 +867,7 @@ function keeperKiller(creep, m, h) {
         if (creep.hits < creep.hitsMax * CFG.squadHurt) m.hurt = 1;
         if (!m.hurt) {
             const foe = Game.rooms[name] && focus(name, Game.rooms[name]);
-            if (foe && creep.room.name === name) battle(creep, name, foe);
+            if (foe && creep.room.name === name) battle(creep, name, foe, command(mine, name).coming);
             else util.travel(creep, foe || at(sites(mine)[0].guard, name), { range: 2 });
             return;
         }

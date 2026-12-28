@@ -249,8 +249,9 @@ module.exports = {
         // takes more, everyone goes home until they are gone ...
         killerDamage: 180,
         killerOutheal: 0.7,
-        killerStands: 270,
-        squad: 2,               // ... or until as many killers as it takes, this many at most, have gathered and go in together (1: wait them out)
+        killerStands: 200,
+        squad: 3,               // ... or until as many killers as it takes, this many at most, have gathered and go in together (1: wait them out)
+        squadMargin: 100,       // fewer than that go when they do this much more damage a tick than the two best healers heal
         squadPriority: 640,     // spawn priority of the missing ones (below the home's miners and haulers, above all else)
         squadHurt: 0.4,         // one below this share of its hits leaves the fight
         squadStall: 100,        // a fight that has lasted this long gets one more
