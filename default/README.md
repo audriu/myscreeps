@@ -1060,7 +1060,16 @@ energy and is not kept waiting for 50,000.
 - **Upgraders** fresh from the spawn take the upgrade boost from a lab that
   holds one (the product lab itself, or a spare lab kept loaded from stock:
   1200 units, refilled below 600; the energy for it comes from the terminal
-  when the storage is empty). A room that gives to the
+  when the storage is empty). A boost is in stock from 300 units in the
+  room, and what the chemist is carrying counts. Until 2026-12-29 it did
+  not, and a room with 300 to 699 of a boost lost the load on the way: the
+  chemist took 400, the room then held under 300, the next plan of the labs
+  (every 10 ticks) had no lab for the boost, and the load went in and came
+  out again a tick later, round after round (W49N26: 549 GH2O in the
+  storage and none of its upgraders' WORK parts (up to 32) boosted for
+  1,850 ticks; 70 such loads in the 14 rooms with labs in 3,000 ticks; a
+  room at RCL 8 keeps 500 of the boost it makes and ships the rest, which
+  is in that band). A room that gives to the
   [upgrade focus](#upgrade-focus) keeps no upgrade boost loaded. A room at
   RCL 8 does (since 2026-12-23): its 15 energy a tick is all it may burn,
   and a boost is the only thing that makes more points of it (27 a tick
@@ -1089,6 +1098,14 @@ energy and is not kept waiting for 50,000.
     has 15. An upgrader that finds every such lab cooling upgrades to its
     last tick as before. In the simulator nine boosted parts in ten are
     given back, and 2 to 3% of what falls out rots before it is picked up.
+    A run of reactions does not wait for a lab that cools like that: the
+    labs sleep until the first of them has cooled down from a reaction,
+    and a cooldown longer than a reaction of the run takes is not one of
+    those. (Until 2026-12-29 it was, when no other lab could react on the
+    tick the sleep was set: in W49N25 a lab that had taken the GH2O of 13
+    WORK parts off was one of the four that were to make GH next, and the
+    three others still held the GH2O of the run before. The labs stood
+    for 1,757 ticks with G and H loaded.)
   - **When it leaves**: the way to the nearest lab is measured 300 ticks
     before the end (1 tick a tile of road, 2 of plain). The upgrader takes
     no more energy once it has the walk, a quarter of it and

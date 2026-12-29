@@ -591,6 +591,8 @@ class Creep extends RoomObject {
             const role = Memory.creeps[this.name].role || '?';
             W.stats.banked = W.stats.banked || {}; W.stats.banked[role] = (W.stats.banked[role] || 0) + n;
         }
+        // A load put into a lab: remembered for `labBounces` (withdraw).
+        if (target.structureType === 'lab' && res !== 'energy') target._put = { res, t: W.time };
         target.store[res] = (target.store[res] || 0) + n; return C.OK;
     }
     withdraw(target, res, amount) {
@@ -603,6 +605,10 @@ class Creep extends RoomObject {
         const free = this.store.getFreeCapacity(res); if (free <= 0) return C.ERR_FULL;
         const g = this._group('carry'); if (g !== C.OK) return g;
         const n = Math.min(have, free, amount || Infinity);
+        // Taken out of a lab within three ticks of a creep putting it in: a load carried in and out again (by room).
+        if (target.structureType === 'lab' && target._put && target._put.res === res && W.time - target._put.t <= 3) {
+            const b = W.stats.labBounces = W.stats.labBounces || {}; b[target.room.name] = (b[target.room.name] || 0) + 1;
+        }
         target.store[res] -= n; if (!target.store[res]) delete target.store[res];
         this.store[res] = (this.store[res] || 0) + n; return C.OK;
     }

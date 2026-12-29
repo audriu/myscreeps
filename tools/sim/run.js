@@ -286,6 +286,12 @@ for (let i = 0; i < ticks; i++) {
     W.inScript = true;
     try { main.loop(); } catch (e) { errors++; console.log('!! loop exception at ' + W.time + ': ' + (e.stack || e)); if (errors > 20) break; }
     W.inScript = false;
+    // Ticks a room's labs were set to sleep through more than 200 ticks ahead (Memory.rooms[ROOM].labs.wake) with a
+    // run of reactions still on: no reaction takes longer than 160, so that is a run waiting for something else.
+    if (Memory.rooms) for (const rn of rooms) {
+        const lm = Memory.rooms[rn] && Memory.rooms[rn].labs;
+        if (lm && lm.job && lm.job.left > 0 && lm.wake - W.time > 200) { const a = W.stats.labsAsleep = W.stats.labsAsleep || {}; a[rn] = (a[rn] || 0) + 1; }
+    }
     const used = Number(process.hrtime.bigint() - W.tickStart) / 1e6;
     cpuSamples.push(used);
     const spent = W.cpuFixed != null ? W.cpuFixed : used;

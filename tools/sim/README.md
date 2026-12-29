@@ -263,6 +263,23 @@ summary counts `unboosts` (creeps), `unboosted` (parts per compound),
 rotted on the floor, by resource, energy left out). Labs, terminals and
 factories start a run with the cooldown the snapshot shows.
 
+Two counters in the summary show labs that are busy with nothing. `labBounces`
+(by room): a load a creep took out of a lab within three ticks of one being
+put in, which is a chemist carrying a boost into the lab and out again.
+`labsAsleep` (by room): ticks on which a room's labs, with a run of reactions
+on, were set to sleep more than 200 ticks ahead (`Memory.rooms[ROOM].labs.wake`;
+no reaction takes longer than 160). Both happened live on 2026-12-29, and two
+data sets hold the rooms as they stood then (merged from the room replays up
+to that tick and saved like `room-objects`; `mem.json` has the live plans and
+the labs' job of that tick):
+
+```bash
+D=tools/sim/data/lab-loop    # W49N26 and the hub at 75843400: 549 GH2O in the storage, the lab that keeps the boost empty
+node tools/sim/run.js default W49N26,W46N29 600 --data=$D --hub=W46N29 --gcl=2 --cpu=76/240 --series=100 --memfile=$D/mem.json --quiet    # script of 2026-12-28: labBounces 14, W49N26=0/26 in every [labs] line; now none and 18/26 after 100 ticks
+D=tools/sim/data/lab-sleep   # W49N25 and the hub at 75841190: G and H loaded, three labs still holding GH2O, the fourth 1,762 ticks from cool
+node tools/sim/run.js default W49N25,W46N29 2000 --data=$D --hub=W46N29 --gcl=2 --cpu=76/240 --series=250 --memfile=$D/mem.json --quiet   # script of 2026-12-28: labsAsleep 1,562 and 480 GH made; now none and 1,120 GH, 675 OH, 275 GH2O
+```
+
 ### Comparing two scripts
 
 Two runs of the same script on the same snapshot do **not** give the same

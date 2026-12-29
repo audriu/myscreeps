@@ -664,6 +664,11 @@ function labGoals(st) {
 /**
  * The strongest boost for a body part that the room has at least 300 of.
  * `key`: what it has to do, when that is not the part's usual effect (EFFECT).
+ * What a chemist is carrying counts: with 300 to 699 in the room it took 400 of them for the
+ * lab, the room then "held" under 300, the next plan (planLabs, every 10 ticks) had no lab for
+ * the boost, and the load went in and came out again a tick later, round after round (W49N26
+ * on 2026-12-29: 549 GH2O in the storage and no upgrader boosted for 1,850 ticks; 70 such loads
+ * in 14 rooms in 3,000 ticks).
  */
 function bestBoost(st, type, taken, key) {
     const table = BOOSTS[type];
@@ -675,7 +680,7 @@ function bestBoost(st, type, taken, key) {
         if (v == null || (taken && taken[r])) continue;
         // TOUGH: the smaller the damage share the better.
         const strength = key === 'damage' ? 1 / v : v;
-        if (strength > bestV && avail(st, r) >= 300) {
+        if (strength > bestV && avail(st, r) + inHand(st, r) >= 300) {
             bestV = strength;
             best = r;
         }
@@ -971,9 +976,28 @@ function roleLabs(st, labs, lm, job, spare, A, B) {
     return held;
 }
 
+/**
+ * Is this lab's cooldown one the run waits for (react, reverse: they sleep until the first lab
+ * has cooled down)? Only one that a reaction of the run could have left. A lab that took a
+ * boost off (unboostCreep) cools for thousands of ticks, and the labs slept that long when on
+ * the tick this was decided no other lab could react yet (W49N25 on 2026-12-29: G and H loaded,
+ * the three other labs still holding the GH2O of the run before, the fourth 1,757 ticks from
+ * cool; nothing reacted until then, with 803 GH2O in the storage that no lab offered).
+ */
+function napFor(lab, job) {
+    return lab.cooldown <= (REACTION_TIME[job.p] || 5);
+}
+
+let longestReaction = 0;
+
 function react(st) {
     const lm = st.mem.labs;
-    if (!lm || lm.mode !== 'react' || !lm.job || lm.job.left <= 0 || lm.wake > Game.time) return;
+    if (!lm || lm.mode !== 'react' || !lm.job || lm.job.left <= 0) return;
+    // No sleep is longer than a reaction takes (napFor). One that is was set before that rule,
+    // for a lab that had taken a boost off: the room does not sleep it out.
+    if (!longestReaction) for (const r in REACTION_TIME) longestReaction = Math.max(longestReaction, REACTION_TIME[r]);
+    if (lm.wake > Game.time + longestReaction) lm.wake = 0;
+    if (lm.wake > Game.time) return;
     const job = lm.job;
     const A = Game.getObjectById(lm.a);
     const B = Game.getObjectById(lm.b);
@@ -992,7 +1016,7 @@ function react(st) {
         const w = want[lab.id];
         if (!w || !w.run || w.r !== job.p) continue;
         if (lab.cooldown) {
-            cooling = cooling ? Math.min(cooling, lab.cooldown) : lab.cooldown;
+            if (napFor(lab, job)) cooling = cooling ? Math.min(cooling, lab.cooldown) : lab.cooldown;
             continue;
         }
         if (lab.mineralType && lab.mineralType !== job.p) continue;
@@ -1028,7 +1052,7 @@ function reverse(st, lm, job, A, B) {
         const w = want[lab.id];
         if (!w || !w.run || w.r !== job.p || lab.mineralType !== job.p) continue;
         if (lab.cooldown) {
-            cooling = cooling ? Math.min(cooling, lab.cooldown) : lab.cooldown;
+            if (napFor(lab, job)) cooling = cooling ? Math.min(cooling, lab.cooldown) : lab.cooldown;
             continue;
         }
         if ((lab.store[job.p] || 0) < LAB_REACTION_AMOUNT) continue;
