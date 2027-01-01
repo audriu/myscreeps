@@ -254,6 +254,8 @@ function canPlaceBlocking(ctx, x, y, opts) {
 
 function place(ctx, type, x, y) {
     if (ctx.sitesFull) return false;
+    // The crew's places by the controller of the cycling room stay free (praise.js).
+    if (type !== STRUCTURE_ROAD && type !== STRUCTURE_RAMPART && (require('praise').reserved(ctx.room, x, y) || require('cycle').reserved(ctx.room.name, x, y, type))) return false;
     const res = ctx.room.createConstructionSite(x, y, type);
     if (res === OK) {
         const k = idx(x, y);
@@ -641,7 +643,7 @@ function fixUnreachable(ctx) {
  * the planner rebuilds them in sane places as the room recovers.
  */
 function pruneInactive(ctx) {
-    if (!PLAN.pruneInactive) return;
+    if (!PLAN.pruneInactive || require('cycle').state(ctx.room.name)) return;
     const st = ctx.st;
     const types = [STRUCTURE_EXTENSION, STRUCTURE_TOWER, STRUCTURE_LINK, STRUCTURE_LAB];
     let removed = 0;
@@ -805,6 +807,8 @@ function placeLinkNear(ctx, around, maxRange, extra) {
             const y = r[i].y;
             if (!canPlaceBlocking(ctx, x, y, { anyParity: true, minLanes: 1, ctrlMin: 2, accessOk: true })) continue;
             if (extra && !extra(x, y)) continue;
+            // (place() refuses the crew's tiles: the next best one it is.)
+            if (config.links.receiverFirst && (require('praise').reserved(ctx.room, x, y) || require('cycle').reserved(ctx.room.name, x, y, STRUCTURE_LINK))) continue;
             const score = -d * 2 + walkableNeighbours(ctx, x, y, -1, -1) * 0.1;
             if (score > bestScore) {
                 bestScore = score;
@@ -813,6 +817,34 @@ function placeLinkNear(ctx, around, maxRange, extra) {
         }
     }
     if (best) return place(ctx, STRUCTURE_LINK, best.x, best.y);
+    return false;
+}
+
+/** The link that receives, where the storage stands by the controller: the tile that most of the upgraders' places touch. */
+function placeCrewLink(ctx, stores) {
+    const S = stores.s;
+    const list = [];
+    for (let x = S[0] - 2; x <= S[0] + 2; x++) for (let y = S[1] - 2; y <= S[1] + 2; y++) {
+        const k = x * 50 + y;
+        if ((x === S[0] && y === S[1]) || (x === stores.t[0] && y === stores.t[1]) || stores.way.indexOf(k) !== -1) continue;
+        const stands = stores.stand.indexOf(k) !== -1;
+        if (stands && stores.stand.length <= 6) continue;
+        if (!canPlaceBlocking(ctx, x, y, { anyParity: true, minLanes: 1, ctrlMin: 2, accessOk: true })) continue;
+        let n = 0;
+        for (let i = 0; i < stores.stand.length; i++) {
+            const q = stores.stand[i];
+            if (q !== k && chebyshev(x, y, (q / 50) | 0, q % 50) <= 1) n++;
+        }
+        if (n) list.push([n * 10 - (stands ? 15 : 0) - chebyshev(x, y, S[0], S[1]), x, y]);
+    }
+    list.sort((a, b) => b[0] - a[0]);
+    for (let i = 0; i < list.length; i++) {
+        const k = list[i][1] * 50 + list[i][2];
+        const stand = stores.stand;
+        stores.stand = stand.filter(q => q !== k);
+        if (place(ctx, STRUCTURE_LINK, list[i][1], list[i][2])) return true;
+        stores.stand = stand;
+    }
     return false;
 }
 
@@ -853,6 +885,15 @@ function placeAll(room, st, ctx) {
     }
     if (used()) return;
 
+    // Storage and terminal beside the controller (cycle.js): their tiles are chosen before anything else is built.
+    const stores = require('cycle').stores(room, st);
+    if (config.cycle.enabled && config.cycle.stores && !room.storage && !st.spawns.length) return;
+    const free = at => {
+        const box = room.lookForAt(LOOK_STRUCTURES, at[0], at[1]).find(s => s.structureType === STRUCTURE_CONTAINER);
+        if (box) box.destroy();
+        return !box;
+    };
+
     // Towers: close to the anchor, and before the extensions take the tiles there. In a
     // cramped base a tower further out still beats none.
     const towerNeed = allowed(STRUCTURE_TOWER, rcl) - have(ctx, STRUCTURE_TOWER);
@@ -886,7 +927,9 @@ function placeAll(room, st, ctx) {
     // ours (another player's stood there), beside the terminal or further out: a room is never
     // left without one for want of a tile within five.
     if (allowed(STRUCTURE_STORAGE, rcl) > have(ctx, STRUCTURE_STORAGE)) {
-        if (placeNear(ctx, STRUCTURE_STORAGE, ctx.anchor, 2, 5) ||
+        if (stores) {
+            if (free(stores.s) && place(ctx, STRUCTURE_STORAGE, stores.s[0], stores.s[1])) spend(1);
+        } else if (placeNear(ctx, STRUCTURE_STORAGE, ctx.anchor, 2, 5) ||
             (st.terminal && placeNear(ctx, STRUCTURE_STORAGE, st.terminal.pos, 1, 3)) ||
             placeNear(ctx, STRUCTURE_STORAGE, ctx.anchor, 6, 12)) spend(1);
     }
@@ -900,14 +943,15 @@ function placeAll(room, st, ctx) {
         if (placeContainerNear(ctx, src.pos, 1, false)) spend(1);
     }
     if (used()) return;
-    if (st.ctrl && !st.ctrlContainer && !hasSiteOrStructNear(ctx, STRUCTURE_CONTAINER, st.ctrl.pos.x, st.ctrl.pos.y, 3)) {
-        if (placeContainerNear(ctx, st.ctrl.pos, 2, true)) spend(1);
+    if (st.ctrl && !st.byCtrl && !st.ctrlContainer && !hasSiteOrStructNear(ctx, STRUCTURE_CONTAINER, st.ctrl.pos.x, st.ctrl.pos.y, 3)) {
+        const at = stores && [stores.t, stores.s].find(q => st.ctrl.pos.getRangeTo(q[0], q[1]) <= 3);
+        if (at ? place(ctx, STRUCTURE_CONTAINER, at[0], at[1]) : placeContainerNear(ctx, st.ctrl.pos, 2, true)) spend(1);
     }
     if (used()) return;
 
     // Links: controller first, then storage, then sources.
     let linkCap = allowed(STRUCTURE_LINK, rcl) - have(ctx, STRUCTURE_LINK);
-    if (linkCap > 0 && st.ctrl && !st.ctrlLink && !hasSiteOrStructNear(ctx, STRUCTURE_LINK, st.ctrl.pos.x, st.ctrl.pos.y, 3)) {
+    if (linkCap > 0 && !stores && st.ctrl && !st.ctrlLink && !hasSiteOrStructNear(ctx, STRUCTURE_LINK, st.ctrl.pos.x, st.ctrl.pos.y, 3)) {
         const around = st.ctrlContainer ? st.ctrlContainer.pos : st.ctrl.pos;
         const ctrlPos = st.ctrl.pos;
         const ok = placeLinkNear(ctx, around, st.ctrlContainer ? 1 : 3,
@@ -920,14 +964,28 @@ function placeAll(room, st, ctx) {
     if (used()) return;
     if (linkCap > 0 && st.storage && !st.storageLink &&
         !hasSiteOrStructNear(ctx, STRUCTURE_LINK, st.storage.pos.x, st.storage.pos.y, 2)) {
-        if (placeLinkNear(ctx, st.storage.pos, 2, (x, y) => (x + y) % 2 === ctx.parity)) {
+        if ((config.links.drink && stores && st.byCtrl && placeCrewLink(ctx, stores)) ||
+            placeLinkNear(ctx, st.storage.pos, 2, (x, y) => (x + y) % 2 === ctx.parity) ||
+            (config.links.receiverFirst && placeLinkNear(ctx, st.storage.pos, 2))) {
             spend(1);
             linkCap--;
         }
     }
     if (used()) return;
-    for (let i = 0; i < st.sources.length && linkCap > 0 && !used(); i++) {
-        const src = st.sources[i];
+    // A link at a source is of use only while another one receives: without one the room's whole allowance stood at
+    // the sources, full, and the energy beside them.
+    const receives = !config.links.receiverFirst || st.ctrlLink || st.storageLink ||
+        (st.storage && hasSiteOrStructNear(ctx, STRUCTURE_LINK, st.storage.pos.x, st.storage.pos.y, 2)) ||
+        (st.ctrl && hasSiteOrStructNear(ctx, STRUCTURE_LINK, st.ctrl.pos.x, st.ctrl.pos.y, 3));
+    if (!receives && st.storage && st.sourceLinks.length && st.sourceLinks.length >= allowed(STRUCTURE_LINK, rcl)) {
+        const near = st.sourceLinks.slice().sort((a, b) => a.pos.getRangeTo(st.storage) - b.pos.getRangeTo(st.storage))[0];
+        util.log(room.name + ': the link at ' + near.pos.x + ',' + near.pos.y + ' makes room for one that receives');
+        near.destroy();
+        return;
+    }
+    const far = config.links.drink && st.byCtrl ? st.sources.slice().sort((a, b) => b.pos.getRangeTo(st.storage) - a.pos.getRangeTo(st.storage)) : st.sources;
+    for (let i = 0; receives && i < far.length && linkCap > 0 && !used(); i++) {
+        const src = far[i];
         if (src.link) continue;
         if (!src.container) continue;
         if (hasSiteOrStructNear(ctx, STRUCTURE_LINK, src.pos.x, src.pos.y, 2)) continue;
@@ -941,9 +999,10 @@ function placeAll(room, st, ctx) {
 
     // Terminal: next to our storage, or to the one another player left (its contents go
     // through the terminal), or near the anchor.
-    if (allowed(STRUCTURE_TERMINAL, rcl) > have(ctx, STRUCTURE_TERMINAL)) {
+    if (allowed(STRUCTURE_TERMINAL, rcl) > have(ctx, STRUCTURE_TERMINAL) && rcl >= (PLAN.terminalFrom || 6)) {
         const near = st.storage || room.storage;
-        if (near ? placeNear(ctx, STRUCTURE_TERMINAL, near.pos, 1, 4) : placeNear(ctx, STRUCTURE_TERMINAL, ctx.anchor, 2, 6)) spend(1);
+        if (stores ? free(stores.t) && place(ctx, STRUCTURE_TERMINAL, stores.t[0], stores.t[1])
+            : near ? placeNear(ctx, STRUCTURE_TERMINAL, near.pos, 1, 4) : placeNear(ctx, STRUCTURE_TERMINAL, ctx.anchor, 2, 6)) spend(1);
     }
     if (used()) return;
 
@@ -1381,7 +1440,7 @@ function clearLeftovers(ctx) {
             if ((type === STRUCTURE_RAMPART) !== ramparts || !CONSTRUCTION_COST[type]) continue;
             let full = false;
             if (s.store) for (const r in s.store) if (s.store[r] > 0) full = true;
-            if (full) continue;
+            if (full && (type !== STRUCTURE_SPAWN || st.spawns.length)) continue;
             found++;
             if (n >= max) continue;
             const res = s.destroy();
@@ -1510,6 +1569,8 @@ function placeWall(ctx, budget) {
 
 function run(room, st) {
     if (!st.ctrl || !st.ctrl.my) return;
+    // The cycling room on its way up: what its level does not use stays where it stands.
+    if (require('praise').climbing(room.name)) return;
     const mem = st.mem;
     if (!mem.plan || mem.plan.ver !== PLAN.version) {
         adopt(room, st);

@@ -21,6 +21,24 @@ const industry = require('industry');
 const power = require('power');
 const keeper = require('keeper');
 const market = require('market');
+const colony = require('colony');
+const praise = require('praise');
+const cycle = require('cycle');
+
+// A shard of colonies has settings of its own (config.away). The modules hold on to the parts of config, so they are changed in place.
+let overlaid = false;
+function overlay(to, from) {
+    for (const k in from) {
+        if (from[k] && typeof from[k] === 'object' && !Array.isArray(from[k]) && to[k] && typeof to[k] === 'object') overlay(to[k], from[k]);
+        else to[k] = from[k];
+    }
+}
+function awaySettings() {
+    if (overlaid || !config.away || !colony.away()) return;
+    overlaid = true;
+    overlay(config, config.away);
+    util.log('Colonies of another shard: config.away is in force');
+}
 
 // Console commands (globals survive until the next code reload, so set them on every load).
 global.warStatus = () => war.report();
@@ -96,11 +114,14 @@ function summary(owned) {
 }
 
 module.exports.loop = function () {
+    guard('away', awaySettings);
     guard('adopt', () => adopt.run());
     guard('cleanup', cleanup);
     roles.prepare();
     guard('war', () => war.run());
     guard('remote', () => remote.run());
+    guard('praise', () => praise.run());
+    guard('cycle', () => cycle.run());
 
     const owned = util.ownedRooms();
     for (let i = 0; i < owned.length; i++) {
@@ -108,8 +129,13 @@ module.exports.loop = function () {
         guard(room.name, () => runRoom(room));
     }
 
+    const gap = praise.gap();
+    const gaps = cycle.gap();
     for (const name in Game.creeps) {
         const creep = Game.creeps[name];
+        // The tick between unclaim and claim: the room's creeps stand still.
+        if (gap && creep.memory.role !== 'praiseClaimer' && (creep.memory.home === gap || creep.room.name === gap)) continue;
+        if (gaps && creep.memory.role !== 'cycleClaimer' && (cycle.gap(creep.memory.home) || cycle.gap(creep.room.name))) continue;
         try {
             roles.run(creep);
         } catch (e) {
@@ -119,6 +145,7 @@ module.exports.loop = function () {
 
     guard('traces', () => util.traces());
     guard('power', () => power.run());
+    guard('colony', () => colony.run());
     guard('empire', () => empire.run());
     if (Game.time % 5 === 0) guard('observe', () => empire.observe());
 

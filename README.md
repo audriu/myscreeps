@@ -75,9 +75,11 @@ ends by itself at RCL 8; `delete Memory.empire.focus` stops it. Details in
 
 ## Remote mining
 
-Sources in the unowned rooms next to ours, and one room further out behind a
+Sources in the unowned rooms next to ours, and up to two rooms further out behind a
 highway or another room our creeps may cross, are mined automatically (miners,
-haulers, reservers, guards against invaders). What is mined, how to drop a
+haulers, reservers, guards against invaders), up to nine rooms for each home as
+long as its spawns have the time. The haulers build and mend a road to every
+source. What is mined, how to drop a
 room and the settings are in
 [default/README.md#remote-mining](default/README.md#remote-mining).
 
@@ -86,9 +88,10 @@ room and the settings are in
 One room is the hub (`Memory.empire.hub`): terminals send minerals and
 compounds there, its labs make the upgrade boost and, with
 `Memory.war.boost = true`, hold war boosts for soldiers; at RCL7 its factory
-opens batteries. The six rooms that upgrade most are lab rooms
-(`Memory.empire.labRooms`): six labs each, reagents by terminal, GH2O for
-their own upgraders (+80% progress for the same energy). Porters empty what other players left behind: in our rooms,
+opens batteries. The twelve rooms that upgrade most are lab rooms
+(`Memory.empire.labRooms`): up to ten labs each, reagents by terminal, GH2O for
+their own upgraders (+80% progress for the same energy) and for the other
+rooms, which have one lab each to put it on. Porters empty what other players left behind: in our rooms,
 and in rooms nobody holds within 5 rooms (salvage). Details in
 [default/README.md#minerals-labs-and-the-factory](default/README.md#minerals-labs-and-the-factory).
 
@@ -105,27 +108,27 @@ delete Memory.rooms.W46N29.armory
 ## Power
 
 Automatic at RCL 8: observers watch the highways, teams of an attacker and a
-healer break power banks and haulers bring the power home, the hub's power
-spawn burns it with spare energy (after the room's nuker is loaded), and each
-Global Power Level goes into the operator `operator1`, which works in the hub.
-What it costs, the console switches and the settings are in
+healer break power banks and haulers bring the power home, where the market
+sells it (since 2027-01-01 none is burnt: `power.processAbove`), and each
+Global Power Level reached goes into the operator `operator1`, which works in
+the hub. What it costs, the console switches and the settings are in
 [default/README.md#power](default/README.md#power).
 
 ```js
 Memory.empire.noBanks = true    // no new bank teams
-Memory.empire.noBurn = true     // keep the energy: the power waits in the storage
 ```
 
 ## Market
 
 Automatic: base minerals and first-tier boosts beyond 60,000 of each are
-sold (150,000 of H and 100,000 of O are kept for the upgrade boosts), power
-beyond 4,000, never below 85% of the week's usual price, and minerals that
-sell well are mined for sale. Your credit balance at the first run (less
-50,000 for order fees) is never touched. Growth turns pixels and credits
-into upgrading: energy for the rooms below RCL 8, what ghodium is made of
-(ZK and UL) for the hub's labs, upgrade boosts while they are cheaper per
-point than energy. Anything else is bought from a list with price caps.
+sold (what the upgrade boost is made of is kept: 600,000 of H, 100,000 of O
+and L) and all power, never below 85% of the week's usual price, and minerals
+that sell well are mined for sale. Your credit balance at the first run (less
+50,000 for order fees) is never touched. Growth turns pixels and credits into
+upgrading: the six base minerals of the upgrade boost are bought while they
+are short, the one that runs out first before the others; below 3M credits
+energy is sold for them, and above 20M energy is bought. Anything else is
+bought from a list with price caps.
 Details: [default/README.md#market](default/README.md#market).
 
 ```js
@@ -137,22 +140,29 @@ Memory.empire.market.sell = false                      // stop selling
 ## Upgrading faster
 
 Every room burns all the energy it gets, so the boost is what speeds the
-controllers up (GH2O: +80%), and zynthium is what limits the boost: one Z a
-unit, worth about 40 progress. Half of a boost comes back by itself: an
+controllers up (GH2O: +80%), and minerals are what limits the boost. Labs,
+minerals and boosting run by themselves, and half of a boost comes back: an
 upgrader ends its life at a lab that takes the boost off, and the next one
-takes it on. Check that the upgraders are boosted, let the market buy Z,
-then add lab rooms. Step by step, and what does not help, in
+takes it on. What is left is to check that the upgraders are boosted and that
+there are credits. Step by step, and what does not help, in
 [default/README.md#upgrading-faster-step-by-step](default/README.md#upgrading-faster-step-by-step).
 
 ```js
 _.filter(Game.creeps, c => c.memory.role === 'upgrader').map(c => c.name + ' ' + c.body.filter(p => p.boost).length + '/' + c.getActiveBodyparts(WORK))   // boosted WORK parts per upgrader
-Game.market.getHistory('Z').slice(-7).map(d => d.date + ' ' + d.avgPrice + ' x' + d.volume)   // the price of Z
 Game.market.credits - Memory.empire.market.keep - 50000                  // credits the script may spend on buying
-Memory.empire.market.buy = Memory.empire.market.buy || {}
-Memory.empire.market.buy.Z = { price: 30, stock: 60000 }                 // buy Z up to 60,000 at 30 Cr at most (your own cap)
-Memory.empire.market.keep = Math.max(0, Game.market.credits - 1000000)   // free up to 950,000 of the balance for it
-Memory.empire.labRooms.push('W48N27')                                    // one more lab room (300,000 energy), once Z is being bought
+Memory.empire.market.buy                                                 // your own list, which comes before the script's
+Memory.war                                                               // after a war: `cheap` and `muster` off (cheap empties the terminals)
 ```
+
+## The cycling room and colonies on another shard
+
+Both are in the script and off: a room that is filled at RCL 8, given up,
+claimed again and pushed back up by a boosted crew
+(`Memory.empire.praise = { room: 'W47N24' }`), and rooms on another shard
+founded through a portal, for which rooms here are given up
+(`Memory.empire.colony`). What they are worth and the full examples:
+[default/README.md#the-cycling-room](default/README.md#the-cycling-room),
+[default/README.md#colonies-on-another-shard](default/README.md#colonies-on-another-shard).
 
 ## Deploy
 

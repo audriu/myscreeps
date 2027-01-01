@@ -16,6 +16,7 @@
 const config = require('config');
 const util = require('util');
 const roomState = require('roomState');
+const lines = require('lines');
 
 const CFG = config.remote;
 const INVADER = 'Invader';
@@ -38,8 +39,8 @@ function get(name) {
  */
 function unsafe(r) {
     if (r.unsafe > Game.time) return true;
-    const way = r.via ? get(r.via) : null;
-    return !!way && way.unsafe > Game.time;
+    const way = r.way || (r.via ? [r.via] : []);
+    return way.some(n => get(n) && get(n).unsafe > Game.time);
 }
 
 /**
@@ -63,6 +64,7 @@ function drop(name, why, skip) {
     const e = Memory.empire;
     const r = e.remotes[name];
     delete e.remotes[name];
+    lines.forget(name);
     e.remoteSkip = e.remoteSkip || {};
     if (skip) e.remoteSkip[name] = Game.time + skip;
     util.warn('Remote ' + name + (r ? ' (from ' + r.home + ')' : '') + ' given up: ' + why);
@@ -156,21 +158,30 @@ function reservePairs(st) {
 
 /**
  * Walking distance from the home storage to each source: d tiles, c ticks for a loaded hauler.
- * `via`: the room in between when the remote is two rooms out.
+ * `way`: the rooms in between, when the remote is no neighbour.
  */
-function measure(st, name, intel, via) {
+function measure(st, name, intel, way) {
     const out = [];
     for (let i = 0; i < intel.src.length; i++) {
         const s = intel.src[i];
         const res = PathFinder.search(st.storage.pos, { pos: new RoomPosition(s.x, s.y, name), range: 1 }, {
             plainCost: 2,
             swampCost: 10,
-            maxRooms: via ? 3 : 2,
-            maxOps: via ? 16000 : 8000,
-            roomCallback: rn => (rn === st.name || rn === name || rn === via ? util.routeMatrix(rn) : false),
+            maxRooms: 2 + way.length,
+            maxOps: 8000 * (1 + way.length),
+            roomCallback: rn => (rn === st.name || rn === name || way.indexOf(rn) !== -1 ? util.routeMatrix(rn) : false),
         });
         if (res.incomplete || !res.path.length || res.path.length > CFG.maxDist) continue;
-        out.push({ id: s.id, x: s.x, y: s.y, d: res.path.length, c: Math.ceil(res.cost / 2) });
+        const q = { id: s.id, x: s.x, y: s.y, d: res.path.length, c: Math.ceil(res.cost / 2) };
+        if (config.swampByBody) {
+            // The way out is walked empty, straight over swamp (util.swampCost): e tiles.
+            const e = PathFinder.search(st.storage.pos, { pos: new RoomPosition(s.x, s.y, name), range: 1 }, {
+                plainCost: 2, swampCost: 2, maxRooms: 2 + way.length, maxOps: 8000 * (1 + way.length),
+                roomCallback: rn => (rn === st.name || rn === name || way.indexOf(rn) !== -1 ? util.routeMatrix(rn) : false),
+            });
+            if (!e.incomplete && e.path.length && e.path.length < q.d) q.e = e.path.length;
+        }
+        out.push(q);
     }
     return out;
 }
@@ -181,7 +192,7 @@ function measure(st, name, intel, via) {
  * keeper room or an avoided one.
  */
 function passable(name, remotes, intel) {
-    if (util.isAvoided(name) || util.isKeeperRoom(name)) return false;
+    if (util.closed(name) || util.isKeeperRoom(name)) return false;
     if (util.isHighway(name) || util.isOwned(name) || remotes[name]) return true;
     const i = intel[name];
     return !!i && Game.time - i.t < 100000 && !i.owner && !i.towers && !i.core && !i.armed;
@@ -189,7 +200,7 @@ function passable(name, remotes, intel) {
 
 /** The room in between was claimed by somebody, or put on the avoid list: no way through any more. */
 function closed(name, intel) {
-    if (util.isAvoided(name)) return true;
+    if (util.closed(name)) return true;
     const i = intel[name];
     return !!i && !!i.owner && i.owner !== util.myName();
 }
@@ -199,31 +210,61 @@ function closed(name, intel) {
  * neighbour it may walk through. [{ name, via }], via null for a neighbour.
  */
 function candidates(st, remotes, intel) {
-    const exits = util.exitRooms(st.name);
     const out = [];
     const seen = { [st.name]: true };
-    for (let i = 0; i < exits.length; i++) {
-        seen[exits[i]] = true;
-        out.push({ name: exits[i], via: null });
-    }
-    if (CFG.depth >= 2) {
-        for (let i = 0; i < exits.length; i++) {
-            if (!passable(exits[i], remotes, intel)) continue;
-            const next = util.exitRooms(exits[i]);
-            for (let j = 0; j < next.length; j++) {
-                if (seen[next[j]]) continue;
-                seen[next[j]] = true;
-                out.push({ name: next[j], via: exits[i] });
+    let front = [{ name: st.name, way: [] }];
+    for (let d = 1; d <= Math.max(1, CFG.depth); d++) {
+        const next = [];
+        for (let i = 0; i < front.length; i++) {
+            if (d > 1 && !passable(front[i].name, remotes, intel)) continue;
+            const way = d > 1 ? front[i].way.concat(front[i].name) : [];
+            const exits = util.exitRooms(front[i].name);
+            for (let j = 0; j < exits.length; j++) {
+                if (seen[exits[j]]) continue;
+                seen[exits[j]] = true;
+                const c = { name: exits[j], via: way.length ? way[way.length - 1] : null, way };
+                out.push(c);
+                next.push(c);
             }
         }
+        front = next;
     }
     return out;
+}
+
+/** The measured ways to a room's sources, kept for 20000 ticks; undefined while this pass has measured enough. */
+function measured(st, name, intel, way, pass) {
+    const h = util.heap.remoteWays || (util.heap.remoteWays = {});
+    const key = st.name + '>' + name + '>' + way.join();
+    const hit = h[key];
+    if (hit && Game.time - hit.t < 20000) return hit.src;
+    if (pass.n >= 3) return undefined;
+    pass.n++;
+    h[key] = { t: Game.time, src: measure(st, name, intel, way) };
+    return h[key].src;
+}
+
+/**
+ * Energy a tick a room brings once its creeps are paid, and the body parts they have: { net, parts }.
+ * A miner (12 parts) and its container for every source, the haulers' CARRY and MOVE, the reserver.
+ */
+function worth(st, src) {
+    const pairs = reservePairs(st);
+    const rate = pairs ? 10 : 5;
+    let net = pairs ? -1.35 : 0;
+    let parts = pairs ? pairs * 5 : 0;
+    for (let i = 0; i < src.length; i++) {
+        const carry = (src[i].c + (src[i].e || src[i].d)) * rate / CARRY_CAPACITY * 1.25;
+        net += rate - carry * 100 / CREEP_LIFE_TIME - 1.2;
+        parts += carry * 2 + 12;
+    }
+    return { net, parts };
 }
 
 /** CARRY parts that keep up with these sources at `rate` energy per tick each. */
 function carryNeeded(src, rate) {
     let need = 0;
-    for (let i = 0; i < src.length; i++) need += (src[i].c + src[i].d) * rate / CARRY_CAPACITY;
+    for (let i = 0; i < src.length; i++) need += (src[i].c + (src[i].e || src[i].d)) * rate / CARRY_CAPACITY;
     return Math.ceil(need * 1.25) + 1;
 }
 
@@ -247,6 +288,7 @@ function adopt(wants, states, perHome, busy, record) {
     const skip = e.remoteSkip || (e.remoteSkip = {});
     for (const key in skip) if (!(skip[key] > Game.time)) delete skip[key];
     const scoutFor = {};
+    const pass = { n: 0 };
     let best = null;
     // Homes that can take on a room now. A room next to a home that still has a place for it
     // (busy with its last one or not) is left to that home: nobody two rooms away takes it.
@@ -266,6 +308,7 @@ function adopt(wants, states, perHome, busy, record) {
         for (let j = 0; j < list.length; j++) {
             const name = list[j].name;
             const via = list[j].via;
+            const way = list[j].way;
             if (remotes[name] || util.isOwned(name) || util.isAvoided(name) || util.isHighway(name) || util.isKeeperRoom(name)) continue;
             // (name|home: too far from this home, another one may still be near enough.)
             if (skip[name] > Game.time || skip[name + '|' + st.name] > Game.time || (via && nextTo[name])) continue;
@@ -289,19 +332,29 @@ function adopt(wants, states, perHome, busy, record) {
                 skip[name] = Game.time + 3000;
                 continue;
             }
-            // Free rooms first; a room held by an invader core has to be cleared before it pays,
-            // and one two rooms out costs more carrying than a neighbour.
-            const score = intel.sources * 100 - (intel.reserved === INVADER || intel.core ? 60 : 0) -
-                (perHome[st.name] || 0) * 30 + st.rcl - (via ? 40 : 0);
-            if (!best || score > best.score) best = { score, name, st, intel, via };
+            // What it brings for the spawn time it takes: the nearest rooms come first that way. A room held by an
+            // invader core has to be cleared before it pays.
+            const src = measured(st, name, intel, way, pass);
+            if (!src) {
+                pass.more = true;
+                continue;
+            }
+            const w = src.length ? worth(st, src) : null;
+            if (!w || w.net < 1) {
+                skip[name + '|' + st.name] = Game.time + 20000;
+                continue;
+            }
+            const score = w.net / w.parts * (intel.reserved === INVADER || intel.core ? 0.6 : 1) / (1 + 0.1 * (perHome[st.name] || 0));
+            if (!best || score > best.score) best = { score, name, st, intel, via, way };
         }
     }
     for (const home in scoutFor) wantScout(wants, e, home, scoutFor[home]);
-    if (!best) return;
+    // Not before every room in reach has been measured: the best one may be among them.
+    if (!best || pass.more) return;
 
     const st = best.st;
     const name = best.name;
-    const src = measure(st, name, best.intel, best.via);
+    const src = measure(st, name, best.intel, best.way);
     if (!src.length) {
         // Too far from this home. Two rooms out another home may be nearer: only this pair is set aside.
         skip[best.via ? name + '|' + st.name : name] = Game.time + 20000;
@@ -314,11 +367,12 @@ function adopt(wants, states, perHome, busy, record) {
     const extra = (parts * CREEP_SPAWN_TIME / CREEP_LIFE_TIME + pairs * 2 * CREEP_SPAWN_TIME / CREEP_CLAIM_LIFE_TIME) / st.activeSpawns.length;
     const load = spawnLoad(st);
     if (load + extra > CFG.maxSpawnLoad) {
-        skip[name] = Game.time + 2000;
+        skip[name + '|' + st.name] = Game.time + 2000;
         return;
     }
     const r = remotes[name] = { home: st.name, t: Game.time, src };
     if (best.via) r.via = best.via;
+    if (best.way.length > 1) r.way = best.way;
     if (best.intel.cx != null) {
         r.cx = best.intel.cx;
         r.cy = best.intel.cy;
@@ -362,7 +416,24 @@ function addWants(wants, name, r, st) {
             const need = carryNeeded(r.src, pairs || r.res > Game.time ? 10 : 5);
             const maxPer = Math.min(25, Math.floor(st.cap / 100));
             const count = Math.ceil(need / maxPer);
-            want('remoteHauler', count, 530, { remote: name }, { remote: name },
+            if (config.lines.enabled && st.cap >= 1300 && st.rcl >= (config.lines.fromLevel || 0)) {
+                const targets = r.src.map(s => {
+                    const seen = Game.getObjectById(s.id);
+                    return seen ? seen.pos : null;
+                });
+                lines.tend(name, st, targets, [st.name].concat(r.way || (r.via ? [r.via] : []), [name]));
+                const road = lines.ready(name);
+                const rate = pairs || r.res > Game.time ? 10 : 5;
+                // CARRY for the round trips, on the road or over open ground, and ten ticks at the ends.
+                let carry = 0;
+                for (let i = 0; i < r.src.length; i++) carry += ((road ? 2 * lines.length(name, i) : r.src[i].c + (r.src[i].e || r.src[i].d)) + 10) * rate / CARRY_CAPACITY;
+                carry *= config.lines.spare;
+                const most = road ? 2 * util.clamp(Math.floor((st.cap - 250) / 150), 1, 15) : util.clamp(Math.floor((st.cap - 300) / 100), 1, 23);
+                const n = Math.max(1, Math.ceil(carry / most - 0.15));
+                const each = Math.min(most, Math.ceil(carry / n));
+                want('remoteHauler', n, 530, { remote: name }, { remote: name },
+                    { lead: 90, energyCap: road ? 250 + 150 * Math.ceil(each / 2) : 300 + 100 * each, bodyKey: road ? 'roadHauler' : 'pavingHauler' });
+            } else want('remoteHauler', count, 530, { remote: name }, { remote: name },
                 { lead: 120, energyCap: Math.ceil(need / count) * 100, bodyKey: 'courier' });
         }
     }
@@ -403,10 +474,10 @@ function plan(wants, states, record) {
         // A reservation seen long ago has run out by now.
         if (r.resBy && r.resEnd && Game.time > r.resEnd && !Game.rooms[name]) r.resBy = null;
         let why = null;
-        if (!st || !st.activeSpawns.length || st.rcl < CFG.minRcl) why = 'home ' + r.home + ' cannot support it';
+        if (!st || !st.activeSpawns.length || (st.rcl < CFG.minRcl && !require('praise').climbing(r.home))) why = 'home ' + r.home + ' cannot support it';
         else if (util.isOwned(name)) why = 'the room is ours now';
         else if (util.isAvoided(name)) why = 'the room is on the avoid list';
-        else if (r.via && !util.isOwned(r.via) && closed(r.via, e.intel)) why = 'the way through ' + r.via + ' is closed';
+        else if ((r.way || (r.via ? [r.via] : [])).some(n => !util.isOwned(n) && closed(n, e.intel))) why = 'the way through ' + (r.way || [r.via]).join(', ') + ' is closed';
         else if (r.owner) why = 'claimed by ' + r.owner;
         else if (r.resBy && r.resBy !== INVADER && r.resBy !== me) why = 'reserved by ' + r.resBy;
         else if (raids >= CFG.maxRaids) why = raids + ' raids by other players within ' + CFG.raidWindow + ' ticks';

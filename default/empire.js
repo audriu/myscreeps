@@ -7,6 +7,7 @@ const util = require('util');
 const roomState = require('roomState');
 const remote = require('remote');
 const industry = require('industry');
+const colony = require('colony');
 const power = require('power');
 const keeper = require('keeper');
 const logistics = require('logistics');
@@ -189,14 +190,17 @@ function planHelpers(wants, states) {
     const cfg = config.expansion;
     for (let i = 0; i < states.length; i++) {
         const st = states[i];
-        if (st.spawns.length || st.hostiles.length) continue;
-        const inReach = r => roomState.get(r).activeSpawns.length > 0 && util.roomDistance(r.name, st.name) <= 3;
-        let count = cfg.helpers;
+        // (A colony far from the portals: the one that claimed it settles it too, colony.js.)
+        const via = colony.via(st.name);
+        const on = via && st.spawns.length && st.rcl < config.colony.helpTo && !st.rebuilt;
+        if ((st.spawns.length && !on) || st.hostiles.length || require('praise').climbing(st.name) || require('cycle').state(st.name)) continue;
+        const inReach = r => roomState.get(r).activeSpawns.length > 0 && (via ? r.name === via : util.roomDistance(r.name, st.name) <= 3);
+        let count = via ? config.colony.hopHelpers : cfg.helpers;
         let from = helperRoom(st.name, r => inReach(r) && roomState.get(r).rcl >= cfg.helperMinRcl && !roomState.get(r).bootstrap);
         if (!from) {
             // The best developed room in reach, not merely the nearest: a fresh
             // RCL1 neighbour never gets past its own wants to spawn helpers.
-            count = cfg.minHelpers;
+            count = via ? config.colony.hopHelpers : cfg.minHelpers;
             for (const r of util.ownedRooms()) {
                 if (!inReach(r)) continue;
                 if (!from || r.energyCapacityAvailable > from.energyCapacityAvailable ||
@@ -204,16 +208,18 @@ function planHelpers(wants, states) {
                         util.roomDistance(r.name, st.name) < util.roomDistance(from.name, st.name))) from = r;
             }
         }
+        if (on) count = config.colony.hopAfter;
         if (!from || !count) continue;
         addWant(wants, {
             role: 'worker',
+            bodyKey: via ? 'pioneer' : undefined,
             spawnIn: from.name,
             home: st.name,
             count,
             // Before the upgraders of the room that sends them (500): a new room is the
             // expansion itself, and three helpers cost 4,500 energy once.
             priority: 510,
-            energyCap: 1500,
+            energyCap: via ? 3000 : 1500,
         });
     }
 }
@@ -223,11 +229,11 @@ function planCouriers(wants, states) {
     const cfg = config.courier;
     // The focus room upgrades with its stock; it sends no couriers out.
     const donors = states.filter(s => s.storage && (s.storage.store[RESOURCE_ENERGY] || 0) >= cfg.donorMinStorage && s.activeSpawns.length &&
-        !logistics.isFocus(s.name));
+        !logistics.isFocus(s.name) && !require('praise').isPraise(s.name));
     if (!donors.length) return;
     for (let i = 0; i < states.length; i++) {
         const st = states[i];
-        if (!st.spawns.length || st.hostiles.length) continue;
+        if (!st.spawns.length || st.hostiles.length || require('praise').climbing(st.name)) continue;
         const storageEnergy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
         if (storageEnergy >= cfg.recipientMaxStorage) continue;
         if (st.rcl >= 7) continue;
@@ -655,15 +661,18 @@ function claimNext(e, expansionOk) {
 
 function planExpansion(wants, states) {
     const e = ensure();
+    // (On the shard of the colonies rooms are claimed from the list of the other shard only.)
+    if (colony.sender() && !e.claim) return;
+    if (require('praise').gap() || require('cycle').gap()) return;
     const cfg = config.expansion;
     const owned = util.ownedRooms();
-    if (Game.gcl.level <= owned.length) {
+    if (colony.slots() <= owned.length) {
         if (e.claim && util.isOwned(e.claim.target) && !(e.claim.next && e.claim.next.length)) {
             // The claim took the last slot: it is done, not dropped.
             util.log(e.claim.reclaim ? 'Reclaimed ' + e.claim.target + '; its spawn restarts the room'
                 : 'Expansion ' + e.claim.target + ' claimed; helpers will build the spawn');
         } else if (e.claim) {
-            util.warn('Claim of ' + claimRooms(e.claim) + ' dropped: GCL full (' + owned.length + '/' + Game.gcl.level + ')');
+            util.warn('Claim of ' + claimRooms(e.claim) + ' dropped: GCL full (' + owned.length + '/' + colony.slots() + ')');
         }
         e.claim = null;
         // The ranking stays readable while no slot is free (Memory.empire.rank), and a lost
@@ -671,7 +680,7 @@ function planExpansion(wants, states) {
         if (!e.rank || Game.time - e.rank.t >= cfg.rankEvery) {
             const lost = rankRooms(e, states).list.find(c => c.reclaim);
             if (lost) {
-                util.warn('GCL full (' + owned.length + '/' + Game.gcl.level + '): lost room ' + lost.name + ' (' + lost.spawns +
+                util.warn('GCL full (' + owned.length + '/' + colony.slots() + '): lost room ' + lost.name + ' (' + lost.spawns +
                     ' spawn(s), ' + lost.n + ' structures) cannot be reclaimed; set Memory.empire.release = \'ROOM\' to give one up');
                 if (e.gclFullNotified !== lost.name) {
                     e.gclFullNotified = lost.name;
@@ -848,11 +857,14 @@ function run() {
     const wants = [];
     planHelpers(wants, states);
     planCouriers(wants, states);
+    colony.plan(wants, states);
     remote.plan(wants, states, record);
     planExpansion(wants, states);
     industry.planPorters(wants, states);
     power.plan(wants, states);
     keeper.plan(wants, states);
+    require('praise').plan(wants, states);
+    require('cycle').plan(wants, states);
     planSalvageScouting(wants, states);
     e.wants = wants;
     industry.plan(states);

@@ -391,6 +391,25 @@ down, lose levels and go neutral; same-tick `attackController` hits stack like
 in the engine. Hostile rooms report `structures=` (owned) and `leftovers=`
 (ownerless) so the final sweep can be checked.
 
+### Restarts of the script
+
+The game starts the script anew every now and then (a deploy, another server),
+and what it kept in variables is gone; only `Memory` is left. A run never does
+that by itself, so a change that remembers something outside `Memory` passes
+every run and forgets it live. `--reset=N` loads the modules again every N
+ticks (`--cfg` settings are applied each time):
+
+```bash
+node tools/sim/run.js default W49N25 2000 --reset=300
+```
+
+Compare it with the same run without the flag: no `console errors`, and
+points that lie close together. On 2027-01-01 the whole empire made 5.68M
+points in 12,000 ticks with a restart every 700 ticks, 5.58M with one every
+450 and 5.75M and 5.79M (two clocks) without; the script before it 5.22M with
+one every 700 and 5.34M and 5.29M without. The pixels are part of that: the
+script makes none in the first 2,000 ticks after a start.
+
 ### Keeper rooms
 
 A keeper room in the data set (`fetch.js --neighbours` saves the ones next to

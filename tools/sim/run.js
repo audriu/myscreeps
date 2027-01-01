@@ -42,6 +42,7 @@ const gclArg = args.find(a => a.startsWith('--gcl='));         // --gcl=N (Game.
 const gclRaiseArg = args.find(a => a.startsWith('--gclraise=')); // --gclraise=TICK (GCL level +1 at that tick)
 const releaseArg = args.find(a => a.startsWith('--release=')); // --release=ROOM:TICK (sets Memory.empire.release at that tick)
 const seriesArg = args.find(a => a.startsWith('--series='));   // --series=N (every N ticks one line of totals: points, boosted WORK at the controllers, what the empire holds of the upgrade boost)
+const resetArg = args.find(a => a.startsWith('--reset='));     // --reset=N (every N ticks the script starts anew, as the game does to it every now and then: only Memory is left)
 const cpuArg = args.find(a => a.startsWith('--cpu='));         // --cpu=USED[/LIMIT] (Game.cpu.getUsed() is USED on every tick instead of the wall clock; LIMIT: Game.cpu.limit)
 const dataArg = args.find(a => a.startsWith('--data='));       // --data=DIR (another snapshot set: rooms/, terrain/, time.json)
 const memFileArg = args.find(a => a.startsWith('--memfile=')); // --memfile=FILE (JSON merged into Memory on the second tick)
@@ -124,13 +125,25 @@ consoleProxy.logUnsafe = (...a) => consoleProxy.log(unescape(a.join(' ').replace
 global.Memory = {};
 let memoryJson = '{}';
 // --cfg=power.afterNuker=false: a setting of the script's config.js for this run (repeat the flag for several).
-for (const a of args.filter(a => a.startsWith('--cfg='))) {
-    const spec = a.slice(6); const keys = spec.slice(0, spec.indexOf('=')).split('.'); const last = keys.pop();
-    let o = req('config'); for (const k of keys) o = o[k];
-    if (!o || !(last in o)) throw new Error('--cfg: config.js has no ' + spec.slice(0, spec.indexOf('=')));
-    o[last] = JSON.parse(spec.slice(spec.indexOf('=') + 1));
-}
-const main = req('main');
+// What the script itself puts into `global` (util.js keeps its heap there) goes at a restart too, as in the game.
+const ownGlobals = new Set();
+const watched = fn => {
+    const had = new Set(Object.getOwnPropertyNames(global));
+    try { return fn(); } finally { for (const k of Object.getOwnPropertyNames(global)) if (!had.has(k)) ownGlobals.add(k); }
+};
+const loadScript = () => {
+    for (const name in cache) delete cache[name];
+    for (const k of ownGlobals) delete global[k];
+    for (const a of args.filter(a => a.startsWith('--cfg='))) {
+        const spec = a.slice(6); const keys = spec.slice(0, spec.indexOf('=')).split('.'); const last = keys.pop();
+        let o = req('config'); for (const k of keys) o = o[k];
+        if (!o || !(last in o)) throw new Error('--cfg: config.js has no ' + spec.slice(0, spec.indexOf('=')));
+        o[last] = JSON.parse(spec.slice(spec.indexOf('=') + 1));
+    }
+    return req('main');
+};
+let main = watched(loadScript);
+const resetEvery = resetArg ? +resetArg.split('=')[1] : 0;
 const cpuSamples = [];
 let errors = 0;
 
@@ -283,8 +296,9 @@ for (let i = 0; i < ticks; i++) {
             const exits = (Memory.rooms[room.name] && Memory.rooms[room.name].plan && Memory.rooms[room.name].plan.exits || {})[sp.id];
             console.log(`   DIAG ${W.time} ${sn} blocked; exits=${JSON.stringify(exits)} near=${near.join(' ')}`); } }
     }
+    if (resetEvery && i && i % resetEvery === 0) main = watched(loadScript);
     W.inScript = true;
-    try { main.loop(); } catch (e) { errors++; console.log('!! loop exception at ' + W.time + ': ' + (e.stack || e)); if (errors > 20) break; }
+    try { resetEvery ? watched(() => main.loop()) : main.loop(); } catch (e) { errors++; console.log('!! loop exception at ' + W.time + ': ' + (e.stack || e)); if (errors > 20) break; }
     W.inScript = false;
     // Ticks a room's labs were set to sleep through more than 200 ticks ahead (Memory.rooms[ROOM].labs.wake) with a
     // run of reactions still on: no reaction takes longer than 160, so that is a run waiting for something else.
@@ -317,7 +331,7 @@ for (const a of args.filter(a => a.startsWith('--dump='))) {
     console.log('Memory.' + a.slice(7) + ' = ' + JSON.stringify(o));
 }
 const avg = cpuSamples.reduce((a, b) => a + b, 0) / cpuSamples.length;
-const max = Math.max(...cpuSamples);
+const max = cpuSamples.reduce((a, b) => Math.max(a, b), 0);   // not Math.max(...): more than some 120,000 arguments overflow the stack
 console.log(`\nsim: ticks=${ticks} errors=${errors} avgMs=${avg.toFixed(2)} maxMs=${max.toFixed(1)} memoryBytes=${memoryJson.length} stats=${JSON.stringify(W.stats)}`);
 console.log('events: ' + W.logs.join(' | '));
 if (W.notifications.length) console.log('notifications: ' + W.notifications.join(' | '));

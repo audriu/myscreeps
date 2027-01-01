@@ -22,7 +22,7 @@ function runLinks(st) {
 
     // In the focus room every link works for the controller: haulers fill the source links
     // too (roles.js), and what they hold waits for the controller link instead of going back.
-    const relay = !!ctrlLink && isFocus(st.name);
+    const relay = !!ctrlLink && pushed(st.name);
     for (let i = 0; i < st.sourceLinks.length; i++) {
         const link = st.sourceLinks[i];
         if ((link.store[RESOURCE_ENERGY] || 0) < min) continue;
@@ -46,7 +46,8 @@ function balanceTerminals(states) {
         if (!st.terminal || !st.storage) continue;
         const storageEnergy = (st.storage.store[RESOURCE_ENERGY] || 0);
         const terminalEnergy = (st.terminal.store[RESOURCE_ENERGY] || 0);
-        // The focus room keeps what it has: it gives nothing away.
+        // The focus room and the cycling room keep what they have: they give nothing away.
+        if (require('praise').isPraise(st.name)) continue;
         if (isFocus(st.name)) {
             if (storageEnergy < cfg.receiverStorage && st.terminal.store.getFreeCapacity() >= cfg.amount * 2) receivers.push(st);
             continue;
@@ -112,6 +113,11 @@ function focusName() {
         if (!ctrl || !ctrl.my || ctrl.level >= 8 || ctrl.level < 6 || !room.terminal || !room.terminal.my) return null;
         return name;
     });
+}
+
+/** The focus room, or one that is pushed up again with its stock (cycle.js). */
+function pushed(name) {
+    return isFocus(name) || require('cycle').pushing(name);
 }
 
 function isFocus(name) {
@@ -184,6 +190,7 @@ function shareFloor(st) {
  * room's surplus goes to the focus room.
  */
 function sharer(st) {
+    if (require('praise').isPraise(st.name)) return false;
     if (!config.terminal.share || !st.terminal || !st.terminal.my || !st.storageActive || st.bootstrap) return false;
     if (st.rcl < 8 && (st.storage.store[RESOURCE_ENERGY] || 0) <= config.terminal.shareRich) return false;
     if (require('industry').isHub(st.name)) return false;
@@ -231,24 +238,29 @@ function noteReceived(name, n) {
  */
 function shareEnergy(states) {
     const cfg = config.terminal;
-    if (!cfg.share) return;
+    // (While energy is being sold for minerals the surplus is for the market: market.sellFirst.)
+    if (!cfg.share || (util.heap.sellFirst || 0) > Game.time) return;
     const industry = require('industry');
-    const takers = states.filter(t => t.rcl < 8 && t.terminal && t.terminal.my && t.storageActive && !t.danger && !t.bootstrap &&
+    const praise = require('praise');
+    const first = states.find(t => praise.wantsEnergy(t) && !t.danger);
+    const takers = first ? [first] : states.filter(t => t.rcl < 8 && !praise.isPraise(t.name) && t.terminal && t.terminal.my && t.storageActive && !t.danger && !t.bootstrap &&
         (t.storage.store[RESOURCE_ENERGY] || 0) < cfg.shareTo && t.terminal.store.getFreeCapacity() >= cfg.amount + 10000);
     if (!takers.length) return;
     const log = util.heap.shareLog || (util.heap.shareLog = {});
     for (let i = 0; i < states.length; i++) {
         const g = states[i];
-        if (!sharer(g) || g.danger || g.terminal.cooldown || terminalUsed(g.terminal)) continue;
+        if (first === g || !sharer(g) || g.danger || g.terminal.cooldown || terminalUsed(g.terminal)) continue;
         // The fee for whatever else the terminal ships stays in it.
         const spare = (g.terminal.store[RESOURCE_ENERGY] || 0) - config.industry.feeEnergy;
         if (spare < FOCUS.minSend) continue;
         let best = null;
         let bestScore = Infinity;
+        // A room that piles energy up sends it further: a fifth of it for the way is less than all of it lying there.
+        const reach = (g.storage.store[RESOURCE_ENERGY] || 0) > cfg.shareFarAbove ? cfg.shareFar : cfg.shareRange;
         for (let j = 0; j < takers.length; j++) {
             const t = takers[j];
             const d = util.roomDistance(g.name, t.name);
-            if (d > cfg.shareRange || !util.linked(g.name, t.name)) continue;
+            if ((d > reach && t !== first) || !util.linked(g.name, t.name)) continue;
             const score = (t.storage.store[RESOURCE_ENERGY] || 0) + received(t.name) + d * 1000 - (industry.labRoom(t) ? cfg.shareLab : 0);
             if (score < bestScore) {
                 bestScore = score;
@@ -262,6 +274,7 @@ function shareEnergy(states) {
         if (g.terminal.send(RESOURCE_ENERGY, n, best.name, 'share') === OK) {
             useTerminal(g.terminal);
             noteReceived(best.name, n);
+            if (best === first) praise.mem().in = (praise.mem().in || 0) + n;
             const key = g.name + '>' + best.name;
             log[key] = (log[key] || 0) + n;
         }
@@ -360,6 +373,6 @@ function feedFocus(states) {
 
 module.exports = {
     runLinks, balanceTerminals, useTerminal, terminalUsed,
-    focusName, isFocus, isDonor, donorSurplus, focusKeep, focusStock, focusWork, feedFocus,
+    focusName, pushed, isFocus, isDonor, donorSurplus, focusKeep, focusStock, focusWork, feedFocus,
     sharer, shareSurplus, inflowWork, noteReceived, shareEnergy,
 };

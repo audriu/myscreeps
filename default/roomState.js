@@ -179,12 +179,17 @@ function build(room) {
     if (mineralContainer) usedContainers[mineralContainer.id] = true;
     const loot = findLoot(room, containers, usedContainers);
 
+    // The storage stands beside the controller (cycle.js): the upgraders take their energy there.
+    const beside = mem.plan && mem.plan.stores;
+    const byCtrl = !!(beside && storage && storage.pos.x === beside.s[0] && storage.pos.y === beside.s[1] && (rcl >= 4 || storage.store[RESOURCE_ENERGY] > 0));
+    if (byCtrl) ctrlContainer = null;
+
     let ctrlLink = null;
     let storageLink = null;
     const sourceLinks = [];
     for (let i = 0; i < links.length; i++) {
         const l = links[i];
-        if (ctrl && l.pos.inRangeTo(ctrl.pos, 3)) {
+        if (ctrl && !byCtrl && l.pos.inRangeTo(ctrl.pos, 3)) {
             ctrlLink = l;
             continue;
         }
@@ -257,6 +262,7 @@ function build(room) {
         roads,
         sources: srcInfo,
         ctrlContainer,
+        byCtrl,
         mineral,
         extractor,
         mineralContainer,

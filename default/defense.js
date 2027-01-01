@@ -206,6 +206,37 @@ function fortifyTargets(st) {
     return out;
 }
 
+/** A calm room that keeps one small worker (config.population.leanWorker). */
+function lean(st) {
+    return config.population.leanWorker > 0 && st.rcl >= config.population.leanFrom && !!st.storage && !st.sites.length && !st.danger && !st.downgrade && !underFire(st);
+}
+
+/**
+ * Hits a calm room keeps its wall at: wallKeep, or what half of its ramparts had already when that is more (holding
+ * a wall costs the same at any height, 3 hits a tick for a rampart; only raising it is dear). A new perimeter starts anew.
+ */
+function wallGoal(st, list) {
+    const plan = st.mem.plan || {};
+    const hits = list.map(r => r.hits).sort((a, b) => a - b);
+    const now = hits.length ? Math.floor(hits[hits.length >> 1] / 10000) * 10000 : 0;
+    const held = st.mem.wallHeld;
+    if (!held || held.at !== plan.wallAt) st.mem.wallHeld = { at: plan.wallAt, hits: now };
+    else if (now > held.hits) held.hits = now;
+    return Math.min(config.planner.rampartTarget[st.rcl] || 0, Math.max(config.defense.wallKeep, st.mem.wallHeld.hits));
+}
+
+/** What the small worker mends of the wall, or null: the weakest rampart below wallGoal. */
+function thin(st) {
+    const rh = util.roomHeap(st.name);
+    if (rh.thin && Game.time - rh.thin.t < 20) return rh.thin.id ? Game.getObjectById(rh.thin.id) : null;
+    const list = (st.byType[STRUCTURE_RAMPART] || []).filter(r => r.my && kept(st, r));
+    const goal = wallGoal(st, list);
+    let best = null;
+    for (let i = 0; i < list.length; i++) if (list[i].hits < goal && (!best || list[i].hits < best.hits)) best = list[i];
+    rh.thin = { t: Game.time, id: best && best.id };
+    return best;
+}
+
 /**
  * Does a share of this room's upgrading go into its wall (config.defense.wallShare): the
  * weakest rampart it keeps is below wallShareTo, it has a storage, and its storage is not
@@ -217,6 +248,7 @@ function fortifyTargets(st) {
  */
 function wallShare(st) {
     const cfg = config.defense;
+    if (config.population.leanWorker > 0 && st.rcl >= config.population.leanFrom) return false;
     if (!cfg.wallShare || st.rcl >= 8 || !st.storage || st.downgrade) return false;
     const logistics = require('logistics');
     if (logistics.isFocus(st.name) || logistics.isDonor(st)) return false;
@@ -297,6 +329,7 @@ function repairPlan(st) {
             else if (fortify && s.hits < target) list.push({ id: s.id, urgency: 0, hits: s.hits, pos: s.pos });
             continue;
         }
+        if (s.structureType === STRUCTURE_CONTAINER && !cfg.towerContainers && s.hits > s.hitsMax * 0.15) continue;
         if (s.hits < s.hitsMax * cfg.repairBelow) {
             list.push({ id: s.id, urgency: 1, hits: s.hits, pos: s.pos, any: s.hits < s.hitsMax * cfg.towerRepairAny });
         }
@@ -653,4 +686,4 @@ function run(room, st) {
     }
 }
 
-module.exports = { run, spareEnergy, wallShare, fortifyTargets, starved, kept, wallOnly, underFire, holdWork, holdSpot, beatable, KEY_STRUCTURES };
+module.exports = { run, spareEnergy, lean, thin, wallShare, fortifyTargets, starved, kept, wallOnly, underFire, holdWork, holdSpot, beatable, KEY_STRUCTURES };

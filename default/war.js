@@ -47,7 +47,8 @@ function composition(st) {
  */
 function cheapMode() {
     const w = state();
-    return !!(w && w.cheap);
+    // (Left on after the war of 2026-12-31 it kept every terminal empty for days: no energy shared, no lab supplied.)
+    return !!(w && w.cheap && w.muster);
 }
 
 /** Energy haulers leave in a terminal: none while a low-energy muster is on. */

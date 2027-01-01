@@ -12,6 +12,7 @@ const defense = require('defense');
 const remote = require('remote');
 const industry = require('industry');
 const logistics = require('logistics');
+const praise = require('praise');
 
 const POP = config.population;
 const FOCUS = config.focus;
@@ -38,10 +39,25 @@ function haulDistance(st, src) {
     const entry = rh.dist[src.id];
     if (entry && Game.time - entry.t < 1500) return entry.d;
     const goal = src.container ? { pos: src.container.pos, range: 0 } : { pos: src.pos, range: 1 };
-    const res = PathFinder.search(st.anchor, goal, { maxRooms: 1, maxOps: 2000, plainCost: 2, swampCost: 10 });
+    // (The storage may stand by the controller, far from the spawn: that is where the energy goes.)
+    const home = POP.haulByStorage && st.storage ? st.storage.pos : st.anchor;
+    const res = PathFinder.search(home, goal, { maxRooms: 1, maxOps: POP.haulByStorage ? 4000 : 2000, plainCost: 2, swampCost: 10 });
     const d = res.path.length || 25;
     rh.dist[src.id] = { t: Game.time, d };
     return d;
+}
+
+/** CARRY parts for what the spawn and its extensions are filled with from a storage that stands `d` tiles off. */
+function fillCarry(st) {
+    const rh = util.roomHeap(st.name);
+    if (!rh.fillDist || Game.time - rh.fillDist.t > 1500) {
+        const res = PathFinder.search(st.storage.pos, { pos: st.anchor, range: 2 }, { maxRooms: 1, maxOps: 4000, plainCost: 2, swampCost: 10 });
+        rh.fillDist = { t: Game.time, d: res.path.length || 5 };
+    }
+    // What the creeps of the room cost in their lifetime, there and back.
+    let cost = 0;
+    for (const role in st.creeps) for (let i = 0; i < st.creeps[role].length; i++) cost += util.bodyCost(st.creeps[role][i].body.map(p => p.type));
+    return Math.ceil(cost / CREEP_LIFE_TIME * (2 * rh.fillDist.d + 10) / CARRY_CAPACITY);
 }
 
 /** Path length from the storage to the controller container (cached ~1500 ticks). */
@@ -72,8 +88,22 @@ function upgraderLead(st, parts) {
     return parts * CREEP_SPAWN_TIME + rh.ctrlDist.d + POP.upgraderLead;
 }
 
+/**
+ * WORK parts beyond the usual that burn a room's stock (config.population.stockWork). Bought energy arrives in the terminal and
+ * stays there: what that holds above stockTerminal counts too (268,000 lay in one room's while 24 WORK upgraded).
+ */
+function stockWork(st) {
+    const S = POP.stockWork;
+    if (!S || !st.storage || st.rcl < (S.rcl || 5) || st.rcl >= 8) return 0;
+    const bank = POP.stockTerminal && st.terminal && st.terminal.my ? Math.max(0, (st.terminal.store[RESOURCE_ENERGY] || 0) - POP.stockTerminal) : 0;
+    return util.clamp(Math.floor(((st.storage.store[RESOURCE_ENERGY] || 0) + bank - S.from) / S.per), 0, S.most);
+}
+
 function upgraderWorkWanted(st) {
     const storageEnergy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
+    const cyc = require('cycle').state(st.name);
+    if (cyc === 'crew') return config.cycle.crewWork;
+    if (require('colony').exporting(st)) return st.downgrade ? 6 : config.colony.exportWork;
     if (st.rcl === 8) {
         // Saving for its nuker, building or loading it (config.nuker.rooms: the hub by default):
         // the controller only gets what holds its level.
@@ -91,7 +121,7 @@ function upgraderWorkWanted(st) {
     if (logistics.isDonor(st)) return FOCUS.donorWork;
     // The hub's labs and factory, and the first storage or terminal of a room that has no
     // storage: the income goes into those sites before it goes into the controller.
-    if ((industry.isHub(st.name) || !st.storage) && !st.downgrade) {
+    if ((industry.isHub(st.name) || !st.storage || (POP.buildFirst && !st.terminal)) && !st.downgrade) {
         let owed = 0;
         for (let i = 0; i < st.sites.length; i++) owed += st.sites[i].progressTotal - st.sites[i].progress;
         if (owed > 20000) return util.clamp(6 + Math.floor(storageEnergy / 20000), 2, 24);
@@ -114,9 +144,16 @@ function upgraderWorkWanted(st) {
     const shipped = logistics.inflowWork(st.name);
     w += st.count('courier') * 4 + remote.income(st.name) + shipped;
     if (st.ctrlContainer && (st.ctrlContainer.store[RESOURCE_ENERGY] || 0) > 1500) w += 3;
-    w = util.clamp(w, 2, 24 + shipped);
+    // Beyond that, a stock that grows is burnt: what a full storage cannot take rots at the mines.
+    const S = POP.stockWork;
+    const over = stockWork(st);
+    // (Given up and claimed again with its stock: cycle.js.)
+    const more = cyc === 'up' ? util.clamp(Math.floor((storageEnergy - config.cycle.workFrom) / config.cycle.workPer), 0, config.cycle.work - 24) : 0;
+    w = util.clamp(w + Math.max(over, more), 2, 24 + shipped + Math.max(over, more));
     // A share of it goes into the wall while that is below its goal (config.defense.wallShare).
     if (defense.wallShare(st)) w = Math.max(2, Math.round(w * (1 - config.defense.wallShare)));
+    // A home that is paying for a keeper mine leaves it the energy.
+    if (st.rcl < 8 && storageEnergy < 60000 && require('keeper').investing(st)) w = Math.min(w, config.keeper.investWork);
     if (st.downgrade) w = Math.max(w, 6);
     return w;
 }
@@ -236,14 +273,21 @@ function wants(room, st) {
     }
     if (minersAlive > 0 || containerEnergy > 500 || (st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > 1000)) {
         let wantedCarry = 0;
-        for (let i = 0; i < st.sources.length; i++) wantedCarry += Math.ceil(haulDistance(st, st.sources[i]) * 0.4) + 2;
+        const linked = POP.haulByStorage && (st.storageLink || st.ctrlLink);
+        for (let i = 0; i < st.sources.length; i++) wantedCarry += linked && st.sources[i].link ? 2 : Math.ceil(haulDistance(st, st.sources[i]) * 0.4) + 2;
         if (st.storage) wantedCarry += 4;
         // What the remote haulers bring to storage still has to reach the spawn and the controller.
-        wantedCarry += Math.ceil(remote.income(st.name) / 2);
+        if (POP.haulByStorage && st.storage && st.byCtrl) wantedCarry += fillCarry(st);
+        else wantedCarry += Math.ceil(remote.income(st.name) / 2);
         // Upgrade focus: what the upgraders burn beyond what the links bring is carried to
         // the controller container (round trips from the storage).
-        const focus = logistics.isFocus(st.name);
-        const maxHaulers = focus ? Math.max(POP.maxHaulers, FOCUS.haulers) : POP.maxHaulers;
+        const focus = logistics.pushed(st.name);
+        // A young room has no links: two haulers counted to the last CARRY left 6000 beside each source.
+        const young = st.storage && st.rcl < POP.haulBelow;
+        if (young) wantedCarry = Math.ceil(wantedCarry * POP.haulSpare);
+        const maxHaulers = focus ? Math.max(POP.maxHaulers, FOCUS.haulers) : young ? Math.max(POP.maxHaulers, POP.haulMost) : POP.maxHaulers;
+        // (The stock that is burnt beyond the income is carried to the controller as well.)
+        if (!focus && POP.stockTerminal && st.ctrlContainer) wantedCarry += Math.ceil(1.2 * stockWork(st) * (2 * feedDistance(st) + 10) / CARRY_CAPACITY);
         if (focus && st.ctrlContainer) {
             // A round trip with some waiting at both ends, and a third on top: haulers walk in
             // a row and also fill the spawn for each 4000-energy upgrader.
@@ -282,10 +326,11 @@ function wants(room, st) {
 
     // Upgraders sized by WORK parts the economy can feed.
     const wantW = upgraderWorkWanted(st);
-    const focused = logistics.isFocus(st.name);
+    const focused = logistics.pushed(st.name);
     // In the focus room an upgrader near its end is replaced ahead of time: spawning,
     // boosting and the walk take a few hundred ticks during which its place would stand empty.
-    const maxWork = st.rcl === 8 ? 15 : focused ? FOCUS.upgraderWork : 20;
+    const cycling = require('cycle').state(st.name);
+    const maxWork = cycling === 'crew' ? config.cycle.crewBody : st.rcl === 8 ? 15 : focused ? FOCUS.upgraderWork : 20;
     const fullBody = bodies.upgrader(st.cap, maxWork);
     // At RCL 8 too (config.population.upgraderLead): what the controller does not get on a tick is
     // lost there. The old one counts until it has as long left as its successor needs to get to
@@ -297,16 +342,19 @@ function wants(room, st) {
     const staying = upgraders.filter(c => !c.memory.ub && (c.spawning || c.ticksToLive == null || c.ticksToLive > replaceAt(c)));
     const haveW = sumParts(staying, WORK);
     const perUpgrader = Math.max(1, util.countParts({ body: fullBody.map(p => ({ type: p })) }, WORK));
-    const desiredUp = util.clamp(Math.ceil(wantW / perUpgrader), 1, focused ? FOCUS.upgraders : POP.maxUpgraders);
+    // (A room on its way up again with a stock to burn: a WORK part of an upgrader is worth three times what the same spawn time brings home from next door.)
+    const soloRich = config.praise.auto && st.rcl < 7 && st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > config.praise.soloRich;
+    const desiredUp = util.clamp(Math.ceil(wantW / perUpgrader) + (cycling === 'crew' ? 1 : 0), 1, focused ? FOCUS.upgraders : cycling ? config.cycle.upgraders : soloRich ? 8 : POP.maxUpgraders);
     // In the focus room a place at the controller is not spent on a stub: the next one waits
     // until a third of a full upgrader is wanted.
     const shortBy = wantW - haveW;
-    if (haveW < wantW && staying.length < desiredUp && (!focused || shortBy >= Math.min(wantW, perUpgrader / 3))) {
+    // (The cycling room on its way up has the crew of praise.js at its controller.)
+    if (!praise.climbing(st.name) && haveW < wantW && staying.length < desiredUp && (!focused || shortBy >= Math.min(wantW, perUpgrader / 3))) {
         list.push({
             role: 'upgrader',
             count: desiredUp,
             have: staying.length,
-            priority: 500,
+            priority: soloRich ? 545 : 500,
             shrink: false,
             body: e => bodies.upgrader(e, Math.min(maxWork, Math.max(1, wantW - haveW))),
         });
@@ -319,14 +367,18 @@ function wants(room, st) {
     if (st.rcl <= 4 && st.sources.length >= 2) workerWant++;
     // Spare energy and thin ramparts: one more worker thickens them (config.defense.workerFortify).
     // A donor of the upgrade focus keeps its ramparts up with the worker it has: no extra one.
-    const fortify = !st.sites.length && !logistics.isDonor(st) && defense.spareEnergy(st) && defense.fortifyTargets(st).length > 0;
+    const lean = defense.lean(st);
+    const fortify = !lean && !st.sites.length && !logistics.isDonor(st) && defense.spareEnergy(st) && defense.fortifyTargets(st).length > 0;
     if (fortify) workerWant++;
     // The wall's share of the upgrading (config.defense.wallShare) is spent by a full-size worker
     // (the one every room keeps).
     const share = defense.wallShare(st);
     // Costly sites (labs, terminal, factory) and a storage that can pay for them: more hands.
-    const bigJob = st.sites.length > 0 && !!st.storage && (st.storage.store[RESOURCE_ENERGY] || 0) > 50000;
+    const bigJob = st.sites.length > 0 && !!st.storage && ((st.storage.store[RESOURCE_ENERGY] || 0) > 50000 || (POP.buildFirst && st.rcl >= 6 &&
+        st.sites.some(s => s.structureType === STRUCTURE_TERMINAL || s.structureType === STRUCTURE_LAB)));
     if (bigJob) workerWant++;
+    // Hostiles at the wall and only the small worker of calm times: a full-size one beside it.
+    if (POP.leanWorker > 0 && st.rcl >= POP.leanFrom && (st.danger || defense.underFire(st)) && sumParts(workers, WORK) < 5) workerWant++;
     workerWant = Math.min(workerWant, POP.maxWorkers);
     // The armory's labs stand far from the storage: there the walk is most of the trip, so
     // workers are built at full size (12 WORK, 600 a load).
@@ -338,7 +390,7 @@ function wants(room, st) {
             have: alive(workers, 30),
             priority: st.sites.length && !workers.length ? 600 : 400,
             shrink: false,
-            body: e => bodies.worker(far ? e : Math.min(e, st.sites.length > 6 || fortify || share || bigJob ? 1500 : 1000)),
+            body: e => bodies.worker(far ? e : Math.min(e, st.sites.length > 6 || fortify || share || bigJob ? 1500 : lean ? POP.leanWorker : 1000)),
         });
     }
 
@@ -360,7 +412,10 @@ function wants(room, st) {
     // all times and builds them before soldiers: a squad empties the boost labs faster than one
     // chemist refills them, and a soldier that waits too long leaves half boosted.
     const warLabs = !st.bootstrap && !!(Memory.war && Memory.war.boost) && industry.isHub(st.name) && st.labs.length > 0;
-    const chem = st.bootstrap ? 0 : (warLabs ? 2 : industry.chemistWanted(st));
+    // Where the crew of the cycling room is boosted the chemist comes before the crew: its labs stood with 2952 GH and no
+    // energy at level 7 while both spawns made upgraders, and four of six went to the controller without boost.
+    const crewLabs = config.praise.crewFed && !st.bootstrap && st.labs.length > 0 && require('praise').boostLabs(st.name) > 0;
+    const chem = st.bootstrap ? 0 : (warLabs ? 2 : Math.max(crewLabs ? 2 : 0, industry.chemistWanted(st)));
     if (chem) {
         const cost = chem > 2 ? 2400 : chem > 1 ? 1200 : 600;
         // The next one is asked for while the old one still has the time its body takes at
@@ -370,9 +425,9 @@ function wants(room, st) {
         const lead = CREEP_SPAWN_TIME * bodies.chemist(Math.min(st.cap, cost)).length + 30;
         list.push({
             role: 'chemist',
-            count: warLabs ? config.industry.warChemists : 1,
+            count: warLabs ? config.industry.warChemists : industry.isHub(st.name) && config.industry.net.enabled && st.labs.length >= 3 ? 2 : 1,
             have: alive(st.creeps.chemist || [], warLabs ? 100 : lead),
-            priority: warLabs ? config.war.priority + 10 : industry.labRun(st) ? 518 : 420,
+            priority: warLabs ? config.war.priority + 10 : crewLabs ? 630 : industry.labRun(st) ? 518 : 420,
             shrink: false,
             body: e => bodies.chemist(Math.min(e, cost)),
         });
@@ -418,6 +473,7 @@ function wants(room, st) {
         if (w.minBucket && Game.cpu.bucket < w.minBucket) continue;
         // Stale claim requests: the room may have been claimed since the empire last planned.
         if (w.role === 'claimer' && w.memory && util.isOwned(w.memory.targetRoom)) continue;
+        if (w.role === 'emigrant' && !require('colony').due(w)) continue;
         const pool = (index.byHome[w.home] && index.byHome[w.home][w.role]) || [];
         let have = 0;
         for (let j = 0; j < pool.length; j++) {
@@ -436,6 +492,7 @@ function wants(room, st) {
             priority: w.priority,
             shrink: false,
             memory: w.memory,
+            tag: w.tag,
             energyCap: w.energyCap,
             body: e => bodies[w.bodyKey || w.role](e),
         });
@@ -563,7 +620,8 @@ function run(room, st) {
 
         const spawn = usable.shift();
         const suffix = usable.length || st.activeSpawns.length > 1 ? '_' + spawn.name.replace(/\D/g, '') : '';
-        const name = w.role + '_' + room.name + '_' + (Game.time % 1000000) + suffix;
+        // (tag: what a creep that goes through a portal is on the other side, where only its name is left.)
+        const name = (w.tag || w.role + '_' + room.name) + '_' + (Game.time % 1000000) + suffix;
         const memory = Object.assign({ role: w.role, home: w.home || room.name, v: config.version }, w.memory || {});
         const res = spawn.spawnCreep(body, name, { memory, directions: spawnDirections(room, spawn) });
         if (res === OK) {

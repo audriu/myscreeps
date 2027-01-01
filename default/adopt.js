@@ -41,12 +41,15 @@ function roleFromName(name) {
 
 function normalizeCreep(creep) {
     const m = creep.memory;
+    // Came through a portal: no memory, its name says what it is and for which room.
+    if (!m.role && require('colony').arrive(creep, m)) return;
+    if (m.colony && m.v === config.version && m.role && !util.isOwned(m.home)) return;
     // Re-home creeps whose room was lost (controller downgraded away).
     if (m.v === config.version && m.role && m.home && util.isOwned(m.home)) return;
     let role = m.role || roleFromName(creep.name) || 'worker';
     if (ROLE_MAP[role]) role = ROLE_MAP[role];
     const known = ['miner', 'hauler', 'upgrader', 'worker', 'courier', 'defender', 'claimer', 'scout', 'soldier', 'unclaimer',
-        'remoteMiner', 'remoteHauler', 'reserver', 'guard', 'escort', 'mineralMiner', 'chemist', 'porter'];
+        'remoteMiner', 'remoteHauler', 'reserver', 'guard', 'escort', 'mineralMiner', 'chemist', 'porter', 'emigrant', 'mule', 'fuel'];
     if (known.indexOf(role) === -1) role = 'worker';
 
     let home = null;

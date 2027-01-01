@@ -14,6 +14,8 @@ const industry = require('industry');
 const logistics = require('logistics');
 const power = require('power');
 const keeper = require('keeper');
+const praise = require('praise');
+const lines = require('lines');
 
 const heap = util.heap;
 
@@ -21,6 +23,9 @@ const heap = util.heap;
 // place only tops up from what lies within LOAD_REACH tiles of it, then goes to unload.
 // It does not walk on to a second source with the load on board.
 const LOAD_COMMIT = 0.25;
+// A remote hauler that began a load waits there until it is this full, or this many ticks (the way home is long).
+const LOAD_FULL = 0.9;
+const LOAD_WAIT = 150;
 const NONE = [];
 // What a boost has to do for a role to take it (BOOSTS effect names).
 const UPGRADE_BOOST = ['upgradeController'];
@@ -243,7 +248,11 @@ function pickEnergy(creep, st, opts, near) {
     if (opts.ctrlContainer && st.ctrlContainer) {
         consider(st.ctrlContainer, (st.ctrlContainer.store[RESOURCE_ENERGY] || 0) - (opts.ctrlContainer === true ? 0 : opts.ctrlContainer), 'withdraw', 10);
     }
-    if (opts.storageLinkDrain && st.storageLink) consider(st.storageLink, (st.storageLink.store[RESOURCE_ENERGY] || 0), 'withdraw', 30);
+    // (Where the upgraders drink from it a hauler takes only what they leave.)
+    if (opts.storageLinkDrain && st.storageLink) {
+        const left = config.links.drink && st.byCtrl && st.count('upgrader') > 0 && st.storageLink.pos.inRangeTo(st.ctrl, 4) ? 600 : 0;
+        if ((st.storageLink.store[RESOURCE_ENERGY] || 0) > left) consider(st.storageLink, (st.storageLink.store[RESOURCE_ENERGY] || 0), 'withdraw', 30);
+    }
     if (opts.links) {
         for (let i = 0; i < st.links.length; i++) consider(st.links[i], (st.links[i].store[RESOURCE_ENERGY] || 0), 'withdraw', 0);
     }
@@ -605,7 +614,7 @@ function doFortify(creep, st, m) {
     let s = m.t && m.tk === 'fortify' ? Game.getObjectById(m.t) : null;
     if (s && s.hits >= Math.min(goal, m.fg || goal)) s = null;
     if (!s) {
-        s = defense.fortifyTargets(st)[0] || null;
+        s = (defense.lean(st) ? defense.thin(st) : defense.fortifyTargets(st)[0]) || null;
         if (!s) return false;
         m.t = s.id;
         m.tk = 'fortify';
@@ -983,7 +992,7 @@ function hauler(creep, m) {
             creep.store.getUsedCapacity() === 0 && startMove(creep, st, m, false)) return;
         const keep = terminalKeep(st);
         const storageEnergy = st.storage ? (st.storage.store[RESOURCE_ENERGY] || 0) : 0;
-        const focus = logistics.isFocus(st.name);
+        const focus = logistics.pushed(st.name);
         const linkFeed = feedsStorageLink(st) || relayLinks(st).length > 0;
         // A donor of the upgrade focus, or a room at RCL8 sharing its surplus, loads its terminal
         // with what the storage holds above its keep.
@@ -1018,7 +1027,7 @@ function hauler(creep, m) {
         }
         return;
     }
-    const focus = logistics.isFocus(st.name);
+    const focus = logistics.pushed(st.name);
     const surplus = logistics.donorSurplus(st) > 0;
     const opts = {
         feedStorageLink: feedsStorageLink(st),
@@ -1042,14 +1051,14 @@ function hauler(creep, m) {
  * link's cooldown instead of the walk to the controller).
  */
 function relayLinks(st) {
-    if (!st.ctrlLink || !st.sourceLinks.length || !logistics.isFocus(st.name)) return NONE;
+    if (!st.ctrlLink || !st.sourceLinks.length || !logistics.pushed(st.name)) return NONE;
     return st.sourceLinks.filter(l => l.store.getFreeCapacity(RESOURCE_ENERGY) >= 400);
 }
 
 function feedsStorageLink(st) {
     if (!st.storageLink || !st.ctrlLink || (st.ctrlLink.store[RESOURCE_ENERGY] || 0) >= 400) return false;
     if (!st.sourceLinks.length) return true;
-    return logistics.isFocus(st.name) && st.storageLink.store.getFreeCapacity(RESOURCE_ENERGY) >= 400;
+    return logistics.pushed(st.name) && st.storageLink.store.getFreeCapacity(RESOURCE_ENERGY) >= 400;
 }
 
 /**
@@ -1057,15 +1066,17 @@ function feedsStorageLink(st) {
  * `other`: the room's second feed (link or container); a tile that touches
  * both is taken first, so the upgrader draws on whichever holds energy.
  */
-function upgradeSpot(creep, st, feed, other) {
+function upgradeSpot(creep, st, feed, other, drink) {
     const m = creep.memory;
+    if (m.spot && st.byCtrl && Math.max(Math.abs(m.spot.x - feed.pos.x), Math.abs(m.spot.y - feed.pos.y)) > 1 && !(other && Math.max(Math.abs(m.spot.x - other.pos.x), Math.abs(m.spot.y - other.pos.y)) <= 1)) delete m.spot;
     if (m.spot) {
         const p = new RoomPosition(m.spot.x, m.spot.y, st.name);
         if (creep.pos.isEqualTo(p)) return p;
         const others = p.lookFor(LOOK_CREEPS);
         if (!others.length) return p;
     }
-    for (let pass = other ? 0 : 1; pass < 2; pass++) {
+    for (let pass = drink && drink !== feed ? -1 : other ? 0 : 1; pass < 2; pass++) {
+        if (pass === 0 && !other) continue;
         for (let dx = -1; dx <= 1; dx++) {
             for (let dy = -1; dy <= 1; dy++) {
                 if (!dx && !dy) continue;
@@ -1075,7 +1086,9 @@ function upgradeSpot(creep, st, feed, other) {
                 if (util.isWall(st.name, x, y)) continue;
                 const p = new RoomPosition(x, y, st.name);
                 if (!p.inRangeTo(st.ctrl, 3)) continue;
+                if (pass === -1 && !p.isNearTo(drink)) continue;
                 if (pass === 0 && !p.isNearTo(other)) continue;
+                if (st.byCtrl && require('cycle').inWay(st.name, x, y)) continue;
                 const structs = p.lookFor(LOOK_STRUCTURES);
                 let blocked = false;
                 for (let i = 0; i < structs.length; i++) if (util.isBlockingStructure(structs[i])) blocked = true;
@@ -1274,20 +1287,24 @@ function upgrader(creep, m) {
     }
     // Near its end a boosted upgrader takes its boost back to the labs: half of it comes out again.
     if ((m.ub || creep.ticksToLive <= UNBOOST_LOOK) && giveBoostBack(creep, m, st)) return;
-    const feed = (st.ctrlLink && (st.ctrlLink.store[RESOURCE_ENERGY] || 0) > 0) ? st.ctrlLink
+    // (Storage and terminal beside the controller: whichever of them holds energy.)
+    // (What the source links send is drunk first: nobody has to carry it then.)
+    const drink = config.links.drink && st.byCtrl && st.storageLink && st.storageLink.pos.inRangeTo(ctrl, 4) ? st.storageLink : null;
+    const big = st.byCtrl ? [st.storage, creep.room.terminal, drink].filter(s => s && s.my && (s.store[RESOURCE_ENERGY] || 0) > 0 && s.pos.inRangeTo(ctrl, 4)) : null;
+    const feed = big && big.length ? big[0] : (st.ctrlLink && (st.ctrlLink.store[RESOURCE_ENERGY] || 0) > 0) ? st.ctrlLink
         : (st.ctrlContainer ? st.ctrlContainer : (st.ctrlLink || null));
     // The other of the two (link and container), when the room has both.
-    const other = feed && st.ctrlLink && st.ctrlContainer ? (feed === st.ctrlLink ? st.ctrlContainer : st.ctrlLink) : null;
+    const other = big && big.length ? big[1] || null : feed && st.ctrlLink && st.ctrlContainer ? (feed === st.ctrlLink ? st.ctrlContainer : st.ctrlLink) : null;
     const carried = creep.store[RESOURCE_ENERGY] || 0;
     if (creep.store.getFreeCapacity(RESOURCE_ENERGY) === 0) m.fetching = false;
     // In the focus room haulers bring the energy: an upgrader that walked off to the
     // storage would be gone for a hundred ticks and lose its place.
-    const stay = !!feed && logistics.isFocus(st.name) && st.count('hauler') > 0;
+    const stay = !!feed && logistics.pushed(st.name) && st.count('hauler') > 0;
     if (stay) m.fetching = false;
 
     // Parked next to a fed container/link: withdraw and upgrade in place.
     if (feed && !m.fetching && (stay || carried > 0 || (feed.store[RESOURCE_ENERGY] || 0) > 0)) {
-        const spot = upgradeSpot(creep, st, feed, other);
+        const spot = upgradeSpot(creep, st, feed, other, drink) || (big && other ? upgradeSpot(creep, st, other, feed, drink) : null);
         if (spot && !creep.pos.isEqualTo(spot)) {
             util.travel(creep, spot, { range: 0 });
             if (!creep.pos.inRangeTo(ctrl, 3)) return;
@@ -1297,7 +1314,8 @@ function upgrader(creep, m) {
         }
         // (m.ubw: on its last load before it leaves for the labs, giveBoostBack; m.again: before it goes back for its boost.)
         if (carried <= creep.store.getCapacity() / 2 && !m.ubw && !m.again) {
-            if (creep.pos.isNearTo(feed) && (feed.store[RESOURCE_ENERGY] || 0) > 0) creep.withdraw(feed, RESOURCE_ENERGY);
+            if (drink && creep.pos.isNearTo(drink) && (drink.store[RESOURCE_ENERGY] || 0) >= 50) creep.withdraw(drink, RESOURCE_ENERGY);
+            else if (creep.pos.isNearTo(feed) && (feed.store[RESOURCE_ENERGY] || 0) > 0) creep.withdraw(feed, RESOURCE_ENERGY);
             else if (other && creep.pos.isNearTo(other) && (other.store[RESOURCE_ENERGY] || 0) > 0) creep.withdraw(other, RESOURCE_ENERGY);
         }
         // Their container wears like any other (5000 hits every 500 ticks): the upgraders
@@ -1374,6 +1392,7 @@ function chooseTask(creep, st) {
     }
     if (repairObjects(st).length) return 'repair';
     // Spare energy, or the wall's share of the upgrading (its upgraders take fewer WORK parts).
+    if (defense.lean(st)) return defense.thin(st) ? 'fortify' : 'wait';
     if ((defense.spareEnergy(st) || defense.wallShare(st)) && defense.fortifyTargets(st).length) return 'fortify';
     return saving(st) ? 'wait' : 'upgrade';
 }
@@ -1388,6 +1407,11 @@ function saving(st) {
 
 function worker(creep, m) {
     let st = homeState(creep);
+    if (!st && m.colony) {
+        // A pioneer whose room is not claimed yet waits for it there.
+        util.travel(creep, util.roomCenter(m.home), { range: 10, reusePath: 50 });
+        return;
+    }
     if (!st) {
         const near = util.nearestOwnedRoom(creep.room.name, r => r.find(FIND_MY_SPAWNS).length > 0);
         if (!near) {
@@ -1455,7 +1479,7 @@ function worker(creep, m) {
     delete m.task;
     delete m.t;
     delete m.tk;
-    if (saving(st)) idle(creep, st);
+    if (saving(st) || defense.lean(st)) idle(creep, st);
     else upgrade(creep, st);
 }
 
@@ -1584,7 +1608,7 @@ function claimer(creep, m) {
         return;
     }
     // Before leaving, put our signature on the controller of the room we spawned in.
-    if (!m.homeSigned && creep.room.name === m.home && creep.room.name !== target) {
+    if (!m.homeSigned && !require('colony').via(target) && creep.room.name === m.home && creep.room.name !== target) {
         const home = creep.room.controller;
         if (!home || !home.my || (home.sign && home.sign.text === config.signature && home.sign.username === util.myName())) {
             m.homeSigned = true;
@@ -2475,12 +2499,14 @@ function remoteHauler(creep, m) {
         delete m.t;
         delete m.tk;
         delete m.at;
+        delete m.since;
     } else if (!m.working && (creep.store.getFreeCapacity() === 0 || (unsafe && carried > 0))) {
         m.working = true;
         delete m.t;
         delete m.tk;
     }
     if (m.working) {
+        if (!unsafe && lines.work(creep, m.remote)) return;
         if (creep.room.name !== st.name) {
             util.travel(creep, st.storage || st.anchor, { range: 1, reusePath: 40, via: r.via });
             return;
@@ -2508,10 +2534,20 @@ function remoteHauler(creep, m) {
     if (acquire(creep, view, { dropped: true, sourceContainers: true, minAmount: Math.min(free, Math.max(100, creep.store.getCapacity() / 2)) })) return;
     // Loaded at one source: home it goes, not on to the other source (the next hauler takes
     // that one). Also when age presses.
-    if (carried >= creep.store.getCapacity() * LOAD_COMMIT || (carried > 0 && creep.ticksToLive < trip + 40)) {
+    const begun = carried >= creep.store.getCapacity() * LOAD_COMMIT;
+    if (begun && !m.since) m.since = Game.time;
+    if (carried >= creep.store.getCapacity() * LOAD_FULL || (begun && Game.time - m.since > LOAD_WAIT) || (carried > 0 && creep.ticksToLive < trip + 40)) {
         m.working = true;
         delete m.t;
         delete m.tk;
+        delete m.since;
+        return;
+    }
+    if (begun && m.at) {
+        // The rest of the load comes from where it was begun (acquire): it waits there.
+        util.markIdle(creep);
+        const there = new RoomPosition(m.at.x, m.at.y, m.remote);
+        if (!creep.pos.inRangeTo(there, 3)) util.travel(creep, there, { range: 2 });
         return;
     }
     // Wait at the fullest container, out of the miner's way.
@@ -2742,8 +2778,11 @@ function chemist(creep, m) {
 }
 
 // Power bank teams: power.js decides and carries out; it borrows two helpers from here.
-const BANK_HELP = { recycle, homeState };
+const BANK_HELP = { recycle, homeState, takeBoost, giveBoostBack };
 const ROLES = {
+    emigrant: (creep, m) => require('colony').emigrant(creep, m),
+    mule: (creep, m) => require('colony').mule(creep, m),
+    fuel: (creep, m) => require('colony').fuel(creep, m),
     miner, hauler, upgrader, worker, courier, defender, claimer, scout, soldier, unclaimer,
     remoteMiner, remoteHauler, reserver, guard, escort, mineralMiner, chemist, porter,
     bankAttacker: (creep, m) => power.roles.bankAttacker(creep, m, BANK_HELP),
@@ -2752,6 +2791,11 @@ const ROLES = {
     keeperKiller: (creep, m) => keeper.roles.keeperKiller(creep, m, BANK_HELP),
     keeperMiner: (creep, m) => keeper.roles.keeperMiner(creep, m, BANK_HELP),
     keeperHauler: (creep, m) => keeper.roles.keeperHauler(creep, m, BANK_HELP),
+    praiser: (creep, m) => praise.roles.praiser(creep, m, BANK_HELP),
+    praiseCarrier: (creep, m) => praise.roles.praiseCarrier(creep, m, BANK_HELP),
+    praiseClaimer: (creep, m) => praise.roles.praiseClaimer(creep, m, BANK_HELP),
+    cycleClaimer: (creep, m) => require('cycle').cycleClaimer(creep, m),
+    praiseMover: (creep, m) => praise.roles.praiseMover(creep, m, BANK_HELP),
 };
 
 /**

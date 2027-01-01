@@ -50,10 +50,14 @@ module.exports = {
     },
     // Console summary interval (ticks).
     logEvery: 100,
+    closedEdges: true,      // a way inside a room keeps off its edge tiles (util.insideCallback)
+    swampByBody: true,      // swamp costs a creep what it slows its body (util.swampCost): a claimer with five MOVEs and an empty hauler walk straight over it
+
     // Generate pixels when the bucket is full and average CPU is comfortable (market.growth sells them).
     pixels: true,
 
     planner: {
+        terminalFrom: 6,        // the level from which on a terminal is built (the game allows one from 6 on)
         version: 1,
         interval: 100,          // ticks between planning passes per room (staggered)
         maxPassesPerTick: 3,    // planner passes allowed empire-wide per tick (CPU spikes)
@@ -76,8 +80,19 @@ module.exports = {
     },
 
     population: {
+        // A room of level 6 up with nothing to build and no hostiles keeps one worker of this much energy that mends
+        // and holds the wall (defense.wallKeep), and stands by when that is done: what it upgraded with had no boost. 0: off.
+        leanWorker: 600,
+        leanFrom: 6,            // ... from this level on
         maxBootstrapWorkers: 3,
         maxHaulers: 4,
+        haulByStorage: false,    // a room's own haulers: distances from the storage, a source with a working link asks for none
+        buildFirst: false,      // the first terminal of a room comes before its upgrading, and terminal and labs get one more worker whatever is in stock
+        haulBelow: 0,           // rooms below this level ...
+        haulSpare: 1,           // ... get this much more CARRY than the distances ask for ...
+        haulMost: 6,            // ... in this many haulers at most
+        stockTerminal: 45000,       // energy in the terminal above this counts as stock for that too (0: no)
+        stockWork: { from: 60000, per: 4000, most: 40, rcl: 5 },   // below RCL 8: upgraders beyond 24 WORK, one more for every `per` energy above `from` in the storage
         maxUpgraders: 4,
         maxWorkers: 3,
         maxDefenders: 2,
@@ -102,7 +117,7 @@ module.exports = {
         // nearest free tower mends it at any distance.
         towerRepairAny: 0.25,
         // Towers only grow ramparts toward the target when storage holds this much.
-        fortifyMinStorage: 50000,
+        fortifyMinStorage: 5000000,
         // Repair non-rampart structures (roads, containers) below this fraction of max hits.
         repairBelow: 0.5,
         // With nothing to build or repair, workers thicken ramparts toward
@@ -135,6 +150,12 @@ module.exports = {
         // towerHoldTicks (the nearest ones, as few as out-repair the hits): at range a
         // tower spends five times the energy a worker does.
         wallHoldTicks: 50,
+        // The small worker of a calm room (population.leanWorker) keeps every rampart of the wall at this many
+        // hits, with no more WORK than that takes and nothing for thickening it further. 0: the old rules.
+        wallKeep: 200000,
+        // A container beside a miner or upgrader is mended by those (100 hits for an energy, a tower 20 to 80): the
+        // towers leave containers alone until they are about to go.
+        towerContainers: false,
         towerHoldTicks: 20,
         // A room with a perimeter keeps up only that city wall (and ramparts over other
         // players' leftovers): no new ramparts over spawns, towers, storage and the rest,
@@ -142,7 +163,10 @@ module.exports = {
         wallOnly: true,
     },
 
-    links: { minSend: 400 },
+    links: {
+        drink: false,            // storage by the controller: the upgraders take what the source links send straight from the link
+        receiverFirst: false,    // the link at the storage or the controller before those at the sources
+        minSend: 400 },
 
     // Offensive squads, driven from the console through Memory.war:
     //   Memory.war = { muster: true }        every room accumulates soldiers (up to maxPerRoom)
@@ -218,9 +242,9 @@ module.exports = {
     remote: {
         enabled: true,
         minRcl: 4,              // homes below this (or without storage) mine no remotes
-        perRoom: 3,             // remote rooms per home (one more with a second spawn)
-        depth: 2,               // 2: also rooms behind a highway, a room of ours or an unguarded room; 1: neighbours only
-        maxDist: 110,           // path tiles from the home storage to a source
+        perRoom: 9,             // remote rooms per home (one more with a second spawn)
+        depth: 3,               // 2: also rooms behind a highway, a room of ours or an unguarded room; 1: neighbours only
+        maxDist: 170,           // path tiles from the home storage to a source
         maxSpawnLoad: 0.75,     // share of a home's spawn time its creeps may take, remotes included
         minBucket: 6000,        // CPU bucket needed to take on another remote
         pauseBucket: 2000,      // below this no remote creep is replaced (they die out, the load drops)
@@ -250,6 +274,8 @@ module.exports = {
         killerDamage: 180,
         killerOutheal: 0.7,
         killerStands: 200,
+        raidReady: 60000,       // energy dug since the last raid from which on a second killer stands by (0: never) ...
+        raidLate: 150000,       // ... up to this much (no stronghold in the sector then: no raid comes)
         squad: 3,               // ... or until as many killers as it takes, this many at most, have gathered and go in together (1: wait them out)
         squadMargin: 100,       // fewer than that go when they do this much more damage a tick than the two best healers heal
         squadPriority: 640,     // spawn priority of the missing ones (below the home's miners and haulers, above all else)
@@ -260,7 +286,15 @@ module.exports = {
         peek: 100,              // the killer looks for them from the room's edge this often
         startBelow: 50000,      // a mine starts while the empire holds less than this of its mineral ...
         stopAbove: 60000,       // ... and stops at this much (the market sells above 60,000)
-        max: 2,                 // mines at once (one per home)
+        max: 2,                 // mines at once ...
+        perHome: { 7: 1, 8: 2 },    // ... of a home at that level
+        depth: 1,               // keeper rooms this many rooms out
+        startEvery: 1500,       // a home takes the next one on this long after the last
+        maxLoad: 0.75,          // ... while its spawns are no busier than this
+        helpRange: 2,           // rooms this near (by road) build creeps for a mine whose home's spawns ...
+        helpAbove: 0.6,         // ... are busier than this (0: only the home builds them) ...
+        helpEnergy: 3000,       // ... while their spawns and extensions hold this much
+        minValue: 8,            // energy a tick a mine has to bring, by its distance
         lairReach: 6,           // the mineral's lair is at most this far from it ...
         otherLair: 8,           // ... and no other lair this close (two keepers: left alone)
         reach: 5,               // a keeper or invader this close to the miner's tile sends miner and hauler out ...
@@ -278,7 +312,13 @@ module.exports = {
         // them and the home's storage. With a keeper about they wait a few tiles off.
         sources: true,
         srcWork: 10,            // WORK of a source's miner (7 empty it in its 300 ticks)
-        srcHaulers: 6,          // haulers at most (counted from the walk, from srcShare of each source's 4000 ...
+        investWork: 5,          // WORK of a home's upgraders (below RCL 8) while one of its mines gets its creeps
+        staged: true,           // a mine's sources are opened one after the other, each when the haulers of the last are there
+        srcMargin: 1.15,        // haulers on top of what the round trips take
+        srcTune: 500,           // ticks between two changes of their number by what waits at the sources (0: never) ...
+        srcFull: 1400,          // ... one more above this much energy a source ...
+        srcIdle: 350,           // ... and one fewer below this
+        srcHaulers: 16,          // haulers at most (counted from the walk, from srcShare of each source's 4000 ...
         srcShare: 0.8,
         srcCorpse: 600,         // ... and from what its keeper leaves when it is shot: a fifth of its body) ...
         srcHaulerEnergy: 2500,  // ... of this body (25 CARRY: 1250 a load)
@@ -287,7 +327,7 @@ module.exports = {
         srcSpare: 20,           // a hauler makes no trip it is too old for (the walk and this many ticks; 0: it dies with its load)
         rest: 6,                // where they wait: this far from every lair and from what it guards
         margin: 6,              // a miner is off this many ticks (and its walk) before the lair makes a keeper ...
-        enter: 40,              // ... and nobody on the way there goes in with fewer than this many more
+        enter: 20,              // ... and nobody on the way there goes in with fewer than this many more
         boxRepair: 0.8,         // a miner mends its container below this share of its hits
         hurt: 0.7,              // a miner or hauler below this share of its hits goes home to the towers first
     },
@@ -315,6 +355,8 @@ module.exports = {
         terminalMax: 100000,    // non-energy a terminal away from the hub holds at most
         batch: 5000,            // largest single shipment
         feeEnergy: 3000,        // energy kept in a terminal that has something to ship
+        crewKeep: 4000,         // of the upgrade boost a lab room makes up to this much for the cycling room's crew (praise.js) while that lacks some
+        boostMax: 90000,        // no more of an upgrade boost is made while the empire holds this much of it (the war boosts do not count)
         chemistAt: 3000,        // units waiting to be carried inside a room before it gets a chemist
         // Lab rooms: the rooms that upgrade most build labs of their own (one site at a time),
         // make the upgrade boost with them and keep their upgraders boosted (GH +50%, GH2O +80%,
@@ -326,14 +368,25 @@ module.exports = {
         // automatically, editable). A lab room at RCL 8 no longer counts: another room below 8
         // is picked, and the one at 8 keeps supplyLow of the boost for its own upgrader (15 WORK,
         // 450 a life) and gives the rest of what it makes to the others.
-        labRooms: 6,            // how many rooms below RCL 8 are picked (0: only those put on the list by hand)
+        labRooms: 12,            // how many rooms below RCL 8 are picked (0: only those put on the list by hand)
         labRoomsAtOnce: 3,      // ... and how many of them build their labs at the same time
         upgradeWindow: 3000,    // ticks over which the upgrading of a room is measured before it can be picked
-        roomLabs: 6,            // labs in each (0: no labs away from the hub)
+        roomLabs: 10,            // labs in each (0: no labs away from the hub)
+        earlyLab: false,        // a colony of level 6 without a terminal gets one lab (colony.earlyStock: its boost comes by carrier)
+        labsFrom: 6,            // a room is picked once its level allows this many of them
+        oneLab: true,          // a room of level 6 up that is not on the list builds one lab and gets the finished boost by terminal
         roomLabsWork: 4,        // WORK parts of upgrading such a room keeps while one of its labs is being built
         // What those labs make until the room holds `keep` of it. Console override:
         // Memory.empire.roomGoals = [{ res: 'XGH2O', keep: 1500 }]
-        roomGoals: [{ res: 'GH2O', keep: 1500 }],
+        roomGoals: [{ res: 'GH2O', keep: 600 }],
+        cheapGoals: [{ res: 'GH', keep: 1500 }],   // ... and while boost is short: the colonies' labs near empty, or this share of the upgraders' WORK without
+        cheapBoost: true,
+        cheapBare: 0.3,
+        cheapStock: 25000,      // ... and the empire holds less than this of the upgrade boosts (0: whatever it holds)
+        cheapCrew: true,        // the crew of the cycling room counts too, and the labs of its rooms make GH as well then
+        boostStay: 500,         // of the upgrade boost a room at 8 keeps while the crew of the cycling room waits for some (0: as much as ever)
+        idleKeep: 6000,            // a lab room whose goals are met goes on making upgrade boost up to this much of it, for the others (0: it stops)
+        bigChemist: 6,          // with this many labs a room gets a chemist of 800 a load instead of 400 (0: never)
         // A boosted upgrader gives half of its boost back at the end of its life (unboostCreep:
         // 15 of the 30 units every part took), so the same ghodium keeps up to twice as many WORK parts
         // boosted. The lab that takes the boosts off then cools down for as long as that much
@@ -358,12 +411,40 @@ module.exports = {
         // What the labs need comes by terminal: a room holding less than supplyLow of a reagent
         // is topped up to `supply`, from the hub (what that holds beyond supplyFloor) or from
         // any other room with `supply` to spare. A lab room keeps twice `supply` of each.
-        supply: 1500,
-        supplyLow: 500,
+        supply: 3000,
+        supplyLow: 1500,
         supplyFloor: 10000,
+        // The lab network: every lab room (and the hub) makes whatever step of the upgrade boost the
+        // empire is shortest of, 3000 at a time, and hands it on by terminal.
+        net: {
+            enabled: false,
+            run: 3000,          // units of a run (a reagent lab holds 3000)
+            min: 1000,          // ... and at least
+            // The hub makes this for sale (market.js sells all it holds of it) and works on nothing else; null: nothing
+            // (Memory.empire.shop = false stops it).
+            shop: { res: 'XGH2O', keep: 6000 },
+            boostRooms: true,   // a room of level 6 or more without labs of its own gets one, to boost its upgraders
+            spareAt: 4,         // from this many labs on one is set aside for the upgraders while one of them is due a boost (3: rooms at RCL 6 too)
+            boostLate: true,    // an upgrader that went without at its birth gets its boost later
+            chain: true,        // each room makes the boost from base minerals on its own ...
+            chainRun: 1500,     // ... this many units a step ...
+            chainMin: 500,
+            chainBase: 3000,    // ... and keeps this much of each base mineral (twice of H)
+            cover: 14000,       // GH and GH2O in the empire from which on GH is made into GH2O
+            ahead: 500, stage: 6000, boostAhead: 350,         // the next run is ordered this many ticks before the labs are done
+            patience: 600,      // a run starts with what has come of its reagents after this long
+            drop: 3000,
+            base: 8000,         // a base mineral there is less of is broken out of a compound (reverse)
+            baseList: ['Z', 'K', 'U', 'L', 'H', 'O'],
+            goals: [{ res: 'GH2O', keep: 60000 }, { res: 'GH', keep: 9000 }, { res: 'OH', keep: 9000 },
+                { res: 'G', keep: 9000 }, { res: 'ZK', keep: 7000 }, { res: 'UL', keep: 7000 }],
+            boostLow8: 450, boostTo8: 900,      // of the upgrade boost a room at RCL 8 is topped up to boostTo8 below boostLow8 ...
+            boostLow: 900, boostTo: 1800,       // ... and one below RCL 8
+            chemist: 2,
+        },
         // Labs (the hub's and the lab rooms').
-        labBatch: 1000,         // units of product per reaction run at least ...
-        labRun: 400,            // ... and what the labs that react make in this many ticks (3000 at most): the hub's
+        labBatch: 2000,         // units of product per reaction run at least ...
+        labRun: 1000,            // ... and what the labs that react make in this many ticks (3000 at most): the hub's
                                 // eight make 3000 ZK, UL or G a run, a lab room's three stay at labBatch
         reagentLow: 1000,       // a reagent lab is refilled when it holds less than this (and the run needs more)
         labMin: 200,            // a reaction needs this much of each reagent in the room
@@ -378,6 +459,10 @@ module.exports = {
         // lacks one of those: GO gives ghodium in one step, ZH and ZO the zynthium there is
         // least of. Never one that the reaction is on the way to making. [] turns it off.
         reverse: ['GO', 'ZH', 'ZO', 'KH', 'KO', 'UH', 'UO', 'LH', 'LO'],
+        // Lab rooms short of a base mineral get such a compound and break it up themselves, and the
+        // market buys no mineral while the empire holds it bound above unbindKeep of each compound.
+        unbind: true,
+        unbindKeep: 3000,
         // The hub with an armory (Memory.rooms[hub].armory = { x, y }: all labs at that spot)
         // makes war boosts instead: the strongest tier for TOUGH, HEAL, ATTACK, RANGED_ATTACK
         // and MOVE, 5000 of each first, then up to 20000. Console override: armory.goals.
@@ -438,7 +523,7 @@ module.exports = {
         // ... and of these as much as it says: every GH2O takes two H and an O, and the labs
         // can turn over 70,000 H a day; power is burnt at a few thousand a day and sells at
         // 2500 Cr (anything else named here is sold above its number too).
-        stocks: { H: 150000, O: 100000, power: 4000 },
+        stocks: { H: 600000, O: 100000, L: 100000, X: 5000, UH: 600000, KH: 600000, LH: 600000, ZH: 600000, LO: 600000, KO: 600000, power: 0 },
         perRoom: 3,             // different resources a room offers at once (two batches of each wait in its terminal)
         batch: 5000,            // most units per deal
         orderSize: 10000,       // most units in one order of ours
@@ -454,6 +539,7 @@ module.exports = {
         maxFeeValue: 0.05,      // ... or more, while that energy is worth no more than this share of the price
         energyFloor: 2000,      // energy a terminal keeps when it pays for a deal
         seed: 50000,            // credits of the present balance the script may use for order fees (the rest is `keep`)
+        keepAll: true,          // false: Memory.empire.market.keep starts at 0, not at the balance trading starts with
         mineAt: 2,              // a mineral trading at this many times the price of energy is mined for sale ...
         mineAhead: 20000,       // ... up to this much beyond `stock`
         // Buying (only what Memory.empire.market.buy lists).
@@ -471,15 +557,29 @@ module.exports = {
             pixelKeep: 0,           // pixels kept (Memory.empire.market.keepPixels)
             pixelDeals: 4,          // deals per pass (the game allows 10 a tick)
             energy: true,           // a buy order of energy for every room below RCL8 with a storage and a terminal ...
+            energyAbove: { on: 20000000, off: 8000000 },      // { on, off }: only with credits to spare, once the minerals of growth.mix are stocked (null: always)
             energyTo: 200000,       // ... while its storage and terminal hold less than this
+            steady: true,           // an order of the mineral mix stands until it is filled, and `rich` counts the credits held, open bids included
+            rich: 5000000,          // with fewer credits than this the minerals bound in our compounds are used before any are bought
+            // With `energy` false: energy is sold while fewer credits than `below` are left and a mineral on the
+            // shopping list lacks `short` of its stock; from terminals above `floor` in rooms above `keep`, for `at` of the usual price net.
+            sellEnergy: { below: 3000000, short: 1, floor: 4000, keep: 18000, at: 0.6, lot: 5000, deals: 3 },
+            // The minerals of `goal` are bought in the order in which they run out at `rate` of it a tick, up to `ticks`
+            // of supply, in orders of `lot` units or more; the shortest gets the credits before any other.
+            mix: { goal: 'GH2O', rate: 4.2, ticks: 9000, rich: 14000, lot: 300, bound: 0.5 },
+            // The base minerals the labs make the upgrade boost from: bought while the empire holds less than this of each, at
+            // listAt times the usual price at most (Memory.empire.market.buy comes first, with a price of its own).
+            minerals: true,
+            list: { H: 100000, O: 40000, L: 50000, K: 60000, Z: 60000, U: 40000 },
+            listAt: 1.25,
             energyLot: 50000,       // units per order
             energyMax: 1.5,         // the most we bid, as a share of the usual price (a cent over the best other bid)
             perPass: 6,             // orders placed or repriced per pass
-            boosts: true,           // GH, GH2O, XGH2O bought for the lab rooms while their points cost less than bought energy's
+            boosts: false,           // GH, GH2O, XGH2O bought for the lab rooms while their points cost less than bought energy's
             boostUse: 0.7,          // share of its life a boosted WORK part upgrades (what a boost is worth)
             boostStock: 15000,      // of each the empire holds at most
             boostLot: 2000,         // units per order: a bid of 10,000 at 3000 Cr held 28M back that energy could have had
-            inputs: true,           // what ghodium is made of is bought for the hub's labs ...
+            inputs: false,           // what ghodium is made of is bought for the hub's labs ...
             inputList: ['ZK', 'UL'],
             inputAt: 0.6,           // ... while the pair costs no more than this share of what the ghodium is worth as GH
             inputMax: 1.2,          // ... each at this share of its usual price at most
@@ -491,6 +591,11 @@ module.exports = {
             // industry.supplyFloor (10000): a number at or below that would feed nobody.
             chain: { H: 25000, O: 15000 },
             chainAt: 0.4,
+            // With the lab rooms making the boost from base minerals (industry.net): of each this much in the empire
+            // (17 lab rooms keep 3000 of each, twice of H), while all seven cost no more than netChainAt of the GH2O.
+            netChain: { Z: 60000, K: 60000, U: 60000, L: 60000, O: 60000, H: 120000 },
+            netChainAt: 0.8,
+            netLot: 6000,
         },
     },
 
@@ -527,31 +632,31 @@ module.exports = {
         enabled: true,
         observerEnergy: 20000,  // storage energy before an RCL8 room places its observer (it costs 8k)
         spawnEnergy: 120000,    // ... and before the hub places its power spawn (100k), once there is power to burn
-        scanRange: 5,           // an observer watches the highway rooms this many rooms around it (10 at most)
+        scanRange: 7,           // an observer watches the highway rooms this many rooms around it (10 at most)
         scanEvery: 3,           // ticks between two looks
         banks: true,            // false: banks are recorded, nobody is sent
-        bankRange: 5,           // rooms by road from the base to the bank at most
-        bankMinPower: 3000,     // smaller banks are left alone (3000 sell for what the team costs twice over)
+        bankRange: 7,           // rooms by road from the base to the bank at most
+        bankMinPower: 2000,     // smaller banks are left alone (3000 sell for what the team costs twice over)
         // No new team while this much power is in stock. The market sells what the empire holds
         // above market.stocks.power (4000), so the stock no longer stands in the way: on
         // 2026-12-23 6117 waited, burnt at 129 in 1500 ticks, and no bank had been touched for weeks.
-        bankStock: 8000,
-        bankMinEnergy: 50000,   // storage energy a base needs to send a team (three pairs and their haulers cost 40k)
+        bankStock: 60000,
+        bankMinEnergy: 30000,   // storage energy a base needs to send a team (three pairs and their haulers cost 40k)
         // Ticks between two teams from one base. The hub spares about 7 energy a tick; a team
         // takes 50,000 of it, and what is left above processAbove burns power at 50 a unit.
         // With a bank in range all the time and no rest every spare unit went to teams
         // (2026-12-23: the storage fell from 60k to 23k and the power spawn stood still).
         // 10000: about a third of what the hub spares is burnt, the rest breaks banks. 0: no rest.
-        bankEvery: 10000,
+        bankEvery: 2500,
         // Only RCL8 rooms send teams: there a pair deals 600 a tick and three pairs break a bank
         // in one lifetime. An RCL7 room (420 a tick, 5400 energy for one healer) may be let in
         // with 7; it needs replacements and takes much longer to fill its extensions for them.
         bankMinRcl: 8,
         bankTeams: 3,           // pairs at one bank at most (also limited by the free tiles around it)
-        bankRaids: 1,           // banks worked at the same time
+        bankRaids: 2,           // banks worked at the same time
         bankMargin: 300,        // ticks of the bank's life the plan leaves unused
         haulerSlack: 50,        // ticks the haulers are sent ahead of the last hit
-        processAbove: 60000,    // storage energy above which the power spawn burns power (50 energy each)
+        processAbove: 100000000,    // storage energy above which the power spawn burns power (50 energy each)
         // A room first builds and loads its nuker (config.nuker), then its power spawn: that job
         // ends, this one never does. false: the power spawn first, the nuker with what is left.
         afterNuker: true,
@@ -590,6 +695,8 @@ module.exports = {
         shareLoad: 20000,
         shareTo: 50000,
         shareLab: 20000,
+        shareFarAbove: 60000,   // with more than this in its storage a room sends as far as shareFar
+        shareFar: 12,
         shareRange: 5,          // rooms (linear) a shipment goes at most: the fee is 3% of it at 1 room, 15% at 5
         shareWindow: 3000,
     },
@@ -620,6 +727,152 @@ module.exports = {
         donorKeep: 25000,       // storage energy a donor keeps for itself
         donorLoad: 15000,       // energy haulers put into a donor's terminal to be sent
         minSend: 2000,          // smallest shipment
+    },
+
+    // Roads to the sources of remote rooms and keeper mines (lines.js), built and mended by the haulers.
+    lines: {
+        enabled: true,
+        fromLevel: 0,           // rooms from this controller level on build them
+        every: 50,              // ticks between two looks at a line that is not finished
+        perTick: 4,             // ways worked out on one tick (all of them are after a restart of the script)
+        sites: 5,               // construction sites a line has open at once ...
+        maxSites: 80,           // ... and all of ours together (the game allows 100)
+        seek: 12,               // a loaded hauler builds the sites this near to it
+        mendBelow: 0.75,        // a road below this share of its hits is mended by who walks on it
+        spare: 1.25,             // hauling capacity over what the sources make
+        minEnergy: 25000,       // no new road is begun while the home's storage holds less than this ...
+        buildAbove: 8000,       // ... and haulers bring their load home instead of building below this
+    },
+
+    // The cycling room (praise.js): Memory.empire.praise = { room: 'NAME' }.
+    praise: {
+        enabled: true,
+        auto: false,            // every room takes its turn: the one at 8 with the most in stock, one after the other (no Memory.empire.praise.room needed)
+        soloFill: 700000,       // ... once it holds this much
+        soloHelp: true,         // its neighbours of level 7 and 8 send boosted upgraders until it is at soloTo
+        soloEnd: 60,            // such a room is an ordinary one again when fewer WORK parts of its crew than this are left ...
+        soloTo: 6,              // ... and no neighbour of level 7 or 8 sends more of them; or at this level
+        soloMost: 12000,        // ... or after this many ticks
+        soloRich: 100000,       // below level 7 the upgraders of a room with more than this in stock come before its neighbour-room mining
+        last: true,             // the first drop waits until every other room of level 6 or 7 with a terminal is at 8
+        fillTo: 1200000,        // energy in its storage and terminal before it is given up (with 1.10M it ran dry short of level 6 and crawled for 18,800 ticks)
+        gatherAt: 0.9,         // the crew is asked for at this share of it
+        dropAt: 0.6,           // the room is given up once this share of the crew stands there boosted (the others are on their way)
+        saveAt: 0.3,           // from this share on the room and its helpers save the boost for the crew
+        helpersShare: 0.85,    // no drop before the helpers hold this share of crewBoost for the second crew ...
+        boostWait: 6000,      // ... or this many ticks have passed since the room was full
+        crewWork: 480,          // WORK parts of the crew that stand ready (as many as there are places)
+        boostTo: 8,            // the helpers boost the crew they spawn until the room is at this level
+        ownBoost: 10000,        // units of the upgrade boost kept in it for the first crew (what is left of it is locked in until level 6) ...
+        crewBoost: 20000,       // ... and in the helpers together, for those that follow
+        farWork: 30,            // WORK of an upgrader from a neighbour room (5 CARRY, 15 MOVE) ...
+        farLead: 330,           // ... asked for this many ticks before the one it follows dies
+        work: 640,              // WORK parts at the controller at most
+        minWork: 40,
+        workStock: 1500,        // from level 6 on: energy in stock per WORK part (and what comes in)
+        upgraderWork: 40,       // WORK of one upgrader (5 CARRY, 5 MOVE)
+        // On the climb the next of the crew comes from a room whose labs or stores hold a whole dose of boost for it; while none does
+        // nobody is spawned, unless more than bareFrom energy waits (below level 6, where nothing comes in: more than the way there takes
+        // without boost). From level 7 on the room's own spawns and labs do it alone, and all boost goes to it (selfKeep).
+        ownFirst: 0.5,              // from level 7 on the room spawns its crew itself once this share of it is there (0: the helpers go on sending)
+        crewFed: true,              // where the crew is boosted a chemist comes before the crew, the labs' energy first; who came without boost takes it there
+        lateBoost: 500,             // ... with at least this many ticks to live
+        crewByDose: true,
+        bareFrom: 900000,
+        bareFew: true,              // with nobody at the controller and no boost to be had: bare ones up to minWork, not a whole crew
+        bareSpare: 1,               // below level 6: bare ones while the stock is more than this many times what is left to level 6
+        selfKeep: 14000,
+        keepFree: 80000,            // the others send energy while its terminal has more than this free (the boost has to fit in as well)
+        outer: 8,                   // places of a second row round the controller at most: who stands there is handed energy by the first
+        boostThere: true,           // from level 6 on the crew takes its boost in the cycling room when it arrives (at home before: a fifth of its boosted life on the road)
+        moverGoods: true,           // ... and the mover hands out of the terminal, walled in by the crew, what the labs want
+        crewStock: 25000,       // the lab rooms make GH for the crew ahead, in all states of the room, until the empire holds this much upgrade boost (0: only what it lacks now)
+        crewBack: true,         // from level 6 on the crew gives half of its boost back at the labs of the cycling room
+        helpers: 4,             // rooms that spawn and boost the crew ...
+        range: 4,               // ... this many rooms away by road at most
+        carriers: 6,
+        feeds: 3,               // containers at the controller
+        terminalKeep: 5000,
+    },
+
+    // Rooms that cycle by themselves (cycle.js): given up at RCL 8 with their stock and claimed again on the next tick.
+    cycle: {
+        enabled: false,
+        from: 1e12,             // (off: praise.auto does it) energy in storage and terminal before a room is given up
+        parallel: 1,            // rooms that gather their crew at the same time
+        crewWork: 200,          // WORK parts that stand at the controller when it is given up ...
+        dropAt: 0.6,            // ... this share of them at least
+        crewBody: 40,           // WORK of one of them
+        work: 100,              // on the way up: WORK parts at most ...
+        workFrom: 20000,        // ... one for every workPer energy in the storage above this
+        workPer: 4000,
+        upgraders: 8,           // upgraders at most on the way up
+        hub: false,             // the hub too
+        stores: false,          // a new room gets its storage and terminal beside the controller
+    },
+
+    // What a shard of colonies does differently (colony.away: its rooms were founded from another shard): laid over all the rest there.
+    away: {
+        population: { leanFrom: 4, haulByStorage: true, haulBelow: 7, stockWork: { from: 15000, per: 2000, rcl: 4 }, buildFirst: true },
+        defense: { wallKeep: 100000 },
+        links: { drink: true, receiverFirst: true },
+        keeper: { enabled: false },
+        industry: {
+            roomStock: 90000, crewKeep: 4000, boostMax: 20000, cheapStock: 12000, labRooms: 20, labRoomsAtOnce: 20, roomLabs: 6, labsFrom: 3, oneLab: false, idleKeep: 0, bigChemist: 0,
+            supply: 1500, supplyLow: 500, labBatch: 1000, labRun: 400,
+            net: { enabled: true, spareAt: 3, chainRun: 900, chainBase: 1000 },
+        },
+        market: {
+            keepAll: false,
+            stock: 25000, stocks: { H: 60000, O: 35000, L: 25000, X: 25000, UH: 25000, KH: 25000, LH: 25000, ZH: 25000, LO: 25000, KO: 25000 },
+            mineAt: 0.05, mineAhead: 200000,
+            growth: { energy: false, sellEnergy: { below: 2000000, short: 0.7 }, mix: { ticks: 3000, rich: 4000 }, list: { H: 25000, O: 15000, L: 10000, K: 15000, Z: 15000, U: 10000 } },
+        },
+        nuker: { enabled: false },
+        power: { scanRange: 5, bankRange: 5, bankMinPower: 3000, bankStock: 8000, bankMinEnergy: 50000, bankEvery: 10000, bankRaids: 1, processAbove: 60000 },
+        lines: { enabled: true, fromLevel: 7, minEnergy: 8000, spare: 1.25 },
+        praise: { auto: true, bareFrom: 300000, selfKeep: 9000, crewStock: 80000, work: 480 },
+        cycle: { enabled: true, hub: true, stores: true },
+        colony: { roomCost: 1.5, sellBelow: 5000000 },
+        expansion: { enabled: false },
+    },
+
+    // Colonies on another shard (colony.js; Memory.empire.colony on the shard that sends them).
+    colony: {
+        enabled: true,
+        roomCost: 2.5,          // what a room that is no highway counts on a route (a highway counts 1)
+        shards: ['shard0', 'shard1', 'shard2', 'shard3', 'shardX'],
+        parallel: 4,            // colonies started at the same time
+        pioneers: 3,            // workers of 12 WORK that live there until it stands on its own feet ...
+        pioneerLife: 750,       // ... (ticks of this shard that one of them works there)
+        helpTo: 3,              // ... with a spawn and this controller level
+        hopLevel: 3,            // a colony at this level claims the rooms of the list that name it instead of a portal ...
+        hopParallel: 8,         // ... this many at a time in all ...
+        hopHelpers: 5,          // ... and sends this many workers each until it has a spawn,
+        hopAfter: 3,            // ... this many from then to level helpTo
+        minCap: 5600,           // spawn energy of the room that sends them
+        fuelOut: 4,             // carriers with energy on their way to the portal at a time from each room that sends them ...
+        fuelRooms: 5,           // ... this many of ours near the portal, for each room of Memory.empire.colony.fuel
+        claimWait: 450,         // ticks before the next claimer is sent when the room is still not ours
+        claimTries: 4,
+        // Upgrade boost for the colonies' labs, carried through the portal from here.
+        boosts: ['GH2O', 'GH'], // the strongest there is ([]: none)
+        boostStock: 4000,       // a colony with a lab is kept at this much of it ...
+        boostSend: 5000,        // ... by the room next to the portal, which keeps up to this much for it
+        boostSpare: 30000,      // ... while the rooms here hold more than this of it together (0: always)
+        earlyStock: 2500,       // one with a lab and no terminal (industry.earlyLab) is kept at this much: carriers go all the way to it ...
+        earlyWait: 1000,        // ... and count as under way this long behind the portal
+        muleRooms: 13,          // further than this from its portal (rooms in a line) a carrier dies on the way: the nearest colony passes the boost on
+        muleWait: 450,          // ticks a carrier counts as under way behind the portal
+        // Energy sells for nearly twice as much on the shard of the colonies, and credits belong to the account:
+        // while fewer than sellBelow are left (0: never) the colonies sell theirs, and the home shard buys minerals for boosts.
+        sellBelow: 0,
+        sellLoad: 9000,         // energy their haulers bring to the terminal then
+        // From this level on a colony lives on selling its energy: it upgrades with exportWork WORK parts and no more (0: never).
+        exportFrom: 0,
+        exportWork: 2,
+        exportLoad: 40000,      // energy its haulers keep in the terminal
+        sell: { floor: 3000, keep: 8000, at: 0.6, lot: 5000, deals: 3 },
     },
 
     expansion: {

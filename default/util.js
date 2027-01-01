@@ -196,6 +196,11 @@ function avoidedRooms() {
     return list || [];
 }
 
+/** Off limits also for walking through (Memory.transitRooms: avoided, but the way may lead through them). */
+function closed(roomName) {
+    return isAvoided(roomName) && !(Array.isArray(Memory.transitRooms) && Memory.transitRooms.indexOf(roomName) !== -1);
+}
+
 function isAvoided(roomName) {
     return avoidedRooms().indexOf(roomName) !== -1;
 }
@@ -320,6 +325,16 @@ function shunKeepers(roomName, matrix) {
     for (let i = 0; i < tiles.length; i += 2) {
         if (matrix.get(tiles[i], tiles[i + 1]) < KEEPER_COST) matrix.set(tiles[i], tiles[i + 1], KEEPER_COST);
     }
+    // On the way from place to place in the room nobody steps on its edge: he would stand in the next room then
+    // (around the keepers' reach the way led along the edge, and beyond it stood a stronghold).
+    if (roomName === heap.pathingFrom && roomName === heap.pathingTo) {
+        for (let i = 0; i < 50; i++) {
+            matrix.set(i, 0, 255);
+            matrix.set(i, 49, 255);
+            matrix.set(0, i, 255);
+            matrix.set(49, i, 255);
+        }
+    }
     const room = Game.rooms[roomName];
     if (!room) return;
     const alive = find(room, FIND_HOSTILE_CREEPS, 'keepers', c => !!c.owner && c.owner.username === 'Source Keeper');
@@ -344,7 +359,7 @@ function park(creep) {
  * already inside one and has to walk out), recently parked creeps too.
  */
 function parkedCallback(roomName, matrix) {
-    if (isAvoided(roomName) && roomName !== heap.pathingFrom && roomName !== heap.pathingTo) return blockedMatrix();
+    if (closed(roomName) && roomName !== heap.pathingFrom && roomName !== heap.pathingTo) return blockedMatrix();
     if (heap.pathingAvoid === roomName && roomName !== heap.pathingFrom) return blockedMatrix();
     shunKeepers(roomName, matrix);
     const r = heap.parked[roomName];
@@ -359,6 +374,26 @@ function parkedCallback(roomName, matrix) {
     }
 }
 
+/**
+ * For a way that stays inside the room: its edge tiles are closed, all but the one it leads to (`open`). The game's
+ * search takes them for ordinary tiles, but a creep that ends its tick on one is carried into the next room: where
+ * swamp lies beside a plain edge the shortest way runs over them, and creeps were thrown back and forth until they died.
+ */
+function insideCallback(open) {
+    return (roomName, matrix) => {
+        const r = parkedCallback(roomName, matrix);
+        if (r) return r;
+        const x = open && open.roomName === roomName ? open.x : -1;
+        const y = x === -1 ? -1 : open.y;
+        for (let i = 0; i < 50; i++) {
+            if (!(x === i && y === 0)) matrix.set(i, 0, 255);
+            if (!(x === i && y === 49)) matrix.set(i, 49, 255);
+            if (!(x === 0 && y === i)) matrix.set(0, i, 255);
+            if (!(x === 49 && y === i)) matrix.set(49, i, 255);
+        }
+    };
+}
+
 const ROUTE_TTL = 100;      // ticks a room route is shared by every creep making the trip
 const WAY_TTL = 150;        // ticks a creep keeps the exit tile it was given
 const BAD_EDGE_TTL = 300;   // ticks a walled-off room edge stays out of the routes
@@ -371,6 +406,13 @@ function defended(name) {
     const intel = e && e.intel && e.intel[name];
     if (!intel) return false;
     return !!(intel.core || (intel.owner && intel.owner !== myName() && intel.towers));
+}
+
+/** A stronghold (an invader core with its towers): whatever crosses the room is shot, 245 haulers in one run of the mines. */
+function stronghold(name) {
+    const e = Memory.empire;
+    const intel = e && e.intel && e.intel[name];
+    return !!(intel && intel.core && (intel.towers || isKeeperRoom(name)));
 }
 
 /**
@@ -396,12 +438,13 @@ function roomRoute(from, to, avoid, safe, via) {
     if (hit && Game.time - hit.t < ROUTE_TTL) return hit.route;
     const res = Game.map.findRoute(from, to, {
         routeCallback: (name, fromName) => {
-            if (name !== to && name !== from && (name === avoid || isAvoided(name))) return Infinity;
+            if (name !== to && name !== from && (name === avoid || closed(name))) return Infinity;
             if (safe && name !== to && name !== from && defended(name)) return Infinity;
+            if (name !== to && name !== from && stronghold(name)) return Infinity;
             const bad = heap.badEdges[fromName + '>' + name];
             if (bad != null && Game.time - bad < BAD_EDGE_TTL) return Infinity;
             if (isHighway(name) || isOwned(name)) return 1;
-            return isKeeperRoom(name) ? 5 : 2.5;
+            return isKeeperRoom(name) ? 5 : config.colony.roomCost || 2.5;
         },
     });
     const route = Array.isArray(res) && res.length ? res : null;
@@ -460,7 +503,31 @@ function routeMatrix(roomName, self) {
  * already stands on it), or null when no way out toward the route was found;
  * ops is how much ground the search covered.
  */
-function planExit(origin, pos, range, route, look, self) {
+/**
+ * What a tile of swamp costs this creep when a plain one costs 2, by the ticks it takes on either: 10 for a body of a
+ * MOVE a part, 2 for one that swamp does not slow: a claimer with five MOVEs, a scout, a hauler with nothing in it
+ * (an empty CARRY weighs nothing).
+ */
+function swampCost(creep) {
+    if (!config.swampByBody || !creep.body) return 10;
+    const all = heap.weights || (heap.weights = {});
+    let b = all[creep.name];
+    if (!b || b.hits !== creep.hits) {
+        b = all[creep.name] = { hits: creep.hits, move: 0, solid: 0 };
+        for (let i = 0; i < creep.body.length; i++) {
+            const p = creep.body[i];
+            if (p.type === MOVE) b.move += p.hits > 0 ? 1 : 0;
+            else if (p.type !== CARRY) b.solid++;
+        }
+    }
+    if (!b.move) return 10;
+    const weight = b.solid + Math.ceil(creep.store.getUsedCapacity() / CARRY_CAPACITY);
+    const plain = Math.max(1, Math.ceil(weight / b.move));
+    const swamp = Math.max(1, Math.ceil(5 * weight / b.move));
+    return Math.max(2, Math.min(10, Math.round(2 * swamp / plain)));
+}
+
+function planExit(origin, pos, range, route, look, self, swamp) {
     const from = origin.roomName;
     const n = Math.min(route.length, look);
     const allowed = {};
@@ -472,7 +539,7 @@ function planExit(origin, pos, range, route, look, self) {
     const res = PathFinder.search(origin, goal, {
         roomCallback: name => (allowed[name] ? routeMatrix(name, name === from ? self : null) : false),
         plainCost: 2,
-        swampCost: 10,
+        swampCost: swamp || 10,
         maxRooms: n + 1,
         maxOps: 4000 * (n + 1),
     });
@@ -512,18 +579,19 @@ function exitWaypoint(creep, pos, range, avoid, replan, safe, via) {
     let exit = null;
     let plan = null;
     let route = null;
+    const swamp = swampCost(creep);
     for (let attempt = 0; attempt < 3 && !exit; attempt++) {
         route = roomRoute(from, pos.roomName, avoid, safe, via);
         if (!route) break;
         // Jammed: first try around the creeps in the way, then the plain plan again.
-        if (replan) exit = (plan = planExit(creep.pos, pos, range, route, LOOKAHEAD, creep)).exit;
+        if (replan) exit = (plan = planExit(creep.pos, pos, range, route, LOOKAHEAD, creep, swamp)).exit;
         if (exit) break;
-        exit = (plan = planExit(creep.pos, pos, range, route, LOOKAHEAD, null)).exit;
+        exit = (plan = planExit(creep.pos, pos, range, route, LOOKAHEAD, null, swamp)).exit;
         if (exit) break;
         // Which edge has no way through? The first one the plan cannot get past.
         let bad = 0;
         for (let k = 1; k < Math.min(route.length, LOOKAHEAD); k++) {
-            if (planExit(creep.pos, pos, range, route, k, null).exit) bad = k;
+            if (planExit(creep.pos, pos, range, route, k, null, swamp).exit) bad = k;
             else break;
         }
         // No way out of one of our own rooms: the creep is boxed in by our buildings
@@ -609,11 +677,11 @@ function travel(creep, target, opts) {
         range: exit ? 0 : range,
         reusePath: stuck ? 4 : (opts.reusePath || (sameRoom ? 15 : 40)),
         ignoreCreeps,
-        costCallback: parkedCallback,
+        costCallback: local && config.closedEdges ? insideCallback(exit || pos) : parkedCallback,
         maxRooms: local ? 1 : 16,
         maxOps: local ? 2000 : 10000,
         plainCost: opts.plainCost,
-        swampCost: opts.swampCost,
+        swampCost: opts.swampCost || swampCost(creep),
         visualizePathStyle: config.visuals ? (opts.pathStyle || (fighter(creep) ? config.pathStyleWar : config.pathStyle)) : undefined,
     });
     // Blocked last tick already: idle neighbours (parked creeps, healers shadowing this one) step aside.
@@ -839,6 +907,7 @@ function stepAwayFrom(creep, from) {
 }
 
 function forgetCreep(name) {
+    if (heap.weights) delete heap.weights[name];
     delete heap.lastPos[name];
     if (heap.prevPos) delete heap.prevPos[name];
     delete heap.stuck[name];
@@ -885,6 +954,7 @@ function clamp(v, lo, hi) {
 }
 
 module.exports = {
+    closed,
     heap,
     cache,
     linked,

@@ -24,7 +24,9 @@
  */
 const config = require('config');
 const util = require('util');
+const lines = require('lines');
 const industry = require('industry');
+const roomState = require('roomState');
 
 const CFG = config.keeper;
 const KEEPER = 'Source Keeper';
@@ -63,8 +65,27 @@ function range(a, b) {
  * allows). Null when it cannot be worked: no free tile beside it, no lair near it, or a
  * second lair close by.
  */
+/** The same in the middle room of a sector, which has sources and a mineral but no keepers. */
+function quietAt(name, m) {
+    const terrain = Game.map.getRoomTerrain(name);
+    let spot = null;
+    let bestN = -1;
+    for (let i = 0; i < DIRS.length; i++) {
+        const p = [m[0] + DIRS[i][0], m[1] + DIRS[i][1]];
+        if (p[0] < 1 || p[0] > 48 || p[1] < 1 || p[1] > 48 || terrain.get(p[0], p[1]) === TERRAIN_MASK_WALL) continue;
+        let n = 0;
+        for (let j = 0; j < DIRS.length; j++) if (terrain.get(p[0] + DIRS[j][0], p[1] + DIRS[j][1]) !== TERRAIN_MASK_WALL) n++;
+        if (n > bestN) {
+            bestN = n;
+            spot = p;
+        }
+    }
+    return spot ? { lair: null, spot, guard: spot } : null;
+}
+
 function layoutAt(name, intel, m) {
     const lairs = intel.lairs || [];
+    if (!lairs.length) return quietAt(name, m);
     let lair = null;
     for (let i = 0; i < lairs.length; i++) if (!lair || range(lairs[i], m) < range(lair, m)) lair = lairs[i];
     if (!lair || range(lair, m) > CFG.lairReach) return null;
@@ -152,13 +173,13 @@ function restFor(name, intel, spot) {
  * on the way in, not beyond the keeper: a miner sent to a rest tile on the far side walked
  * past the lair as it made one.
  */
-function approach(st, name, intel, spot) {
+function approach(st, name, intel, spot, via) {
     const res = PathFinder.search(st.storage.pos, { pos: at(spot, name), range: 0 }, {
         plainCost: 2,
         swampCost: 10,
-        maxRooms: 2,
-        maxOps: 8000,
-        roomCallback: rn => (rn === st.name || rn === name ? util.routeMatrix(rn) : false),
+        maxRooms: 2 + (via ? via.length : 0),
+        maxOps: 8000 * (1 + (via ? via.length : 0)),
+        roomCallback: rn => (rn === st.name || rn === name || (via && via.indexOf(rn) !== -1) ? util.routeMatrix(rn) : false),
     });
     if (res.incomplete || !res.path.length) return null;
     const centres = util.keeperCentres(intel);
@@ -189,13 +210,13 @@ function approach(st, name, intel, spot) {
 }
 
 /** The sources of a keeper room that can be worked from `st`: [{ id, x, y, lair, spot, guard, rest, w, d }]. */
-function sourceSites(st, name, intel) {
+function sourceSites(st, name, intel, via) {
     const out = [];
     const src = (intel && intel.src) || [];
     for (let i = 0; i < src.length; i++) {
         const m = [src[i].x, src[i].y];
         const where = layoutAt(name, intel, m);
-        const way = where && approach(st, name, intel, where.spot);
+        const way = where && approach(st, name, intel, where.spot, via);
         if (!way) continue;
         out.push({ id: src[i].id, x: m[0], y: m[1], lair: where.lair, spot: where.spot, guard: where.guard, rest: way.rest, w: way.w, d: way.d });
     }
@@ -246,48 +267,114 @@ function stop(name, why, skipFor) {
     if (!all[name]) return;
     util.log('Keeper mine ' + name + ' (' + all[name].from + '): stopped, ' + why);
     delete all[name];
+    lines.forget(name);
     if (skipFor) skips()[name] = Game.time + skipFor;
 }
+
+/** May the creeps of a mine farther out cross this room: ours, a highway, a remote, a mine of ours, nobody's. */
+function crossable(name, all, intel) {
+    if (util.isAvoided(name)) return false;
+    if (util.isOwned(name) || util.isHighway(name)) return true;
+    const i = intel[name];
+    if (util.isKeeperRoom(name)) return !!all[name] && !all[name].core;
+    if (Memory.empire.remotes && Memory.empire.remotes[name]) return true;
+    return !!i && !i.owner && !i.towers && !i.core;
+}
+
+/** Keeper rooms within config.keeper.depth rooms of a home: [{ name, via: [rooms in between] }]. */
+function inReach(st, all, intel) {
+    const out = [];
+    const seen = { [st.name]: [] };
+    let front = [st.name];
+    for (let d = 1; d <= CFG.depth && front.length; d++) {
+        const next = [];
+        for (let i = 0; i < front.length; i++) {
+            const exits = util.exitRooms(front[i]);
+            for (let j = 0; j < exits.length; j++) {
+                const to = exits[j];
+                if (seen[to]) continue;
+                seen[to] = front[i] === st.name ? [] : seen[front[i]].concat(front[i]);
+                if (util.isKeeperRoom(to)) out.push({ name: to, via: seen[to] });
+                if (crossable(to, all, intel)) next.push(to);
+            }
+        }
+        front = next;
+    }
+    return out;
+}
+
+/** Share of its spawn time a room spends on the creeps it keeps alive. */
+function spawnLoad(st) {
+    let ticks = 0;
+    for (const n in Game.creeps) {
+        const c = Game.creeps[n];
+        if (c.memory.home !== st.name) continue;
+        ticks += c.body.length * CREEP_SPAWN_TIME / (util.countParts(c, CLAIM) ? CREEP_CLAIM_LIFE_TIME : CREEP_LIFE_TIME);
+    }
+    return ticks / Math.max(1, st.activeSpawns.length);
+}
+
+const measured = {};
 
 function start(states) {
     const all = mines();
     const skip = skips();
     const intel = (Memory.empire && Memory.empire.intel) || {};
-    let n = Object.keys(all).length;
-    const busy = {};
-    for (const name in all) busy[all[name].from] = true;
     const scouts = [];
-    for (let i = 0; i < states.length && n < CFG.max; i++) {
+    if (Object.keys(all).length >= CFG.max) return scouts;
+    const per = {};
+    let young = {};
+    for (const name in all) {
+        per[all[name].from] = (per[all[name].from] || 0) + 1;
+        // (A home takes its next mine on when the creeps of the last one are there.)
+        const from = states.find(s => s.name === all[name].from);
+        if (Game.time - all[name].at < CFG.startEvery || (CFG.staged && from && !complete(from, all[name], name))) young[all[name].from] = true;
+    }
+    let best = null;
+    const asked = {};
+    for (let i = 0; i < states.length; i++) {
         const st = states[i];
-        if (busy[st.name] || !homeOk(st) || (st.storage.store[RESOURCE_ENERGY] || 0) < CFG.minEnergy) continue;
-        const exits = Game.map.describeExits(st.name) || {};
-        for (const dir in exits) {
-            const name = exits[dir];
-            if (!util.isKeeperRoom(name) || all[name] || (skip[name] && Game.time < skip[name]) || util.isAvoided(name)) continue;
+        if (!homeOk(st) || young[st.name] || (st.storage.store[RESOURCE_ENERGY] || 0) < CFG.minEnergy) continue;
+        if ((per[st.name] || 0) >= (CFG.perHome[st.rcl] || 0)) continue;
+        // (Its own spawns, or those of the rooms around that build for it.)
+        if (CFG.helpRange ? !builders(st, states).some(b => { const o = states.find(q => q.name === b.name); return o && busyShare(o) < CFG.maxLoad; }) : spawnLoad(st) > CFG.maxLoad) continue;
+        const list = inReach(st, all, intel);
+        for (let j = 0; j < list.length; j++) {
+            const name = list[j].name;
+            const via = list[j].via;
+            if (all[name] || (skip[name] && Game.time < skip[name]) || util.isAvoided(name)) continue;
             const it = intel[name];
             if (!it || !it.min) {
-                scouts.push({ home: st.name, name });
+                if (!asked[name]) scouts.push({ home: st.name, name });
+                asked[name] = true;
                 continue;
             }
             if (it.core) continue;
-            const dig = short(it.min.t) && grown(it);
-            if (!dig && !CFG.sources) continue;
-            const where = dig ? layout(name, it) : null;
-            const src = CFG.sources ? sourceSites(st, name, it) : [];
-            if (!where && !src.length) {
-                skip[name] = Game.time + CFG.skip;
-                continue;
-            }
-            all[name] = Object.assign({ from: st.name, t: it.min.t, at: Game.time, lost: 0, dig: !!where }, where || {});
-            if (CFG.sources) all[name].src = src;
-            util.log('Keeper mine ' + name + ': ' + st.name + ' takes ' + [
-                where ? 'its ' + it.min.t + ' (the empire holds ' + ((util.heap.stockTotals && util.heap.stockTotals[it.min.t]) || 0) + ')' : null,
-                src.length ? src.length + ' of its sources (' + src.map(s => s.d).join(', ') + ' ticks from the storage)' : null,
-            ].filter(Boolean).join(' and '));
-            busy[st.name] = true;
-            n++;
-            break;
+            const key = st.name + '>' + name + '>' + via.join();
+            let hit = measured[key];
+            if (!hit || Game.time - hit.t > 3000) hit = measured[key] = { t: Game.time, src: CFG.sources ? sourceSites(st, name, it, via) : [] };
+            const src = hit.src;
+            if (!src.length) continue;
+            // What it brings home a tick: a source's 13.3 and its keeper's corpse less the haulers' bodies over that way.
+            let v = it.lairs && it.lairs.length ? -CFG.killerEnergy / CREEP_LIFE_TIME : 0;
+            for (let k = 0; k < src.length; k++) v += 11 * (1 - (2 * src[k].d + 20) / 750) - 0.9;
+            if (v < CFG.minValue) continue;
+            if (!best || v > best.v) best = { v, st, name, via, src, it };
         }
+    }
+    if (best) {
+        const st = best.st;
+        const name = best.name;
+        const it = best.it;
+        const dig = short(it.min.t) && grown(it);
+        const where = dig ? layout(name, it) : null;
+        all[name] = Object.assign({ from: st.name, t: it.min.t, at: Game.time, lost: 0, dig: !!where, via: best.via }, where || {});
+        all[name].src = CFG.staged ? best.src.slice().sort((a, b) => a.d - b.d) : best.src;
+        if (!(it.lairs && it.lairs.length)) all[name].quiet = true;
+        util.log('Keeper mine ' + name + ': ' + st.name + ' takes ' + [
+            where ? 'its ' + it.min.t : null,
+            best.src.length + ' of its sources (' + best.src.map(x => x.d).join(', ') + ' ticks from the storage' + (best.via.length ? ' by way of ' + best.via.join(', ') : '') + ', about ' + best.v.toFixed(1) + ' energy a tick)',
+        ].filter(Boolean).join(' and '));
     }
     return scouts;
 }
@@ -297,21 +384,163 @@ function start(states) {
  * loads. A source gives srcShare of its 4000 (its miner is away while a keeper lives), and
  * its keeper leaves srcCorpse when it is shot, once in the same 300 ticks.
  */
-function haulersWanted(st, src) {
-    const load = util.clamp(Math.floor(Math.min(st.cap, CFG.srcHaulerEnergy) / 100), 1, 25) * CARRY_CAPACITY;
+function haulersWanted(st, src, name) {
+    const road = lines.ready(name);
+    const load = (config.lines.enabled ? (road ? 30 : 23) : util.clamp(Math.floor(Math.min(st.cap, CFG.srcHaulerEnergy) / 100), 1, 25)) * CARRY_CAPACITY;
     const rate = (CFG.srcShare * SOURCE_ENERGY_KEEPER_CAPACITY + (CFG.srcGather ? CFG.srcCorpse || 0 : 0)) / ENERGY_REGEN_TIME;
     let need = 0;
-    for (let i = 0; i < src.length; i++) need += rate * (2 * (src[i].d || CFG.walk) + 20);
-    return util.clamp(Math.ceil(need / load), 1, CFG.srcHaulers);
+    if (!src.length) return 0;
+    for (let i = 0; i < src.length; i++) need += rate * (2 * ((road && lines.length(name, i)) || src[i].d || CFG.walk) + 20);
+    const more = (mines()[name] && mines()[name].xh) || 0;
+    return util.clamp(Math.ceil(need * CFG.srcMargin / load) + Math.round(more * src.length / Math.max(1, sourcesOf(mines()[name] || {}).length)), 1, CFG.srcHaulers);
+}
+
+/** The mine's creeps of a role that live (those in the spawn too): `src` a miner's source, `load` what a hauler carries. */
+function staff(name, role, load) {
+    const by = util.cache('keeperStaff', () => {
+        const out = {};
+        for (const n in Game.creeps) {
+            const m = Game.creeps[n].memory;
+            if (!m.mine) continue;
+            const k = m.mine + '|' + m.role + '|' + (m.role === 'keeperMiner' ? (m.src === -1 ? 'm' : 'e') : m.load || '');
+            out[k] = (out[k] || 0) + 1;
+        }
+        return out;
+    });
+    return by[name + '|' + role + '|' + load] || 0;
+}
+
+/**
+ * How many of a mine's sources are worked: the next one is opened when the haulers of those before it are
+ * there. All of it at once took a home's whole store (13 haulers and 6 miners, 40,000 energy), nobody
+ * could be replaced then and 22,000 energy lay rotting in the mine.
+ */
+function opened(st, mine, name) {
+    const src = sourcesOf(mine);
+    if (!CFG.staged || !st) return src.length;
+    const have = staff(name, 'keeperHauler', 'e');
+    let n = Math.min(1, src.length);
+    while (n < src.length && have >= haulersWanted(st, src.slice(0, n), name)) n++;
+    return n;
+}
+
+/**
+ * One hauler more when energy piles up at the sources though all of them are there (a full container spills and
+ * rots, 5 to 8 a tick in a mine), one fewer when they stand and wait: mine.xh, looked at every srcTune ticks.
+ */
+function tune(st, mine, name) {
+    const room = Game.rooms[name];
+    if (!CFG.srcTune || !room || mine.away > Game.time || Game.time < (mine.xt || 0)) return;
+    // (Not after a raid either: what lies there then piled up while everyone was out.)
+    if (mine.raid > Game.time - 700) return;
+    mine.xt = Game.time + 50;
+    const src = sourcesOf(mine);
+    const n = opened(st, mine, name);
+    if (!n || n < src.length) return;
+    let left = 0;
+    for (let i = 0; i < src.length; i++) left += waiting(room, sourceSite(mine, i));
+    left /= src.length;
+    mine.wa = Math.round(mine.wa == null ? left : mine.wa * 0.8 + left * 0.2);
+    if (Game.time < (mine.xn || 0) || staff(name, 'keeperHauler', 'e') < haulersWanted(st, src, name)) return;
+    if (mine.wa > CFG.srcFull && (mine.xh || 0) < 8) mine.xh = (mine.xh || 0) + 1;
+    else if (mine.wa < CFG.srcIdle && (mine.xh || 0) > -3) mine.xh = (mine.xh || 0) - 1;
+    else return;
+    mine.xn = Game.time + CFG.srcTune;
+}
+
+/** Is everybody there that the mine is to have (its home takes the next one on then)? */
+function complete(st, mine, name) {
+    const src = sourcesOf(mine);
+    return !src.length || (staff(name, 'keeperMiner', 'e') >= src.length && staff(name, 'keeperHauler', 'e') >= haulersWanted(st, src, name));
+}
+
+/** A home that is still paying for a mine: its upgraders leave it the energy (spawner.js). */
+function investing(st) {
+    if (off() || !CFG.staged) return false;
+    return util.cache('keeperInvest|' + st.name, () => {
+        const all = mines();
+        for (const name in all) if (all[name].from === st.name && !(all[name].away > Game.time) && !complete(st, all[name], name)) return true;
+        return false;
+    });
+}
+
+/**
+ * Is a raid due? The game sends one once 100,000 energy (70 to 130%) has been dug in a room since the last,
+ * while a stronghold stands in the sector. A second killer that is there when it comes saves the 600 ticks
+ * the mine stood still while it was spawned (20,000 energy against its 5,600).
+ */
+function raidDue(mine) {
+    return CFG.raidReady > 0 && (mine.h || 0) >= CFG.raidReady && mine.h < CFG.raidLate;
 }
 
 /** One killer, or as many as a raid takes while there is time left for them to come and be worth it. */
 function killersWanted(mine) {
     const sq = mine.squad;
-    if (!sq || sq.lost || !(mine.away > Game.time)) return 1;
-    if (mine.away - Game.time < CFG.squadLeft) return 1;
+    if (!sq || sq.lost || !(mine.away > Game.time)) return mine.quiet ? 0 : raidDue(mine) ? 2 : 1;
+    if (mine.away - Game.time < CFG.squadLeft) return mine.quiet ? 0 : 1;
     // (Two boosted healers can keep up with two killers for the rest of their lives: one more then.)
     return sq.go && Game.time - sq.go > CFG.squadStall ? sq.n + 1 : sq.n;
+}
+
+/**
+ * How busy a room's spawns are: the share of them at work, over the last few hundred ticks (looked at when
+ * mines are planned). What a room builds for its neighbours' mines counts, whoever's creeps they are.
+ */
+function busyShare(st) {
+    const rh = util.roomHeap(st.name);
+    let n = 0;
+    for (let i = 0; i < st.activeSpawns.length; i++) if (st.activeSpawns[i].spawning) n++;
+    const now = n / Math.max(1, st.activeSpawns.length);
+    if (!rh.busy) rh.busy = { t: Game.time, v: now };
+    else if (Game.time > rh.busy.t) {
+        const k = Math.exp(-(Game.time - rh.busy.t) / 400);
+        rh.busy = { t: Game.time, v: rh.busy.v * k + now * (1 - k) };
+    }
+    return rh.busy.v;
+}
+
+/** The rooms that may build a mine's creeps: its home, and those within helpRange rooms of it by road. */
+function builders(home, states) {
+    const hit = util.roomHeap(home.name).builders;
+    if (hit && Game.time - hit.t < 1000) return hit.list;
+    const list = [{ name: home.name, d: 0 }];
+    for (let i = 0; i < states.length; i++) {
+        const st = states[i];
+        if (st === home || !homeOk(st) || util.roomDistance(st.name, home.name) > CFG.helpRange) continue;
+        const route = util.roomRoute(st.name, home.name);
+        if (route && route.length <= CFG.helpRange) list.push({ name: st.name, d: route.length });
+    }
+    list.sort((a, b) => a.d - b.d);
+    util.roomHeap(home.name).builders = { t: Game.time, list };
+    return list;
+}
+
+function praiseRoom(name) {
+    return require('praise').isPraise(name);
+}
+
+/**
+ * Who builds the next creep of a mine: its home while its spawns have the time, else a neighbour with spawns
+ * standing idle (one far mine keeps 1.4 spawns at work: homes with two had a spawn load of 0.9, half their
+ * haulers were missing and 5000 to 8000 energy lay at each source, while the rooms next door built nothing).
+ */
+function builder(home, states, given) {
+    if (!home || !CFG.helpRange) return home;
+    let best = home;
+    let bestV = Infinity;
+    const list = builders(home, states);
+    for (let i = 0; i < list.length; i++) {
+        const st = states.find(s => s.name === list[i].name);
+        if (!st || st.bootstrap || st.danger || !homeOk(st) || praiseRoom(st.name)) continue;
+        if (st !== home && st.energy < Math.min(st.cap, CFG.helpEnergy)) continue;
+        const v = busyShare(st) + (given[st.name] || 0) / Math.max(1, st.activeSpawns.length) + list[i].d * 0.12;
+        if (st === home && v < CFG.helpAbove) return home;
+        if (v < bestV) {
+            bestV = v;
+            best = st;
+        }
+    }
+    return best;
 }
 
 function plan(wants, states) {
@@ -333,7 +562,7 @@ function plan(wants, states) {
         }
         // The sources of a mine that began with the mineral alone.
         if (CFG.sources && !mine.src) {
-            mine.src = sourceSites(st, name, intel[name]);
+            mine.src = sourceSites(st, name, intel[name], mine.via);
             if (mine.src.length) util.log('Keeper mine ' + name + ': ' + mine.src.length + ' of its sources are mined as well');
         }
         const src = sourcesOf(mine);
@@ -382,28 +611,52 @@ function plan(wants, states) {
         if (wants.some(w => w.role === 'scout' && w.memory && w.memory.targetRoom === s.name)) continue;
         wants.push({ role: 'scout', spawnIn: s.home, home: s.home, count: 1, priority: 110, memory: { targetRoom: s.name }, match: { targetRoom: s.name } });
     }
+    const given = {};
+    const index = roomState.creepIndex().byHome;
     for (const name in all) {
         const mine = all[name];
-        const want = (role, count, priority, lead, tag, bodyKey) => wants.push({
-            role, spawnIn: mine.from, home: mine.from, count, priority, lead, bodyKey: bodyKey || role,
-            memory: Object.assign({ mine: name }, tag), match: Object.assign({ mine: name }, tag),
-        });
+        const want = (role, count, priority, lead, tag, bodyKey) => {
+            const w = {
+                role, spawnIn: mine.from, home: mine.from, count, priority, lead, bodyKey: bodyKey || role,
+                memory: Object.assign({ mine: name }, tag), match: Object.assign({ mine: name }, tag),
+            };
+            // How many are missing: those are shared out among the rooms that have the spawn time.
+            const pool = ((index[mine.from] || {})[role] || []).filter(c => Object.keys(w.match).every(k => c.memory[k] === w.match[k]) &&
+                (c.spawning || c.ticksToLive == null || c.ticksToLive > (lead || 0)));
+            const lack = count - pool.length;
+            if (lack > 0) {
+                const st = builder(byName[mine.from], states, given);
+                if (st) {
+                    given[st.name] = (given[st.name] || 0) + Math.min(lack, 2);
+                    w.spawnIn = st.name;
+                    // (It has farther to walk.)
+                    if (st.name !== mine.from && lead) w.lead = lead + 50 * util.roomDistance(st.name, mine.from);
+                }
+            }
+            wants.push(w);
+        };
         const lead = CREEP_SPAWN_TIME * MAX_CREEP_SIZE + CFG.walk;
-        const src = sourcesOf(mine);
+        tune(byName[mine.from], mine, name);
+        const src = sourcesOf(mine).slice(0, opened(byName[mine.from], mine, name));
+        const whole = src.length === sourcesOf(mine).length;
         // The next killer is there before this one dies: the walk to the farthest source, and a wait for a free spawn.
         const far = src.reduce((n, s) => Math.max(n, (s.d || 0) + CFG.spawnWait), CFG.walk);
         // In this order: a miner without its killer only waits, a hauler without its miner too.
         // (The one a raid is waiting for comes before all but the home's own miners and haulers: the whole mine stands still.)
         const killers = killersWanted(mine);
-        want('keeperKiller', killers, killers > 1 ? CFG.squadPriority : CFG.priority + 2, CREEP_SPAWN_TIME * MAX_CREEP_SIZE + far, {});
-        if (mine.mineral && mine.dig !== false) {
+        if (killers) want('keeperKiller', killers, killers > 1 && mine.away > Game.time ? CFG.squadPriority : CFG.priority + 2, CREEP_SPAWN_TIME * MAX_CREEP_SIZE + far, {});
+        if (mine.mineral && mine.dig !== false && (whole || !CFG.staged)) {
             want('keeperMiner', 1, CFG.priority + 1, lead, { src: -1 });
             want('keeperHauler', CFG.haulers, CFG.priority, 0, { load: 'm' });
         }
         for (let i = 0; i < src.length; i++) {
             want('keeperMiner', 1, CFG.priority + 1, CREEP_SPAWN_TIME * (2 * CFG.srcWork + 4) + (src[i].d || CFG.walk), { src: i }, 'keeperSrcMiner');
         }
-        if (src.length) want('keeperHauler', haulersWanted(byName[mine.from], src), CFG.priority, 0, { load: 'e' }, 'keeperEnergyHauler');
+        if (src.length && config.lines.enabled) {
+            const st = byName[mine.from];
+            lines.tend(name, st, sourcesOf(mine).map(s => at(s.spot, name)), [st.name].concat(mine.via || [], [name]), whole);
+            want('keeperHauler', haulersWanted(st, src, name), CFG.priority, 0, { load: 'e' }, lines.ready(name) ? 'roadHauler' : 'pavingHauler');
+        } else if (src.length) want('keeperHauler', haulersWanted(byName[mine.from], src), CFG.priority, 0, { load: 'e' }, 'keeperEnergyHauler');
     }
 }
 
@@ -530,6 +783,9 @@ function assess(mine, name, room) {
         delete mine.squad;
         return;
     }
+    // A new raid: the game counts what is dug from zero again.
+    if (!(mine.raid > Game.time - 300)) mine.h = 0;
+    mine.raid = Game.time;
     let dmg = 0;
     let heal = 0;
     let healer = 0;
@@ -588,9 +844,9 @@ function command(mine, name) {
         if (c.spawning || c.memory.role !== 'keeperKiller' || c.memory.mine !== name || c.memory.hurt) continue;
         if (c.hits >= c.hitsMax * CFG.squadHurt) {
             fit++;
-            if (c.pos.roomName === mine.from && (!rally || c.pos.inRangeTo(rally, 5))) out.coming = true;
+            if (c.pos.roomName === (rally ? rally.roomName : mine.from) && (!rally || c.pos.inRangeTo(rally, 5))) out.coming = true;
         }
-        if (c.hits === c.hitsMax && c.pos.roomName === mine.from && c.ticksToLive > CFG.oldAge && !util.onEdge(c.pos) && (!rally || c.pos.inRangeTo(rally, 2))) ready++;
+        if (c.hits === c.hitsMax && c.pos.roomName === (rally ? rally.roomName : mine.from) && c.ticksToLive > CFG.oldAge && !util.onEdge(c.pos) && (!rally || c.pos.inRangeTo(rally, 2))) ready++;
     }
     if (!sq.go && ready >= sq.n) {
         sq.go = Game.time;
@@ -606,22 +862,26 @@ function command(mine, name) {
     return out;
 }
 
-/** Where the killers gather: the last tiles of the way there in the home room, two off the edge. Kept in mine.rally. */
+/**
+ * Where the killers gather: the last tiles of the way there that are in no keeper room, two off the edge (the home
+ * room, or the room between for a mine two rooms out: gathering in the home alone, no squad of such a mine ever
+ * went in, since a killer that left the mine stopped in the room between). Kept in mine.rally: [x, y, room].
+ */
 function rallyAt(mine, name) {
-    if (!mine.rally) {
+    if (!mine.rally || mine.rally.length < 3) {
         const home = Game.rooms[mine.from];
         const place = sites(mine)[0];
         if (!home || !home.storage || !place) return null;
         const res = PathFinder.search(home.storage.pos, { pos: at(place.guard, name), range: 0 }, {
-            plainCost: 2, swampCost: 10, maxRooms: 2, maxOps: 8000,
-            roomCallback: rn => (rn === mine.from || rn === name ? util.routeMatrix(rn) : false),
+            plainCost: 2, swampCost: 10, maxRooms: 2 + (mine.via ? mine.via.length : 0), maxOps: 16000,
+            roomCallback: rn => (rn === mine.from || rn === name || (mine.via && mine.via.indexOf(rn) !== -1) ? util.routeMatrix(rn) : false),
         });
-        const way = res.path.filter(p => p.roomName === mine.from && p.x > 1 && p.x < 48 && p.y > 1 && p.y < 48);
+        const way = res.path.filter(p => p.roomName !== name && !util.isKeeperRoom(p.roomName) && p.x > 1 && p.x < 48 && p.y > 1 && p.y < 48);
         if (res.incomplete || !way.length) return null;
         const p = way[way.length - 1];
-        mine.rally = [p.x, p.y];
+        mine.rally = [p.x, p.y, p.roomName];
     }
-    return at(mine.rally, mine.from);
+    return at(mine.rally, mine.rally[2]);
 }
 
 const aims = {};
@@ -748,9 +1008,9 @@ function judge(mine, name, s) {
         return out;
     }
     const spot = at(s.spot, name);
-    const lairAt = at(s.lair, name);
+    const lairAt = s.lair ? at(s.lair, name) : null;
     // (Its keeper walks from the lair to what it guards: no farther from the lair than that is.)
-    const span = range(s.lair, s.at);
+    const span = s.lair ? range(s.lair, s.at) : 0;
     const list = foes(room);
     let near = false;
     for (let i = 0; i < list.length; i++) {
@@ -760,18 +1020,18 @@ function judge(mine, name, s) {
             out.v = OUT;
             return out;
         }
-        if (list[i].pos.getRangeTo(spot) <= CFG.reach || list[i].pos.getRangeTo(lairAt) <= span) near = true;
+        if (list[i].pos.getRangeTo(spot) <= CFG.reach || (lairAt && list[i].pos.getRangeTo(lairAt) <= span)) near = true;
     }
     if (near) return out;
-    const lair = room.lookForAt(LOOK_STRUCTURES, s.lair[0], s.lair[1]).find(x => x.structureType === STRUCTURE_KEEPER_LAIR);
+    const lair = s.lair && room.lookForAt(LOOK_STRUCTURES, s.lair[0], s.lair[1]).find(x => x.structureType === STRUCTURE_KEEPER_LAIR);
     if (lair && lair.ticksToSpawn != null) out.left = lair.ticksToSpawn;
     if (out.left > leave) out.v = WORK_ON;
     return out;
 }
 
-/** Out of the mine room and off the edge, then wait (the home room is next door). */
+/** Out of the mine room and off the edge, then wait (the home room is next door); not in another keeper room. */
 function retreat(creep, name, st) {
-    if (creep.room.name !== name && !util.onEdge(creep.pos)) {
+    if (creep.room.name !== name && !util.onEdge(creep.pos) && !util.isKeeperRoom(creep.room.name)) {
         util.markIdle(creep);
         return;
     }
@@ -837,7 +1097,7 @@ function posts(name, room, places) {
     if (hit && hit.t === Game.time) return hit.by;
     const by = {};
     const due = places.map(s => {
-        const lair = room.lookForAt(LOOK_STRUCTURES, s.lair[0], s.lair[1]).find(x => x.structureType === STRUCTURE_KEEPER_LAIR);
+        const lair = s.lair && room.lookForAt(LOOK_STRUCTURES, s.lair[0], s.lair[1]).find(x => x.structureType === STRUCTURE_KEEPER_LAIR);
         return { s, left: lair && lair.ticksToSpawn != null ? lair.ticksToSpawn : 0 };
     }).sort((a, b) => a.left - b.left);
     const free = room.find(FIND_MY_CREEPS, { filter: c => c.memory.role === 'keeperKiller' && c.memory.mine === name && !c.memory.hurt });
@@ -882,8 +1142,8 @@ function keeperKiller(creep, m, h) {
         const sq = !mine.core && mine.squad && !mine.squad.lost ? mine.squad : null;
         if (sq && Game.time - sq.t < CFG.squadWait) {
             const p = rallyAt(mine, name);
-            if (p && creep.room.name === st.name && creep.hits === creep.hitsMax) {
-                if (creep.pos.inRangeTo(p, 2) && !util.onEdge(creep.pos)) util.markIdle(creep);
+            if (p && creep.hits === creep.hitsMax) {
+                if (creep.pos.roomName === p.roomName && creep.pos.inRangeTo(p, 2) && !util.onEdge(creep.pos)) util.markIdle(creep);
                 else util.travel(creep, p, { range: 1 });
                 return;
             }
@@ -1034,7 +1294,8 @@ function sourceMiner(creep, m, h, mine, st) {
         creep.repair(box);
         return;
     }
-    if (source.energy > 0) creep.harvest(source);
+    // What was dug since the last raid tells when the next one is due (raidDue).
+    if (source.energy > 0 && creep.harvest(source) === OK) mine.h = (mine.h || 0) + Math.min(source.energy, creep.getActiveBodyparts(WORK) * HARVEST_POWER);
 }
 
 function keeperHauler(creep, m, h) {
@@ -1216,6 +1477,21 @@ function pickSource(creep, mine, name) {
     return best;
 }
 
+/** May a hauler build here: out of every keeper's reach, or by a source nobody guards for the next 30 ticks. */
+function quietPlace(mine, name, p) {
+    if (p.roomName !== name) return true;
+    const src = sourcesOf(mine);
+    for (let i = 0; i < src.length; i++) {
+        const s = sourceSite(mine, i);
+        const near = Math.min(s.lair ? p.getRangeTo(s.lair[0], s.lair[1]) : 99, p.getRangeTo(s.at[0], s.at[1]));
+        if (near > CFG.rest || !s.lair) continue;
+        if (state(mine, name, s) !== WORK_ON) return false;
+        const hit = judged[name + ':' + s.i];
+        if (hit && hit.left - hit.leave < 30) return false;
+    }
+    return true;
+}
+
 /**
  * A hauler of the sources' energy: to the container with the most waiting, home when it is
  * full, or with what it has when a keeper sends it off. It waits beside the container for a
@@ -1236,6 +1512,7 @@ function energyHauler(creep, m, h, mine, st) {
         return;
     }
     if (m.full) {
+        if (creep.hits === creep.hitsMax && !(mine.away > Game.time) && lines.work(creep, name, p => quietPlace(mine, name, p))) return;
         unload(creep, st);
         return;
     }
@@ -1318,6 +1595,6 @@ function unload(creep, st) {
 }
 
 module.exports = {
-    plan, status, layout,
+    plan, status, layout, investing,
     roles: { keeperKiller, keeperMiner, keeperHauler },
 };

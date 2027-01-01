@@ -144,7 +144,26 @@ function healer(energy) {
     return assemble({ tough, heal: units, move: units + tough });
 }
 
+/** Through a portal to another shard: a tile a tick on any ground, a CLAIM creep lives 600 ticks. */
+function emigrantClaimer(energy) {
+    return energy >= 850 ? assemble({ claim: 1, move: 5 }) : null;
+}
+
+/** The first workers of a colony: as fast loaded as empty. */
+function pioneer(energy) {
+    const n = util.clamp(Math.floor(energy / 250), 2, 12);
+    return assemble({ work: n, carry: n, move: 2 * n });
+}
+
+/** Carries a load through a portal: a tile a tick on plain ground, full too. */
+function mule(energy) {
+    const n = util.clamp(Math.floor(energy / 100), 5, 25);
+    return assemble({ carry: n, move: n });
+}
+
 function claimer(energy) {
+    // (A colony two hops from the portal is up to 530 tiles away and a claimer lives 600 ticks: swamp must not slow it.)
+    if (energy >= 800) return assemble({ claim: 1, move: energy >= 850 ? 5 : 4 });
     if (energy >= 700) return assemble({ claim: 1, move: 2 });
     return assemble({ claim: 1, move: 1 });
 }
@@ -258,7 +277,43 @@ function keeperEnergyHauler(energy) {
     return courier(Math.min(energy, config.keeper.srcHaulerEnergy));
 }
 
+/** Hauler for a road (lines.js): 2 WORK to mend it, two CARRY a MOVE; 1500 a load at 2500 energy. */
+function roadHauler(energy) {
+    const n = util.clamp(Math.floor((energy - 250) / 150), 1, 15);
+    return assemble({ work: 2, carry: 2 * n, move: n + 1 });
+}
+
+/** The same while the road is being built: a MOVE for every other part. */
+function pavingHauler(energy) {
+    const n = util.clamp(Math.floor((energy - 300) / 100), 1, 23);
+    return assemble({ work: 2, carry: n, move: n + 2 });
+}
+
+/** Upgrader of the cycling room (praise.js): stands at a container, walks there once. */
+function praiser(energy) {
+    const work = Math.min(config.praise.upgraderWork, Math.floor((energy - 500) / 100));
+    return assemble({ work, carry: 5, move: Math.min(5, 45 - work + 5) });
+}
+
+/** The same from a neighbour room: more MOVE, it walks a hundred tiles. */
+function praiserFar(energy) {
+    const work = Math.min(config.praise.farWork, Math.floor((energy - 1000) / 100));
+    return assemble({ work, carry: 5, move: Math.min(15, Math.ceil(work / 2)) });
+}
+
+/** Carrier of the cycling room: 1600 a load, on roads. */
+function praiseCarrier(energy) {
+    const n = Math.min(16, Math.floor(energy / 150));
+    return assemble({ carry: n * 2, move: n });
+}
+
+/** The mover between the storage and the terminal of the cycling room: 800 a tick from one tile. */
+function praiseMover(energy) {
+    return assemble({ carry: Math.min(16, Math.floor((energy - 100) / 50)), move: 2 });
+}
+
 module.exports = {
+    praiser, praiserFar, praiseCarrier, praiseMover, roadHauler, pavingHauler,
     keeperKiller, keeperMiner, keeperHauler, keeperSrcMiner, keeperEnergyHauler,
     bankHealer,
     bankAttacker,
@@ -277,6 +332,9 @@ module.exports = {
     marksman,
     healer,
     claimer,
+    emigrantClaimer,
+    pioneer,
+    mule,
     lockbreaker,
     scout,
     courier,
