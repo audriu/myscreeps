@@ -1346,11 +1346,11 @@ to put it on with. Nothing has to be typed.
    GH** (`cheapBoost`): a GH takes 10 ticks a lab and gives +50%, making a
    GH2O of it takes 15 more for the other 30. Short means that more than
    `cheapBare` (30%) of our upgraders' WORK parts carry no boost and the
-   empire holds less than `cheapStock` (25,000) of all of them together; the
-   log says `Boost is short: the lab rooms make GH (131 of 342 WORK without)`
-   and, once half of that is made up, `Boost is there for all: the lab rooms
-   make GH2O`. From GH that is about 0.45 a tick with six
-   labs, from base minerals about 0.25 (GH2O = GH + OH, GH = G + H,
+   empire holds less than `cheapStock` (18,000, and once it has begun 27,000)
+   of all of them together; the log says `Boost is short: the lab rooms make
+   GH (131 of 342 WORK without)` and, once half of that is made up, `Boost is
+   there for all: the lab rooms make GH2O`. From GH that is about 0.45 a tick
+   with six labs, from base minerals about 0.25 (GH2O = GH + OH, GH = G + H,
    G = ZK + UL: one each of Z, K, U, L and O and two H).
 4. **Supply** (every 20 ticks): a lab room that holds less than
    `supplyLow` (1500) of something its labs need gets it topped up to
@@ -1597,7 +1597,7 @@ delete Memory.rooms.W46N27.noDeposit                // try again to gather lefto
 | `upgradeWindow` | 3000 | ticks over which the upgrading of a room is measured before it can be picked |
 | `roomLabs`, `roomLabsWork` | 10, 4 | labs in a lab room (0: no labs away from the hub); WORK parts of upgrading it keeps while one is being built |
 | `roomGoals` | `[{ res: 'GH2O', keep: 600 }]` | what the lab rooms' labs make |
-| `cheapBoost`, `cheapGoals`, `cheapBare`, `cheapStock` | true, `[{ res: 'GH', keep: 1500 }]`, 0.3, 25000 | what they make instead while more than this share of the upgraders' WORK parts is without boost and the empire holds less than this of the upgrade boosts together |
+| `cheapBoost`, `cheapGoals`, `cheapBare`, `cheapStock` | true, `[{ res: 'GH', keep: 1500 }]`, 0.3, 18000 | what they make instead while more than this share of the upgraders' WORK parts is without boost and the empire holds less than this of the upgrade boosts together |
 | `idleKeep`, `boostMax` | 6000, 90000 | a lab room whose goals are met goes on up to this much of the boost, for the other rooms; none is made while the empire holds the second number of it |
 | `bigChemist` | 6 | from this many labs on a room's chemist carries 800 a load (0: never) |
 | `unbind`, `unbindKeep` | true, 3000 | a lab room short of a base mineral is sent a compound of `reverse` and breaks it up; what the empire keeps of each such compound |

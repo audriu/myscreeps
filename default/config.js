@@ -382,7 +382,7 @@ module.exports = {
         cheapGoals: [{ res: 'GH', keep: 1500 }],   // ... and while boost is short: the colonies' labs near empty, or this share of the upgraders' WORK without
         cheapBoost: true,
         cheapBare: 0.3,
-        cheapStock: 25000,      // ... and the empire holds less than this of the upgrade boosts (0: whatever it holds)
+        cheapStock: 18000,      // ... and the empire holds less than this of the upgrade boosts (0: whatever it holds); once begun it ends at half as much again
         cheapCrew: true,        // the crew of the cycling room counts too, and the labs of its rooms make GH as well then
         boostStay: 500,         // of the upgrade boost a room at 8 keeps while the crew of the cycling room waits for some (0: as much as ever)
         idleKeep: 6000,            // a lab room whose goals are met goes on making upgrade boost up to this much of it, for the others (0: it stops)
