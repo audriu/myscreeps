@@ -557,7 +557,7 @@ module.exports = {
             pixelKeep: 0,           // pixels kept (Memory.empire.market.keepPixels)
             pixelDeals: 4,          // deals per pass (the game allows 10 a tick)
             energy: true,           // a buy order of energy for every room below RCL8 with a storage and a terminal ...
-            energyAbove: { on: 20000000, off: 8000000 },      // { on, off }: only with credits to spare, once the minerals of growth.mix are stocked (null: always)
+            energyAbove: { on: 20000000, off: 8000000 },      // { on, off }: only with this many credits left beyond what the minerals of growth.mix will still cost (null: always)
             energyTo: 200000,       // ... while its storage and terminal hold less than this
             steady: true,           // an order of the mineral mix stands until it is filled, and `rich` counts the credits held, open bids included
             rich: 5000000,          // with fewer credits than this the minerals bound in our compounds are used before any are bought

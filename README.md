@@ -127,8 +127,8 @@ that sell well are mined for sale. Your credit balance at the first run (less
 50,000 for order fees) is never touched. Growth turns pixels and credits into
 upgrading: the six base minerals of the upgrade boost are bought while they
 are short, the one that runs out first before the others; below 3M credits
-energy is sold for them, and above 20M energy is bought. Anything else is
-bought from a list with price caps.
+energy is sold for them, and with 20M more than they will still cost energy
+is bought. Anything else is bought from a list with price caps.
 Details: [default/README.md#market](default/README.md#market).
 
 ```js

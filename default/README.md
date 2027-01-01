@@ -2197,7 +2197,11 @@ of the upgraders' 386 WORK parts were boosted. So the credits go here first.
   `Market: sold 5000 energy at 92.4 from W46N28 to W42N17 for minerals
   (1204331 Cr)`. While this is on no room shares its energy with another.
 - **Energy is bought** only with credits to spare (`energyAbove`): from 20M
-  until fewer than 8M are left.
+  on beyond what the missing minerals will still cost, until fewer than 8M
+  are left beyond it. Then its open bids for energy go (`Market: order to buy
+  energy in W47N31 withdrawn, 15500 left (the credits are for the minerals
+  first)`). Credits that lie in bids for energy count as free, so energy is
+  never sold for minerals while it is bought.
 
 An entry in `Memory.empire.market.buy` comes before this list, with its own
 cap and stock. `Memory.empire.market.growth = false` stops all of it.
@@ -2245,9 +2249,9 @@ On by default (`config.market.growth`); `Memory.empire.market.growth = false`
 stops it. GCL grows only by upgrading, so credits are worth only the
 upgrading they buy. First come the [minerals](#minerals-for-the-upgrade-boost);
 of the rest of this chapter the pixels are as they were, energy is bought only
-with more than 20M credits to spare (`energyAbove`), and boosts and ghodium's
-ingredients are no longer bought (`boosts`, `inputs`: false; the labs make them
-for less):
+with more than 20M credits beyond what the missing minerals will still cost
+(`energyAbove`), and boosts and ghodium's ingredients are no longer bought
+(`boosts`, `inputs`: false; the labs make them for less):
 
 - **Pixels** (`Game.resources.pixel`, made from a full CPU bucket, see
   `config.pixels`) are sold to the best bids of other players, four deals
@@ -2359,7 +2363,7 @@ Game.market.getHistory('U').slice(-7).map(d => d.date + ' ' + d.avgPrice + ' x' 
 | `growth.enabled` | true | credits and pixels into GCL (`Memory.empire.market.growth = false` stops it) |
 | `growth.pixels`, `pixelAt`, `pixelMin`, `pixelKeep`, `pixelDeals` | true, 0.9, 30000, 0, 4 | sell the pixels; the least taken (share of the usual price, and at all); pixels kept; deals per pass |
 | `growth.energy`, `energyTo`, `energyLot`, `energyMax` | true, 200000, 50000, 1.5 | an energy order per room below RCL 8 while it holds less than `energyTo`; units per order; the most bid, as a share of the usual price |
-| `growth.energyAbove` | on 20000000, off 8000000 | energy is bought only from the first number of credits to spare on, until fewer than the second are (null: always) |
+| `growth.energyAbove` | on 20000000, off 8000000 | energy is bought only from the first number of credits on that are left beyond what the missing minerals will still cost, until fewer than the second are (null: always) |
 | `growth.minerals`, `list`, `listAt` | true; H 100000, O 40000, L 50000, K 60000, Z 60000, U 40000; 1.25 | base minerals of the upgrade boost bought while the empire holds less; the most paid, as a share of the usual price |
 | `growth.mix` | goal GH2O, rate 4.2, ticks 9000, rich 14000, lot 300, bound 0.5 | in which order and how deep: ticks of supply at `rate` of the goal a tick, deeper with `growth.rich` (5000000) credits; units per order at least; share of what is bound in compounds that counts |
 | `growth.steady` | true | an order of the mix stands until it is filled |

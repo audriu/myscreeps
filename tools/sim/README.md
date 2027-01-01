@@ -135,6 +135,7 @@ node tools/sim/run.js default W46N29 6000 --hub=W46N29 --give=W46N29:energy=3000
 node tools/sim/run.js default W46N29,W46N28,W46N31,W46N30 4000 --hub=W46N29   # the hub's storage is full of minerals: the largest piles go back out to W46N28
 node tools/sim/run.js default W46N29,W46N28,W46N31,W47N31 1500 --hub=W46N29 --market=0 --dump=empire.market   # no credits: the first sale is a deal, then sell orders; 91k U sold
 node tools/sim/run.js default W46N29,W46N28,W46N31,W47N31 3000 --hub=W46N29 --focus=W46N28 --market=500000 --mem=2:empire.market.buy='{"energy":{"price":12}}'   # 450k credits kept; the sales buy energy for the focus room
+node tools/sim/run.js default W46N29,W46N28,W46N27,W48N27,W48N31,W48N32,W47N31,W46N31 800 --hub=W46N29 --market=28600000 --mem=2:empire.market.keep=0 --price=energy:129 --price=L:481 --order=buy:energy:160:50000:W39N42   # a big sale just came in: the credits go to the minerals, no energy is sold (f698ea7 bid for 122k energy and sold 40k of its own at the same time)
 node tools/sim/run.js default E15N38,E14N38 3000 --quiet
 node tools/sim/run.js default E15N38 800 --invade=E15N38:300:big
 node tools/sim/run.js default W49N26 1700 --safe=W49N26 --raid=W49N26:10:Invader:boosted:2,21:3,22   # a boosted invader and two boosted healers at the rampart 3,22 for their whole life: workers hold it, no safe mode

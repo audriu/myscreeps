@@ -729,6 +729,39 @@ function buyMix(list, buys, states) {
 }
 
 /**
+ * Credits the minerals will still take until they are stocked as deep as mixDepth says, at the usual price and with
+ * the fee; what our open bids for them hold is left out (spendable has taken it off already).
+ */
+function mixReserve(list, buys) {
+    const depth = mixDepth();
+    let n = 0;
+    for (let i = 0; i < list.length; i++) {
+        const q = list[i];
+        const ref = reference(q.r);
+        const own = ownOrder(ORDER_BUY, q.r);
+        const lack = (depth - q.ticks) * q.use * GROW.mix.rate - (own ? own.remainingAmount : 0);
+        if (ref && lack > 0) n += lack * Math.min(+buys[q.r].price || ref.price, ref.price) * (1 + MARKET_FEE);
+    }
+    return n;
+}
+
+/**
+ * Credits free for whatever comes before energy: our open energy bids count as free, since they go when something
+ * better needs the credits. Counted as gone (until 2027-01-01) 19M Cr of energy bids made an account of 27M Cr look
+ * broke, and it sold energy at 160 to a room 15 rooms off while it bought energy at 173.
+ */
+function beforeEnergy() {
+    const m = mem();
+    const all = ours();
+    let n = spendable(true);
+    for (const id in m.mine) {
+        const o = all[id];
+        if (o && o.type === ORDER_BUY && o.resourceType === RESOURCE_ENERGY) n += o.remainingAmount * o.price;
+    }
+    return n;
+}
+
+/**
  * A unit of energy in a controller is one point and a bit; the credits it sells for buy minerals for a boost
  * that is worth several. So while the credits are gone and a mineral on the shopping list is short, energy
  * is sold to the best bid, from the terminals that hold the most of it.
@@ -736,7 +769,7 @@ function buyMix(list, buys, states) {
 /** Whether energy is worth more on the market than in a controller: minerals run short and the credits do not reach for them. */
 function sellFirst(list) {
     const S = GROW.sellEnergy;
-    const on = !!(S && list.length && spendable(true) < S.below && list[0].ticks <= GROW.mix.ticks * S.short);
+    const on = !!(S && list.length && beforeEnergy() < S.below && list[0].ticks <= GROW.mix.ticks * S.short);
     util.heap.sellFirst = on ? Game.time + 60 : 0;
     return on;
 }
@@ -778,25 +811,21 @@ function sellEnergy(states, S) {
  */
 /**
  * Whether energy is bought now. With growth.energyAbove only with credits to spare: from `on` of them free (what
- * energy orders of ours hold counts as free) until fewer than `off` are.
+ * energy orders of ours hold counts as free, what the minerals of growth.mix will still take does not) until fewer
+ * than `off` are.
  */
-function buysEnergy() {
+function buysEnergy(reserve) {
     if (!growing('energy')) return false;
     const A = GROW.energyAbove;
     if (!A) return true;
     const m = mem();
-    const all = ours();
-    let n = spendable(true);
-    for (const id in m.mine) {
-        const o = all[id];
-        if (o && o.type === ORDER_BUY && o.resourceType === RESOURCE_ENERGY) n += o.remainingAmount * o.price;
-    }
+    const n = beforeEnergy() - reserve;
     if (n >= A.on) m.energyOn = true;
     else if (n < A.off) m.energyOn = false;
     return !!m.energyOn;
 }
 
-function growEnergy(states) {
+function growEnergy(states, reserve) {
     const m = mem();
     const ref = reference(RESOURCE_ENERGY);
     if (!ref) {
@@ -840,7 +869,7 @@ function growEnergy(states) {
         }
     }
     // (What the ghodium inputs may still cost stays free: they make more of a credit than energy does.)
-    let spend = spendable(true) - inputReserve() - (GROW.energyAbove ? GROW.energyAbove.off : 0);
+    let spend = spendable(true) - inputReserve() - (GROW.energyAbove ? GROW.energyAbove.off + reserve : 0);
     const list = Object.keys(takers).map(k => takers[k])
         .filter(t => !byRoom[t.st.name] && !pendingOrderIn(ORDER_BUY, RESOURCE_ENERGY, t.st.name) && !t.st.danger && t.want >= CFG.orderMin)
         .sort((a, b) => stockOf(a.st, RESOURCE_ENERGY) - stockOf(b.st, RESOURCE_ENERGY));
@@ -998,9 +1027,18 @@ function run(states) {
     const byName = {};
     for (let i = 0; i < states.length; i++) byName[states[i].name] = states[i];
     if (growing('pixels')) sellPixels();
-    const buying = buysEnergy();
-    if (buying) growEnergy(states);
     const mix = GROW.mix && (GROW.energyAbove || !growing('energy')) ? mixList(buyList()) : [];
+    const reserve = mix.length ? mixReserve(mix, buyList()) : 0;
+    const buying = buysEnergy(reserve);
+    if (buying) growEnergy(states, reserve);
+    else if (growing('energy')) {
+        // (All of them at once: the work list below comes to one in a few hundred ticks, and each costs millions.)
+        const open = ours();
+        for (const id in m.mine) {
+            const o = open[id];
+            if (o && o.type === ORDER_BUY && o.resourceType === RESOURCE_ENERGY) withdraw(o, 'the credits are for the minerals first');
+        }
+    }
     if (mix.length) {
         // (Several deals a pass: one of 5,000 in 20 ticks is the pace of a single room.)
         if (sellFirst(mix)) for (let k = 0; k < GROW.sellEnergy.deals; k++) if (!sellEnergy(states)) break;
